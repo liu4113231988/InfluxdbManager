@@ -1,10 +1,10 @@
 # InfluxdbManager 完整迁移计划
 
-基线：旧 [InfluxDBStudio master bb31cee](https://github.com/liu4113231988/InfluxDBStudio/tree/bb31cee5462372f9cb944a7342c8363766881624)（.NET 8/WinForms），保留源码和已有发布。新程序独立新建，不直接迁移旧 UI / InfluxData.Net / Newtonsoft / ScintillaNET。目标先达到旧应用功能等价，再进行增强。
+基线：旧 [InfluxDBStudio master bb31cee](https://github.com/liu4113231988/InfluxDBStudio/tree/bb31cee5462372f9cb944a7342c8363766881624)（.NET 8/WinForms），保留源码和已有发布。新程序独立新建，不直接迁移旧 UI / InfluxData.Net / Newtonsoft / ScintillaNET。目标为旧程序全部实际功能尽量实现，并优化不足、增加实用功能。完整逐项 API/界面对照见 [FEATURE_PARITY](FEATURE_PARITY.md)，每轮同步状态。
 
 ## 管理方式
 
-状态：未开始 `[ ]`、开发中（标注）、代码已验证（勾选且注明验证范围）、待真实环境验收（不得称为完全完成）。每个任务有稳定 ID；修改同一提交内必须更新本文件和 [PROGRESS](PROGRESS.md)，包括日期、改动、测试命令/结果、待验证范围、下一步。仅开发分支 main；不另建分支、不绕过保护、不强推。正式版本仅用户要求时发布。
+状态：未开始 `[ ]`、开发中（标注）、代码已验证（勾选且注明验证范围）、待真实环境验收（不得称为完全完成）。每个任务有稳定 ID；修改同一提交内必须更新本文件、[FEATURE_PARITY](FEATURE_PARITY.md) 和 [PROGRESS](PROGRESS.md)，包括日期、改动、测试命令/结果、待验证范围、下一步。仅开发分支 main；不另建分支、不绕过保护、不强推。正式版本仅用户要求时发布。
 
 ## P0 基础与风险验证
 
@@ -46,11 +46,15 @@
 - [ ] P3-03 上下文补全：数据库/RP/Measurement/Tag/Field、关键字、时间范围、WHERE、GROUP BY、函数；有界异步元数据、避免跨环境提示。
 - [ ] P3-04 流式查询：ResponseHeadersRead、chunked，多 JSON 对象解析、类型保真、有界批次、服务器取消能力探测，建立假 HTTP 服务测试。
   - [x] P3-04a 核心异步流枚举与逐 JSON 对象解析（8 MiB 单 envelope、最多 200 行/页、有界深度/字符；跨网络片段、多 series/标签、部分标志、异常/截断和取消）；真实 InfluxDB 1.12.3 两个 Tag 分组共 450 行无重复/遗漏。
-  - [ ] P3-04b 完整流式导出/磁盘分页缓存、可配置请求超时、服务器取消能力探测和多语句结果。当前 UI 只保留有界预览（16 批/64,000 单元格/2 Mi UTF-16 字符，先到为准），到上限明确提示未读取全部并关闭 HTTP 响应。
+  - [x] P3-04b1 完整流式导出及磁盘分页：双文件固定长度索引、随机访问、有界空间（每结果 512 MiB / 10 万页、进程总 1 GiB）、会话关闭释放，完成后切换结果；取消失败保留旧结果。默认有界预览仍保留，可主动选择完整磁盘读取或直接导出。
+  - [ ] P3-04b2 可配置请求超时、服务器取消能力探测和多语句结果。完整读取/导出当前 10 分钟总预算，容量/超时明确失败。
 - [ ] P3-05 结果网格默认只读、动态列/空结果保留字段、类型/NULL/时区显示、复制选中行或单元格、排序、分页/虚拟化、完整长文本查看。
   - [x] P3-05a 有界结果页、按列位置存储（重名列保真），整数/指数形式/NULL/缺失与原始字符串，25 行×6 列窗口化展示及选择；不将上游反射 DataGrid 作为正式 App 依赖。
   - [x] P3-05b 多批次/Series/Tag 选择，首批先于 HTTP EOF 显示，会话间保留 SQL 和所选批次；有界结果不静默截断。
+  - [x] P3-05c 完整磁盘缓存上一批/下一批/指定批次随机访问，百万行合成数据及真实查询测试通过。
 - [ ] P3-06 CSV/JSON 流式导出、UTF-8、转义逗号/引号/换行、取消保留旧文件、多个 series/tag 保真；真实 InfluxDB 1.12.3 和 MiniInflux 验证。
+  - [x] P3-06a 完整查询直接流式导出或导出完整缓存：JSON（chunk/series/tag、原始值和缺失索引）；保真长表 CSV（固定 schema + cell 记录，JSON 字面值）与同列结构宽表 CSV（Excel 可读、公式风险文本显式前缀保护）。导出采用同目录临时文件及成功后原子移动/替换，取消、异常、结构不一致保留原文件。真实 InfluxDB 1.12.3 450 行验证。
+  - [ ] P3-06b Windows 真机保存对话框与 MiniInflux 回归，以及进一步优化大数据导出吞吐。
 - [ ] P3-07 趋势图增强：按 field/tag 选择曲线、时间范围、缩放、降采样、保留极值、空值断点；图表不得全量上 UI。
 
 ## P4 管理功能等价
@@ -75,11 +79,11 @@
 
 | 旧实现 | 新任务 | 当前 |
 |---|---|---|
-| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置与测试界面初步迁移；多连接会话、对象树和真机待完成 |
+| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置、会话与分层对象浏览已实现；完整树及真机待完成 |
 | CreateDatabaseDialog、数据库右键命令 | P4-01 | 未迁移 |
-| MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 未迁移 |
-| QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 未迁移 |
-| RetentionPolicyControl / RetentionPolicyDialog | P4-03 | 未迁移 |
+| MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 只读元数据已部分迁移；完整筛选/分页和变更命令待完成 |
+| QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 只读查询、分批结果、完整缓存/CSV/JSON 已实现；完整编辑器、通用管理语句、多标签工作区待完成 |
+| RetentionPolicyControl / RetentionPolicyDialog | P4-03 | 只读 RP 列表已实现；创建/编辑/删除待完成 |
 | ContinuousQueryControl / CreateContinuousQueryDialog / BackFillDialog | P4-04 | 未迁移 |
 | InfluxDbUsersControl / CreateUserDialog / EditUserDialog / UserPasswordDialog / GrantPrivilegeDialog / EditPrivilegeDialog | P4-05 | 未迁移 |
 | DiagnosticsControl / StatsControl / RunningQueriesControl | P4-06 | 未迁移 |

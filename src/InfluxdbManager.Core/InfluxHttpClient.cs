@@ -181,14 +181,19 @@ public sealed class InfluxHttpClient : IDisposable
     /// Stream bounded JSON envelopes and result pages. Caller owns consumption and may stop/close
     /// the response at any time. The client does not promise server-side cancellation.
     /// </summary>
+    public IAsyncEnumerable<QueryStreamChunk> ExecuteReadOnlyAsync(string database, string query,
+        CancellationToken cancellationToken = default) => ExecuteReadOnlyAsync(database, query, _timeout, cancellationToken);
+
     public async IAsyncEnumerable<QueryStreamChunk> ExecuteReadOnlyAsync(string database, string query,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        TimeSpan requestTimeout, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        if (requestTimeout <= TimeSpan.Zero || requestTimeout > TimeSpan.FromMinutes(30))
+            throw new ArgumentOutOfRangeException(nameof(requestTimeout));
         ValidateDatabase(database);
         ReadOnlyInfluxQl.Validate(query, _database is not null);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        // Same finite whole-request deadline as metadata; do not permit an indefinitely silent stream.
-        budget.CancelAfter(_timeout);
+        // Full-cache/export operations may request a longer bounded deadline.
+        budget.CancelAfter(requestTimeout);
         var path = "query?db=" + Uri.EscapeDataString(database) + "&chunked=true&chunk_size=200&q=" + Uri.EscapeDataString(query);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, path));
         request.Headers.Authorization = _authorization;

@@ -59,3 +59,12 @@
 - Release build 0 warning/0 error，Core smoke 覆盖危险/跨库词法、分片 JSON、转义字符串、两个 Series/Tag、重复列/64 位整数、1000 连续 JSON 对象、超大 envelope、截断/partial、错误脱敏、预取消和中途取消/响应释放。实际 AwAUI 控件与双本地回环 HTTP 测试：非法 SQL 禁止发送、首批已显示时服务器仍未发送末批、两个 Series 可切换且标签保真、切换会话恢复 SQL 和批次、16 批上限提示。
 - 真实 InfluxDB 1.12.3 专用 fixture（官方包校验 SHA256 同前）新增 stream_measurement 含两个 site 标签组共 450 个不同值；服务器真实 chunked GET 返回至少 4 批且 450 个值无重复/遗漏，受限库用户的跨库 SQL 客户端拒绝。已有 RP、分页与字段/Tag/Series 权限回归仍通过。
 - Windows [CI #51908581184](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51908581184)（`acc5122cce5d3666f73e65fac68f340efa98dc44`）两条 job 均成功，锁定 restore、Release、Core、managed UI、Win-x64 原生 AOT EXE 自检均通过；正式 App 无 IL2026/IL3050，独立 DataGrid 探针保持已归因的 8 条上游 IL2026、无 IL3050。下一步：完整流式 CSV/JSON 导出及磁盘分页、通用编辑器快捷键/格式化/补全、多语句与显式写入许可、可调超时和真实 Windows/ MiniInflux。未发布版本。
+
+## 2026-12-26 · 完整结果磁盘分页/流式导出及原功能对照（P3-04b1 / P3-05c / P3-06a）
+
+- 用户明确要求尽量实现原系统全部功能并优化、增强。补充 [FEATURE_PARITY](FEATURE_PARITY.md) 逐一核对旧源码 36 个抽象 API（WriteAsync 三重载）和界面功能，纠正已迁移项的旧状态，清楚列出未达到完整功能对齐的管理功能。每轮维护此表，旧功能不得被增强功能替代。
+- 只读完整读取可选临时磁盘分页：两个 delete-on-close 文件（数据+16 字节固定长度索引）不保存与页数等量的内存索引；每结果 512 MiB / 10 万批、进程活动缓存 1 GiB，逐批有界序列化、随机访问指定批次。有界预览仍保留；完整缓存只有正常读到 EOF 并封存后才替换旧结果，取消/失败保留旧结果。会话切换保留缓存索引与批次，改查询/关闭释放缓存；Windows 临时缓存目录为当前用户 LocalApplicationData，结果未加密，文件句柄正常关闭自动清理。非正式磁盘存储，不用于跨启动恢复。
+- 三种文件导出从完整缓存或明确重新执行当前只读 SQL：结构化 JSON（Series/Tags/列/行/缺失索引）；UTF-8 BOM 长表 CSV（schema 与 cell 记录，JSON 字面值保真、重名列和异构 Series）；同结构宽表 CSV（逐数据行，标准 CSV 引号/逗号/CRLF 转义，危险公式文本加前缀；不同列结构明确拒绝并保留旧文件，精确保真推荐 JSON/长表）。无缓存时不以预览冒充完整导出。保存使用 Windows 文件选择器，已有文件由原生覆盖提示后才允许，写入同目录临时文件，源失败/取消/目标变更不替换原文件；完整查询总时限暂 10 分钟，超时显式失败。
+- Release build 0 warning/0 error；Core 回归验证百万行合成数据（5000 批）磁盘随机读取中间与最后一页，重复列/NULL/空串/缺失/Int64、UTF-8 中文和 CSV 引号/换行/公式、异构列拒绝宽表、取消/源中断/无授权覆盖保留原文件、成功覆盖及临时文件释放。实际 AwAUI 控件回环验证 20 批完整磁盘缓存（超出原 16 批预览）、跳至末页、切换恢复、取消第二次缓存保留原结果、缓存 JSON 不重查、修改 SQL 释放旧缓存后直接完整 CSV 重查。文件选择器注入测试，Windows 原生保存对话框真机未验证。
+- 真实 InfluxDB 1.12.3 隔离 fixture：两 Tag 分组 450 行，多批缓存、末批读取、完整缓存 JSON/长表 CSV 与直接流式宽表 CSV 全部通过，JSON 值集合完全一致、宽表 451 行含表头。未操作用户生产数据。Windows CI 待验证。
+- 下一步：补齐旧功能对照表（尤其数据库/RP/Measurement/Series/CQ/Backfill/Users/Privileges/Diagnostics/Stats/Running Queries 管理）、完整编辑器、超时与 KILL、真实 MiniInflux 和 Windows 真机。未发布版本。

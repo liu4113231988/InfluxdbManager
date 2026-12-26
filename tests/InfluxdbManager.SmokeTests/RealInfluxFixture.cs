@@ -50,6 +50,30 @@ internal static class RealInfluxFixture
             streamedRows += chunk.Page.RowCount;
         }
         Require(streamedRows == 450 && chunks >= 4 && sites.SetEquals(["alpha", "beta"]), "Real multi-series stream incomplete.");
+        string exportDir = Path.Combine(Path.GetTempPath(), "influx-real-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(exportDir);
+        try
+        {
+            using var disk = new QueryResultSpool(exportDir);
+            await foreach (var chunk in reader.ExecuteReadOnlyAsync("allowed_db", "SELECT value FROM stream_measurement GROUP BY site"))
+                await disk.AppendAsync(chunk);
+            await disk.CompleteAsync();
+            Require(disk.RowCount == 450 && disk.PageCount >= 4 &&
+                (await disk.ReadPageAsync(disk.PageCount - 1)).Page.RowCount > 0, "Real disk pagination incomplete.");
+            var json = await QueryExport.WriteAsync(disk.ReadAllAsync(), Path.Combine(exportDir,"all.json"), QueryExportFormat.Json);
+            var csv = await QueryExport.WriteAsync(disk.ReadAllAsync(), Path.Combine(exportDir,"all-long.csv"), QueryExportFormat.Csv);
+            var wide = await QueryExport.WriteAsync(reader.ExecuteReadOnlyAsync("allowed_db", "SELECT value FROM stream_measurement GROUP BY site"),
+                Path.Combine(exportDir,"all-wide.csv"), QueryExportFormat.CsvWide);
+            Require(json.Rows == 450 && csv.Rows == 450 && wide.Rows == 450, "Full export rows mismatch.");
+            using var doc = System.Text.Json.JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(exportDir,"all.json")));
+            var exportChunks = doc.RootElement.GetProperty("chunks");
+            var exportedValues = exportChunks.EnumerateArray().SelectMany(c => c.GetProperty("rows").EnumerateArray()
+                .Select(r => r[1].GetRawText())).ToHashSet();
+            Require(exportedValues.SetEquals(uniqueValues), "Real JSON export values changed.");
+            Require(File.ReadLines(Path.Combine(exportDir,"all-wide.csv")).Count() == 451, "Wide CSV row count mismatch.");
+        }
+        finally { Directory.Delete(exportDir, recursive:true); }
+
         try
         {
             await foreach (var _ in reader.ExecuteReadOnlyAsync("allowed_db", "SELECT * FROM forbidden_db..not_visible")) { }
@@ -62,7 +86,7 @@ internal static class RealInfluxFixture
         using var wrong = new InfluxHttpClient(new("fixture", url, "allowed_db", "fixture_reader"), "incorrect", true);
         try { await wrong.ProbeConfiguredDatabaseAsync(); throw new Exception("Invalid password was accepted."); }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
-        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader RP, measurement pagination, field/tag/series metadata, bounded preview and 450-row multi-series chunked query, denied database and invalid password.");
+        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader RP, measurement pagination, field/tag/series metadata, bounded preview and 450-row multi-series chunked query, disk pagination and JSON/CSV full exports, denied database and invalid password.");
     }
 
     private static bool HasValue(QueryResultPage page, string column, string value)

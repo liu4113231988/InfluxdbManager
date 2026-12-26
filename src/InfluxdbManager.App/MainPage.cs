@@ -1,5 +1,6 @@
 using AwAUI.UI;
 using AwAUI.Threading;
+using AwAUI.Platform;
 using InfluxdbManager.Core;
 using ButtonCtl = AwAUI.Controls.Button;
 using TextBoxCtl = AwAUI.Controls.TextBox;
@@ -18,7 +19,15 @@ internal sealed class MainPage : Component
 
     private readonly ConnectionStore _store;
 
-    internal MainPage(ConnectionStore? store = null) => _store = store ?? ConnectionStore.ForCurrentUser();
+    private readonly Func<QueryResultSpool> _spoolFactory;
+    private readonly Func<QueryExportFormat, CancellationToken, Task<string?>>? _exportPicker;
+    internal MainPage(ConnectionStore? store = null, Func<QueryResultSpool>? spoolFactory = null,
+        Func<QueryExportFormat, CancellationToken, Task<string?>>? exportPicker = null)
+    {
+        _store = store ?? ConnectionStore.ForCurrentUser();
+        _spoolFactory = spoolFactory ?? QueryResultSpool.Create;
+        _exportPicker = exportPicker;
+    }
     private readonly State<IReadOnlyList<SavedConnection>> _items = new(Array.Empty<SavedConnection>());
     private readonly State<Draft> _draft = new(new Draft());
     private readonly State<Guid?> _selected = new((Guid?)null);
@@ -31,7 +40,8 @@ internal sealed class MainPage : Component
         IReadOnlyList<string> Databases, IReadOnlyList<string> Measurements,
         QueryResultPage? Retention, QueryResultPage? Fields, QueryResultPage? Tags, QueryResultPage? Values, QueryResultPage? Series,
         QueryResultPage? Result, int RowOffset, int ColumnOffset, (int Row, int Col)? Cell, string Status,
-        string Sql = "", IReadOnlyList<QueryStreamChunk>? StreamPages = null, int StreamIndex = 0);
+        string Sql = "", IReadOnlyList<QueryStreamChunk>? StreamPages = null, int StreamIndex = 0,
+        QueryStreamChunk? DiskChunk = null, int DiskIndex = 0);
 
     private sealed class WorkspaceSession(Guid? savedId, ConnectionProfile profile, InfluxHttpClient client) : IDisposable
     {
@@ -40,7 +50,13 @@ internal sealed class MainPage : Component
         public ConnectionProfile Profile { get; } = profile;
         public InfluxHttpClient Client { get; } = client;
         public WorkspaceSnapshot? Snapshot { get; set; }
-        public void Dispose() { Snapshot = null; Client.Dispose(); }
+        public QueryResultSpool? Cache { get; private set; }
+        public void ReplaceCache(QueryResultSpool? next)
+        {
+            if (ReferenceEquals(Cache, next)) return;
+            var previous = Cache; Cache = next; previous?.Dispose();
+        }
+        public void Dispose() { Snapshot = null; ReplaceCache(null); Client.Dispose(); }
     }
 
     private enum QueryAction { Databases, Measurements, Retention, Fields, Tags, Values, Series, Preview }
@@ -63,6 +79,11 @@ internal sealed class MainPage : Component
     private readonly State<string> _sql = new("");
     private readonly State<IReadOnlyList<QueryStreamChunk>> _streamPages = new(Array.Empty<QueryStreamChunk>());
     private readonly State<int> _streamIndex = new(0);
+    private readonly State<QueryStreamChunk?> _diskChunk = new((QueryStreamChunk?)null);
+    private readonly State<int> _diskIndex = new(0);
+    private readonly State<string> _diskJump = new("1");
+    private readonly State<bool> _fileOperation = new(false);
+    private static readonly TimeSpan FullQueryTimeout = TimeSpan.FromMinutes(10);
     private const int StreamPageLimit = 16, StreamCellLimit = 64_000, StreamTextLimit = 2 * 1024 * 1024;
     private readonly State<int> _rowOffset = new(0);
     private readonly State<int> _columnOffset = new(0);
@@ -105,6 +126,7 @@ internal sealed class MainPage : Component
     {
         InvalidateRequest();
         _busy.Value = false;
+        _fileOperation.Value = false;
         _databases.Value = Array.Empty<string>();
         _confirmDelete.Value = false;
         _measurements.Value = Array.Empty<string>();
@@ -124,8 +146,12 @@ internal sealed class MainPage : Component
         _tagKey.Value = "";
     }
 
-    private void ResetResult()
+    private void ResetResult(bool dropCache = false)
     {
+        if (dropCache) _active.Value?.ReplaceCache(null);
+        _diskChunk.Value = null;
+        _diskIndex.Value = 0;
+        _diskJump.Value = "1";
         _result.Value = null;
         _streamPages.Value = Array.Empty<QueryStreamChunk>();
         _streamIndex.Value = 0;
@@ -316,7 +342,7 @@ internal sealed class MainPage : Component
             _retention.Value, _fields.Value, _tags.Value, _tagValues.Value, _series.Value, _result.Value,
             _rowOffset.Value, _columnOffset.Value, _cell.Value,
             _busy.Value ? "旧请求已取消，保留已收到的结果，可重新加载。" : _status.Value,
-            _sql.Value, _streamPages.Value, _streamIndex.Value);
+            _sql.Value, _streamPages.Value, _streamIndex.Value, _diskChunk.Value, _diskIndex.Value);
     }
 
     private void LeaveWorkspace()
@@ -364,6 +390,7 @@ internal sealed class MainPage : Component
         _retention.Value = state.Retention; _fields.Value = state.Fields; _tags.Value = state.Tags; _tagValues.Value = state.Values; _series.Value = state.Series;
         _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
         _sql.Value = state.Sql; _streamPages.Value = state.StreamPages ?? []; _streamIndex.Value = state.StreamIndex;
+        _diskChunk.Value = state.DiskChunk; _diskIndex.Value = state.DiskIndex; _diskJump.Value = (state.DiskIndex + 1).ToString();
         _status.Value = state.Status;
     }
 
@@ -397,7 +424,7 @@ internal sealed class MainPage : Component
         _measurementOffset.Value = 0;
         _retention.Value = null;
         ResetMeasurementObjects();
-        ResetResult();
+        ResetResult(dropCache: true);
         _queryDatabase.Value = database;
         _measurement.Value = "";
         _status.Value = "数据库已切换，旧元数据与结果已清除。";
@@ -407,7 +434,7 @@ internal sealed class MainPage : Component
     {
         if (_busy.Value || measurement == _measurement.Value) return;
         InvalidateRequest();
-        ResetResult();
+        ResetResult(dropCache: true);
         ResetMeasurementObjects();
         _measurement.Value = measurement;
         _status.Value = "测点已切换，旧元数据与结果已清除。";
@@ -425,7 +452,9 @@ internal sealed class MainPage : Component
     {
         InvalidateRequest();
         _busy.Value = false;
-        _status.Value = _streamPages.Value.Count > 0 ? "已取消；保留已收到的部分结果。" : "已取消。";
+        _status.Value = _fileOperation.Value ? "已请求取消；未完成缓存或导出不会替换原有结果。" :
+            _streamPages.Value.Count > 0 ? "已取消；保留已收到的部分结果。" : "已取消。";
+        _fileOperation.Value = false;
     }
 
     private void LoadMeasurementPage(int offset)
@@ -449,7 +478,7 @@ internal sealed class MainPage : Component
             case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = ""; break;
             case QueryAction.Values: _tagValues.Value = null; break;
             case QueryAction.Series: _series.Value = null; break;
-            case QueryAction.Preview: ResetResult(); break;
+            case QueryAction.Preview: ResetResult(dropCache: true); break;
         }
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
@@ -559,7 +588,7 @@ internal sealed class MainPage : Component
     {
         if (_busy.Value || sql == _sql.Value) return;
         _sql.Value = sql;
-        ResetResult();
+        ResetResult(dropCache: true);
         _status.Value = "查询文本已修改，旧结果已清除。";
     }
 
@@ -586,7 +615,7 @@ internal sealed class MainPage : Component
         try { ReadOnlyInfluxQl.Validate(_sql.Value, session.Profile.Database is not null); }
         catch (ArgumentException ex) { _status.Value = "只读校验未通过：" + ex.Message; return; }
         InvalidateRequest();
-        ResetResult();
+        ResetResult(dropCache: true);
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
         var source = new CancellationTokenSource();
@@ -673,6 +702,199 @@ internal sealed class MainPage : Component
         catch (InvalidOperationException) { }
     }
 
+    private void StartDiskQuery()
+    {
+        if (_busy.Value || _active.Value is not { } session) return;
+        try { ReadOnlyInfluxQl.Validate(_sql.Value, session.Profile.Database is not null); }
+        catch (ArgumentException ex) { _status.Value = "只读校验未通过：" + ex.Message; return; }
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        InvalidateRequest();
+        var source = new CancellationTokenSource();
+        _request = source;
+        var generation = _generation;
+        var db = _queryDatabase.Value; var sql = _sql.Value;
+        _busy.Value = true; _fileOperation.Value = true;
+        _status.Value = "正在完整读取到临时磁盘，未完成前保留原结果…";
+        _ = Task.Run(() => DiskQueryAsync(session, db, sql, source, generation, dispatcher));
+    }
+
+    private async Task DiskQueryAsync(WorkspaceSession session, string db, string sql,
+        CancellationTokenSource source, long generation, IDispatcher dispatcher)
+    {
+        QueryResultSpool? spool = null;
+        string status;
+        QueryStreamChunk? first = null;
+        bool complete = false;
+        try
+        {
+            spool = _spoolFactory();
+            var progress = System.Diagnostics.Stopwatch.StartNew();
+            await foreach (var chunk in session.Client.ExecuteReadOnlyAsync(db, sql, FullQueryTimeout, source.Token).ConfigureAwait(false))
+            {
+                await spool.AppendAsync(chunk, source.Token).ConfigureAwait(false);
+                if (spool.PageCount == 1 || progress.ElapsedMilliseconds >= 250)
+                {
+                    var display = $"缓存中：{spool.PageCount} 批 / {spool.RowCount} 行 / {spool.Bytes / 1048576.0:F1} MiB";
+                    dispatcher.Post(() => { if (generation == _generation && ReferenceEquals(_active.Value, session)) _status.Value = display; });
+                    progress.Restart();
+                }
+            }
+            await spool.CompleteAsync(source.Token).ConfigureAwait(false);
+            if (spool.PageCount > 0) first = await spool.ReadPageAsync(0, source.Token).ConfigureAwait(false);
+            source.Token.ThrowIfCancellationRequested();
+            complete = true;
+            status = $"完整磁盘结果：{spool.PageCount} 批 / {spool.RowCount} 行 / {spool.Bytes / 1048576.0:F1} MiB";
+        }
+        catch (OperationCanceledException) { status = "已取消磁盘读取，保留原结果。"; }
+        catch (InvalidDataException) { status = "达到磁盘缓存容量或格式限制，保留原结果；可直接流式导出。"; }
+        catch (InfluxClientException ex) { status = "查询中断（" + ex.Failure + "），保留原结果。"; }
+        catch { status = "磁盘读取失败，保留原结果。"; }
+
+        QueryResultSpool? ready = complete ? spool : null;
+        if (!complete) spool?.Dispose();
+        try
+        {
+            dispatcher.Post(() =>
+            {
+                if (generation != _generation || !ReferenceEquals(_active.Value, session)) { ready?.Dispose(); return; }
+                _request = null; _busy.Value = false; _fileOperation.Value = false;
+                if (ready is not null)
+                {
+                    ResetResult(dropCache: true);
+                    session.ReplaceCache(ready);
+                    _diskChunk.Value = first;
+                    _result.Value = first?.Page;
+                }
+                _status.Value = status;
+            });
+        }
+        catch (ObjectDisposedException) { ready?.Dispose(); }
+        catch (InvalidOperationException) { ready?.Dispose(); }
+        finally { source.Dispose(); }
+    }
+
+    private void StartDiskPage(int index)
+    {
+        if (_busy.Value || _active.Value is not { Cache: { } cache } session || index < 0 || index >= cache.PageCount) return;
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is null) return;
+        InvalidateRequest();
+        var source = new CancellationTokenSource(); _request = source; var generation = _generation;
+        _busy.Value = true; _fileOperation.Value = true;
+        _ = Task.Run(async () =>
+        {
+            QueryStreamChunk? page = null;
+            string status;
+            try { page = await cache.ReadPageAsync(index, source.Token).ConfigureAwait(false); status = $"磁盘页 {index + 1} / {cache.PageCount} · {cache.RowCount} 行总计"; }
+            catch (OperationCanceledException) { status = "已取消读页。"; }
+            catch { status = "磁盘页读取失败；原页保持不变。"; }
+            try
+            {
+                dispatcher.Post(() =>
+                {
+                    if (generation != _generation || !ReferenceEquals(_active.Value, session) || !ReferenceEquals(session.Cache, cache)) return;
+                    _request = null; _busy.Value = false; _fileOperation.Value = false;
+                    if (page is not null)
+                    {
+                        _diskIndex.Value = index; _diskJump.Value = (index + 1).ToString(); _diskChunk.Value = page;
+                        _result.Value = page.Page; _rowOffset.Value = _columnOffset.Value = 0; _cell.Value = null;
+                    }
+                    _status.Value = status;
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+            finally { source.Dispose(); }
+        });
+    }
+
+    private void StartExport(QueryExportFormat format)
+    {
+        if (_busy.Value || _active.Value is not { } session) return;
+        var cache = session.Cache;
+        if (cache is null)
+        {
+            try { ReadOnlyInfluxQl.Validate(_sql.Value, session.Profile.Database is not null); }
+            catch (ArgumentException ex) { _status.Value = "请先填写有效查询：" + ex.Message; return; }
+        }
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        var provider = Root?.Platform.Files;
+        if (dispatcher is null || _exportPicker is null && provider?.IsSupported != true)
+        { _status.Value = "当前平台不支持本地保存位置选择。"; return; }
+        InvalidateRequest();
+        var source = new CancellationTokenSource(); _request = source; var generation = _generation;
+        _busy.Value = true; _fileOperation.Value = true;
+        _status.Value = "请选择导出文件的保存位置…";
+        _ = ExportUiAsync(session, cache, _queryDatabase.Value, _sql.Value, format, provider, source, generation, dispatcher);
+    }
+
+    private async Task ExportUiAsync(WorkspaceSession session, QueryResultSpool? cache, string db, string sql,
+        QueryExportFormat format, StorageProvider? provider, CancellationTokenSource source, long generation, IDispatcher dispatcher)
+    {
+        string status;
+        try
+        {
+            string? path;
+            if (_exportPicker is not null) path = await _exportPicker(format, source.Token).ConfigureAwait(false);
+            else
+            {
+                string ext = format == QueryExportFormat.Json ? "json" : "csv";
+                var options = new FilePickerOptions
+                {
+                    Title = cache is null ? "重新查询并完整导出" : "导出完整磁盘缓存",
+                    DefaultExtension = ext, SuggestedFileName = "InfluxdbManager-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "." + ext
+                };
+                var type = new FilePickerFileType(ext.ToUpperInvariant());
+                type.Patterns.Add("*." + ext);
+                options.FileTypes.Add(type);
+                // Windows picker supplies its overwrite prompt; the exporter checks the original file stamp before commit.
+                var file = await provider!.SaveFileAsync(options).WaitAsync(source.Token).ConfigureAwait(false);
+                path = file?.Path;
+            }
+            source.Token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(path)) status = "已取消导出。";
+            else
+            {
+                if (!Path.IsPathFullyQualified(path)) throw new IOException("Not a local absolute file path.");
+                path = Path.GetFullPath(path);
+                var appRoot = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InfluxdbManager"));
+                if (path.StartsWith(appRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    throw new IOException("Application configuration/cache is not an export destination.");
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var result = await Task.Run(() => QueryExport.WriteAsync(cache is not null ? cache.ReadAllAsync(source.Token) :
+                    session.Client.ExecuteReadOnlyAsync(db, sql, FullQueryTimeout, source.Token), path, format,
+                    overwrite: File.Exists(path), progress: stats =>
+                    {
+                        if (stats.Pages != 1 && clock.ElapsedMilliseconds < 250) return;
+                        clock.Restart();
+                        dispatcher.Post(() =>
+                        {
+                            if (generation == _generation && ReferenceEquals(_active.Value, session))
+                                _status.Value = $"导出中：{stats.Pages} 批 / {stats.Rows} 行";
+                        });
+                    }, token: source.Token), source.Token).ConfigureAwait(false);
+                status = $"导出完成：{result.Pages} 批 / {result.Rows} 行（{Path.GetFileName(path)}）";
+            }
+        }
+        catch (OperationCanceledException) { status = "已取消导出，原文件未被未完成结果替换。"; }
+        catch (InvalidDataException) { status = "导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
+        catch (InfluxClientException ex) { status = "查询导出中断（" + ex.Failure + "），原文件保留。"; }
+        catch { status = "导出失败（容量、路径、文件权限、列结构或连接异常）；未完成文件不替换原文件。"; }
+        try
+        {
+            dispatcher.Post(() =>
+            {
+                if (generation != _generation || !ReferenceEquals(_active.Value, session)) return;
+                _request = null; _busy.Value = false; _fileOperation.Value = false; _status.Value = status;
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+        finally { source.Dispose(); }
+    }
+
     private async Task CopyCellAsync()
     {
         var page = _result.Value;
@@ -748,7 +970,14 @@ internal sealed class MainPage : Component
             new Div { Class = "row", Children = [
                 ActionButton("generate-sql", "生成 SELECT", GenerateSql, !busy),
                 ActionButton("run-sql", "执行只读 SQL", StartStreamQuery, !busy, true),
+                ActionButton("run-disk", "完整读取到临时磁盘", StartDiskQuery, !busy),
                 ActionButton("cancel-sql", "取消", CancelQuery, busy)
+            ] },
+            new Div { Class = "row", Children = [
+                new Text(_active.Value?.Cache is null ? "导出将重新执行当前只读 SQL" : "导出当前完整磁盘缓存"),
+                ActionButton("export-json", "JSON", () => StartExport(QueryExportFormat.Json), !busy),
+                ActionButton("export-csv", "CSV 长表", () => StartExport(QueryExportFormat.Csv), !busy),
+                ActionButton("export-wide", "CSV 宽表", () => StartExport(QueryExportFormat.CsvWide), !busy)
             ] },
             new Div { Class = "status", Children = [new Text(_status.Value)] },
             BuildStreamPageSelector(),
@@ -766,6 +995,21 @@ internal sealed class MainPage : Component
 
     private Node BuildStreamPageSelector()
     {
+        if (_active.Value?.Cache is { } cache)
+        {
+            var current = _diskChunk.Value;
+            return new Div { Class = "field", Children = [
+                new Text($"完整磁盘结果 · {cache.PageCount} 批 / {cache.RowCount} 行 · {cache.Bytes / 1048576.0:F1} MiB"),
+                new Text($"当前批 {_diskIndex.Value + 1} · {new ResultValue(ResultValueKind.String, current?.SeriesName ?? "空结果").DisplayText(55)} · " +
+                    string.Join(", ", current?.Tags.Take(6).Select(t => new ResultValue(ResultValueKind.String, t.Key + "=" + t.Value).DisplayText(60)) ?? [])),
+                new Div { Class = "row", Children = [
+                    ActionButton("disk-prev", "上一批", () => StartDiskPage(_diskIndex.Value - 1), !_busy.Value && _diskIndex.Value > 0),
+                    ActionButton("disk-next", "下一批", () => StartDiskPage(_diskIndex.Value + 1), !_busy.Value && _diskIndex.Value + 1 < cache.PageCount),
+                    new TextBoxCtl { Id = "disk-jump", Text = _diskJump.Value, TextChanged = v => _diskJump.Value = v, IsEnabled = !_busy.Value, Style = "width:100px;" },
+                    ActionButton("disk-go", "跳转批次", () => { if (int.TryParse(_diskJump.Value, out int number)) StartDiskPage(number - 1); }, !_busy.Value)
+                ] }
+            ] };
+        }
         var pages = _streamPages.Value;
         if (pages.Count == 0) return new Div();
         var items = new List<Node>();

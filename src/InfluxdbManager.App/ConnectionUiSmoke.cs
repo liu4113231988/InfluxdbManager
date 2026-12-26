@@ -211,6 +211,100 @@ internal static class ConnectionUiSmoke
         }
     }
 
+    internal static void VerifyDiskExport()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "influxui-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string cacheDir = Path.Combine(dir, "cache");
+        var store = new ConnectionStore(Path.Combine(dir, "connections.json"));
+        var original = Reactive.CurrentThreadDispatcher;
+        var dispatcher = new TestDispatcher();
+        var root = new UIRoot(dispatcher);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = ServeDiskExportAsync(listener, release.Task, timeout.Token);
+        try
+        {
+            root.Mount(new MainPage(store, () => new QueryResultSpool(cacheDir),
+                (format, _) => Task.FromResult<string?>(Path.Combine(dir, format == QueryExportFormat.Json ? "export.json" : "export.csv"))));
+            root.RunUntilIdle();
+            Set(root, "name", "disk fixture");
+            Set(root, "address", $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/disk");
+            Set(root, "database", "fixture");
+            Click(root, "open-query");
+            Set(root, "sql-editor", "SELECT * FROM m");
+            Click(root, "run-disk");
+            WaitFor(root, dispatcher, timeout.Token, "完整磁盘结果：20 批 / 20 行");
+            Set(root, "disk-jump", "20");
+            Click(root, "disk-go");
+            WaitFor(root, dispatcher, timeout.Token, "磁盘页 20 / 20");
+            Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Last disk page missing.");
+            var active = SessionIds(root).Single();
+            Click(root, "back");
+            Click(root, active);
+            Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Disk result lost on switch.");
+            Click(root, "export-json");
+            WaitFor(root, dispatcher, timeout.Token, "导出完成：20 批 / 20 行");
+            using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir, "export.json"))))
+                Require(doc.RootElement.GetProperty("chunks")[19].GetProperty("rows")[0][0].GetString() == "cache19",
+                    "Export omitted pages or reran cached query.");
+            Click(root, "run-disk");
+            WaitFor(root, dispatcher, timeout.Token, "缓存中：1 批");
+            Click(root, "cancel-sql");
+            release.TrySetResult();
+            Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Cancelled disk read lost old result.");
+            // Editing the query invalidates the sealed cache. Direct CSV intentionally reruns this new SQL.
+            Set(root, "sql-editor", "SELECT value FROM m");
+            Require(FindOrNull(root.RootElement, "disk-jump") is null, "Changed SQL retained stale disk cache.");
+            Click(root, "export-csv");
+            WaitFor(root, dispatcher, timeout.Token, "导出完成：20 批 / 20 行");
+            Require(File.ReadAllText(Path.Combine(dir, "export.csv")).Contains("direct19"), "Direct stream export incomplete.");
+            server.GetAwaiter().GetResult();
+            Click(root, "close-session");
+        }
+        finally
+        {
+            release.TrySetResult();
+            timeout.Cancel();
+            listener.Stop();
+            root.Unmount();
+            Reactive.CurrentThreadDispatcher = original;
+            // Cancelled background cleanup is asynchronous; bounded wait rather than deleting open files.
+            for (int i = 0; Directory.Exists(cacheDir) && Directory.EnumerateFiles(cacheDir).Any() && i < 100; i++)
+            { dispatcher.Drain(); Thread.Sleep(10); }
+            Require(!Directory.Exists(cacheDir) || !Directory.EnumerateFiles(cacheDir).Any(), "Session cache files leaked.");
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static async Task ServeDiskExportAsync(TcpListener listener, Task release, CancellationToken token)
+    {
+        for (int q = 0; q < 3; q++)
+        {
+            using var connection = await listener.AcceptTcpClientAsync(token);
+            await using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            var first = Uri.UnescapeDataString(await reader.ReadLineAsync(token) ?? "");
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(token))) { }
+            Require(first.StartsWith("GET /disk/query?db=fixture&chunked=true&chunk_size=200&q=SELECT ", StringComparison.Ordinal),
+                "Wrong disk/export request.");
+            string Chunk(string name) => "{\"results\":[{\"series\":[{\"name\":\"m\",\"columns\":[\"value\"],\"values\":[[\"" + name + "\"]]}]}]}\n";
+            if (q == 1)
+            {
+                // A partial response held open until the UI cancels; no complete cache can replace the old one.
+                string body = Chunk("incomplete");
+                await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body) + 8192}\r\nConnection: close\r\n\r\n{body}"), token);
+                await stream.FlushAsync(token);
+                await release.WaitAsync(token);
+                continue;
+            }
+            string response = string.Concat(Enumerable.Range(0, 20).Select(i => Chunk((q == 0 ? "cache" : "direct") + i)));
+            await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(response)}\r\nConnection: close\r\n\r\n{response}"), token);
+        }
+    }
+
     private static void WaitFor(UIRoot root, TestDispatcher dispatcher, CancellationToken token, string text)
     {
         while (!root.RootElement.TextContent.Contains(text, StringComparison.Ordinal))
