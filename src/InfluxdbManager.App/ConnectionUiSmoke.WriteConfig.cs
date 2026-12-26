@@ -33,8 +33,8 @@ internal static partial class ConnectionUiSmoke
             Require(new SettingsStore(Path.Combine(store.ConfigurationDirectory,"settings.json")).Load().Settings==new ManagerSettings(UiTheme.Dark,ResultRows:40,WriteBatchPoints:1),"Settings UI persistence failed.");
             Click(root,"config-back");Click(root,"new");Set(root,"name","write fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/lp");Click(root,"open-query");
-            Click(root,"load-databases");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"db-db");Click(root,"manage-objects");Click(root,"manage-write");
+            WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
+            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");Click(root,"manage-objects");Click(root,"manage-write");
             Set(root,"write-measurement","point");Set(root,"write-value","9007199254740993");Click(root,"write-type-Integer");
             Click(root,"write-point-preview");WaitFor(root,dispatcher,timeout.Token,"预览验证通过：1 个点");
             Require(writes.IsEmpty&&root.RootElement.TextContent.Contains("9007199254740993i"),"Preview sent or changed Int64.");
@@ -65,7 +65,8 @@ internal static partial class ConnectionUiSmoke
                 if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))length=int.Parse(line.Split(':')[1]);
             string body="";if(length>0){var chars=new char[length];int at=0;while(at<length){int n=await reader.ReadAsync(chars.AsMemory(at),token);if(n==0)throw new EndOfStreamException();at+=n;}body=new string(chars);}
             string response;string code="200 OK";
-            if(first.Contains("GET /lp/query?q=SHOW DATABASES"))response="""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""";
+            if(first.Contains("GET /lp/query?db=db&q=SHOW MEASUREMENTS"))response="""{"results":[{"series":[{"columns":["name"],"values":[["point"]]}]}]}""";
+            else if(first.Contains("GET /lp/query?q=SHOW DATABASES"))response="""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""";
             else if(first.Contains("GET /lp/query?db=db&q=SHOW RETENTION POLICIES ON \"db\""))response="""{"results":[{"series":[{"columns":["name"],"values":[["autogen"]]}]}]}""";
             else if(first=="POST /lp/write?db=db&rp=autogen&precision=ns HTTP/1.1")
             {

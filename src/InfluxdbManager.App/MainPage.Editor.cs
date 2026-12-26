@@ -245,7 +245,24 @@ internal sealed partial class MainPage
     {
         try
         {
-            bool dark=_settings.Value.Theme==UiTheme.Dark||_settings.Value.Theme==UiTheme.System&&AppTheme.Current?.Contains("dark",StringComparison.OrdinalIgnoreCase)==true;
+            bool dark=_settings.Value.Theme==UiTheme.Dark;
+            if(_settings.Value.Theme==UiTheme.System)
+            {
+                var root=Root?.RootElement;
+                string? variant=root?.GetAttribute("data-theme")??root?.GetAttributeOverride("data-theme");
+                if(string.Equals(variant,"dark",StringComparison.OrdinalIgnoreCase))dark=true;
+                else if(!string.Equals(variant,"light",StringComparison.OrdinalIgnoreCase))
+                {
+                    // The Fluent theme can follow native/media appearance independently of an
+                    // explicit settings value. Use its actual inherited text color when available.
+                    if(root?.ComputedStyle is{} style)
+                    {
+                        var color=style.ResolveColor(style.Color);
+                        dark=(color.R+color.G+color.B)/3f>.55f;
+                    }
+                    else dark=AppTheme.Current?.Contains("dark",StringComparison.OrdinalIgnoreCase)==true;
+                }
+            }
             if(_highlightText==text&&_highlightDark==dark)return _highlightCache;
             var spans=new List<InputHighlightSpan>();
             foreach(var t in InfluxQlEditor.Lex(text))

@@ -4,7 +4,7 @@
 
 - .NET 10 LTS（net10.0），Windows x64 Native AOT；不回退至 WPF/WinForms/WebView，也不引入额外运行时。
 - AwAUI 0.3.24 固定版本，Fluent/CSS，纯 C# UI。原因：该版本 AwAUI.Markup 生成器引用 Roslyn 5.12，.NET 10 SDK 10.0.405/Roslyn 5.9 不兼容。暂不添加 .awaui / 反射依赖；升级必须有明确收益和 AOT 回归。
-- 主工作台采用 AwAUI 原生 DropDownButton/MenuFlyoutItem、GridSplitter 和有界层级对象行，不将整个查询区放入长滚动表单。会话/数据库/测点展开状态与查询结果独立；查询编辑器与结果表格独立增缩，原生分割拖动受控比例；表格仅渲染有限批次。
+- 主工作台采用 AwAUI 原生 DropDownButton/MenuFlyoutItem、DialogHost、GridSplitter、自有通用 SVG 矢量图标和有界层级对象行；保存连接与活动连接分离，主机/端口/SSL 编辑映射至原完整 HTTP(S) URL，Ping 不发送认证，Test 与自动只读元数据加载绑定目标会话，不将整个查询区放入长滚动表单。会话/数据库/测点展开状态与查询结果独立；查询编辑器与结果表格独立增缩，原生分割拖动受控比例；表格仅渲染有限批次。
 - 数据表格采用显式列、强类型取值委托及虚拟化；AwAUI DataGrid 0.3.24 自身声明 IsAotCompatible=false，自动列及字符串绑定路径依赖反射。接入前逐路径验证，记录上游警告；不得全局屏蔽 IL2026/IL3050。
 - InfluxQL 编辑器独立词法模块，原生 TextArea.HighlightSpans 内联语法着色、按需上下文补全、快捷键、选择、历史和撤销；IME 组合期间不处理编辑快捷键。文档/单语句/语句数有界，全批次先校验、去除确认为注释的文本、统一外部空白，各语句 GET 且结果带 statement_id。对 MiniInflux 解析器有歧义的 INTO 和限定库标识符转义 fail closed，不开放任意写 SQL。
 

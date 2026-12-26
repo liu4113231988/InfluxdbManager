@@ -24,3 +24,5 @@
 实际 Windows 用户验收请按 [WINDOWS_TEST_GUIDE](WINDOWS_TEST_GUIDE.md) 执行。上一轮 [e716bd1 功能候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 已通过 Windows CI/原生自检，内层 ZIP 7,597,508 字节，SHA256 `c263369375cf724f8706affb03de49730f90806a9262b8b8aa1f5083d3dc5b30`（历史包）。根据用户真机反馈重构经典数据库工作台，[新布局候选 CI #51933149543](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543) 全绿，推荐下载 [新 Windows x64 Native AOT 候选包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543/artifacts/17905973249)（非正式 Release）。内层 ZIP 7,713,711 字节，SHA256 `a60b60f046ced8b3bcce4eed02af0d9420f5cb884c20f301e49f13a95e8025d4`，校验完整；无 PDB，附 Windows 测试指南。
 
 - 新布局：顶部下拉菜单、左侧可收合连接/数据库/测点、右上查询编辑器和右下结果集、双向可拖分割、底部状态栏。已通过实际框架软件布局、窄窗、浅/深色绘制和拖动回归；待用户真实 Windows/DPI/IME 验收。
+
+- 对照旧版实际截图的新连接（管理列表/设置）模态窗口、主机端口 SSL/完整 URL、独立 Ping/Test、原生图标工具栏与自动只读对象加载已完成；新候选 Windows CI 待核验，须继续用户桌面验收。

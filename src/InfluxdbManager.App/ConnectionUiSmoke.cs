@@ -22,6 +22,7 @@ internal static partial class ConnectionUiSmoke
         {
             root.Mount(new MainPage(store));
             root.RunUntilIdle();
+            Click(root,"new");
             Set(root, "name", "中文连接");
             Set(root, "password", "test-secret");
             var password = (InputElement)Find(root.RootElement, "password");
@@ -41,6 +42,7 @@ internal static partial class ConnectionUiSmoke
             Click(root, "delete");
             Require(store.Load().Items.Count == 1, "Delete did not persist.");
             Click(root, "profile-" + entry.Id.ToString("N"));
+            Click(root,"manager-edit");
             Require(((InputElement)Find(root.RootElement, "name")).Value == "中文连接", "Select did not load profile.");
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -68,7 +70,6 @@ internal static partial class ConnectionUiSmoke
                 Require(root.RootElement.TextContent.Contains("testdb"), "Database preview missing.");
                 Click(root, "open-query");
                 Click(root, "db-testdb");
-                Click(root, "load-measurements");
                 WaitFor(root, dispatcher, timeout.Token, "测点列表：1 项");
                 Set(root, "tree-filter", "no-match");
                 Require(FindOrNull(root.RootElement, "measurement-fixture") is null, "Metadata filter did not hide non-match.");
@@ -98,7 +99,7 @@ internal static partial class ConnectionUiSmoke
                 Require(root.RootElement.TextContent.Contains("alpha"), "Tag values tree missing.");
                 var firstSession = SessionIds(root).Single();
                 Click(root, "back");
-                Click(root, "new");
+                Click(root, "manager-new");
                 Set(root, "name", "第二连接");
                 using var secondListener = new TcpListener(IPAddress.Loopback, 0);
                 secondListener.Start();
@@ -112,6 +113,7 @@ internal static partial class ConnectionUiSmoke
                     Set(root, "password", "second-secret");
                     Click(root, "allow-http-auth");
                     Click(root, "open-query");
+                    WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");
                     var secondSession = SessionIds(root).Single(x => x != firstSession);
                     Require(SessionIds(root).Length == 2, "Two independent sessions were not opened.");
                     Set(root, "query-measurement", "other");
@@ -148,7 +150,7 @@ internal static partial class ConnectionUiSmoke
                     Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-beta"), "Second series not selectable.");
                     Require(Find(root.RootElement, "stream-page-1").TextContent.Contains("site=beta"), "Tag context missing.");
                     Click(root, "back");
-                    Click(root, firstSession);
+                    Click(root, "manager-close");
                     Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-beta") &&
                         ((InputElement)Find(root.RootElement,"sql-editor")).Value.Contains("GROUP BY site"), "Stream selection or SQL lost on session switch.");
                     Click(root, "run-sql");
@@ -161,13 +163,17 @@ internal static partial class ConnectionUiSmoke
                 }
                 finally { secondListener.Stop(); }
                 server.GetAwaiter().GetResult();
+                Click(root,"new");
+                Set(root,"name","pending test");
+                Set(root,"address",$"http://127.0.0.1:{port}/api");
                 Set(root, "database", "scope");
                 Require(!root.RootElement.TextContent.Contains("testdb"), "Stale database preview retained.");
                 Set(root, "database", "scope");
                 // A second test starts against a listening socket that never sends a response.
                 // Switching profiles must immediately cancel and clear the old result.
                 Click(root, "test");
-                Click(root, "new");
+                Click(root, "editor-cancel");
+                Click(root, "manager-new");
                 for (int spin = 0; spin < 15; spin++)
                 {
                     dispatcher.Drain();
@@ -182,11 +188,13 @@ internal static partial class ConnectionUiSmoke
             root.Unmount();
             root.Mount(new MainPage(store));
             root.RunUntilIdle();
+            Click(root,"back");
             Require(root.RootElement.TextContent.Contains("中文连接"), "Restart did not reload profile.");
             Click(root, "profile-" + entry.Id.ToString("N"));
             Click(root, "open-query");
             Click(root, "back");
             Require(SessionIds(root).Length == 1, "Back closed the session.");
+            Click(root,"manager-edit");
             Set(root, "address", "http://localhost:9999");
             Click(root, "save");
             Require(SessionIds(root).Length == 0, "Editing saved endpoint retained stale connection session.");
@@ -230,10 +238,12 @@ internal static partial class ConnectionUiSmoke
             root.Mount(new MainPage(store, () => new QueryResultSpool(cacheDir),
                 (format, _) => Task.FromResult<string?>(Path.Combine(dir, format == QueryExportFormat.Json ? "export.json" : "export.csv"))));
             root.RunUntilIdle();
+            Click(root,"new");
             Set(root, "name", "disk fixture");
             Set(root, "address", $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/disk");
             Set(root, "database", "fixture");
             Click(root, "open-query");
+            WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");
             Set(root, "sql-editor", "SELECT * FROM m");
             Click(root, "run-disk");
             WaitFor(root, dispatcher, timeout.Token, "完整磁盘结果：20 批 / 20 行");
@@ -243,7 +253,7 @@ internal static partial class ConnectionUiSmoke
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Last disk page missing.");
             var active = SessionIds(root).Single();
             Click(root, "back");
-            Click(root, active);
+            Click(root,"manager-close");
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Disk result lost on switch.");
             Click(root, "export-json");
             WaitFor(root, dispatcher, timeout.Token, "导出完成：20 批 / 20 行");
@@ -281,13 +291,20 @@ internal static partial class ConnectionUiSmoke
 
     private static async Task ServeDiskExportAsync(TcpListener listener, Task release, CancellationToken token)
     {
-        for (int q = 0; q < 3; q++)
+        for (int q = -1; q < 3; q++)
         {
             using var connection = await listener.AcceptTcpClientAsync(token);
             await using var stream = connection.GetStream();
             using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
             var first = Uri.UnescapeDataString(await reader.ReadLineAsync(token) ?? "");
             while (!string.IsNullOrEmpty(await reader.ReadLineAsync(token))) { }
+            if(q<0)
+            {
+                Require(first.StartsWith("GET /disk/query?db=fixture&q=SHOW MEASUREMENTS LIMIT 200"),"Wrong initial measurement request.");
+                const string metadata="""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""";
+                await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(metadata)}\r\nConnection: close\r\n\r\n{metadata}"),token);
+                continue;
+            }
             Require(first.StartsWith("GET /disk/query?db=fixture&chunked=true&chunk_size=200&q=SELECT ", StringComparison.Ordinal),
                 "Wrong disk/export request.");
             string Chunk(string name) => "{\"results\":[{\"series\":[{\"name\":\"m\",\"columns\":[\"value\"],\"values\":[[\"" + name + "\"]]}]}]}\n";
@@ -318,6 +335,8 @@ internal static partial class ConnectionUiSmoke
 
     private static void Set(UIRoot root, string id, string text)
     {
+        if(id=="address"&&FindOrNull(root.RootElement,id) is null&&FindOrNull(root.RootElement,"address-mode") is not null)
+            Click(root,"address-mode");
         var input = (InputElement)Find(root.RootElement, id);
         Require(input.Focus(), "Input could not receive focus: " + id);
         input.SelectAll();
@@ -385,17 +404,21 @@ internal static partial class ConnectionUiSmoke
             foreach (var next in Walk(child)) yield return next;
     }
 
-    private static async Task ServeSecondAsync(TcpListener listener, CancellationToken token)
+    private static async Task ServeSecondAsync(TcpListener listener,CancellationToken token)
     {
-        using var connection = await listener.AcceptTcpClientAsync(token);
-        await using var stream = connection.GetStream();
-        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-        var request = await reader.ReadLineAsync(token);
-        await RequireAuthAsync(reader, token, "second-user:second-secret");
-        Require(Uri.UnescapeDataString(request ?? "").StartsWith("GET /second/query?db=second_db&q=SELECT * FROM \"other\"", StringComparison.Ordinal),
-            "Second session targeted the wrong database or path.");
-        const string json = """{"results":[{"series":[{"columns":["time","value"],"values":[["2026-01-01T00:00:00Z","second-only"]]}]}]}""";
-        await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(json)}\r\nConnection: close\r\n\r\n{json}"), token);
+        for(int i=0;i<2;i++)
+        {
+            using var connection=await listener.AcceptTcpClientAsync(token);
+            await using var stream=connection.GetStream();
+            using var reader=new StreamReader(stream,Encoding.ASCII,leaveOpen:true);
+            var request=Uri.UnescapeDataString(await reader.ReadLineAsync(token)??"");
+            await RequireAuthAsync(reader,token,"second-user:second-secret");
+            Require(request.StartsWith(i==0?"GET /second/query?db=second_db&q=SHOW MEASUREMENTS LIMIT 200":"GET /second/query?db=second_db&q=SELECT * FROM \"other\"",StringComparison.Ordinal),
+                "Second session targeted the wrong database or path.");
+            string json=i==0?"""{"results":[{"series":[{"columns":["name"],"values":[["other"]]}]}]}""":
+                """{"results":[{"series":[{"columns":["time","value"],"values":[["2026-01-01T00:00:00Z","second-only"]]}]}]}""";
+            await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(json)}\r\nConnection: close\r\n\r\n{json}"),token);
+        }
     }
 
     private static async Task RequireAuthAsync(StreamReader reader, CancellationToken token, string value)

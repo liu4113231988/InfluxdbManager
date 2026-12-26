@@ -21,9 +21,9 @@ internal static partial class ConnectionUiSmoke
         try
         {
             root.Mount(new MainPage(store,exportPicker:(_,_)=>Task.FromResult<string?>(export)));root.RunUntilIdle();
-            Set(root,"name","editor fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
-            Click(root,"open-query");Click(root,"load-databases");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"db-db");Click(root,"load-measurements");WaitFor(root,dispatcher,timeout.Token,"测点列表：2 项");Click(root,"measurement-m");
+            Click(root,"new");Set(root,"name","editor fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
+            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
+            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测点列表：2 项");Click(root,"measurement-m");
             string TextValue()=>((InputElement)Find(root.RootElement,"sql-editor")).Value;
             void Caret(int a,int b){var input=(InputElement)Find(root.RootElement,"sql-editor");Require(input.Focus(),"Editor focus failed.");input.SetSelectionRange(a,b);root.RunUntilIdle();}
             void Key(PhysicalKey key,KeyModifiers modifiers,string logical)

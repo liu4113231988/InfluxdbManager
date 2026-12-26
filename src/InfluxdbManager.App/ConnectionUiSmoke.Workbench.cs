@@ -67,10 +67,21 @@ internal static partial class ConnectionUiSmoke
                 root.Input.DispatchPointer(Event(RawPointerEventType.Up,end,PointerButtons.Left,PointerButtons.None),grip);Frame();
             }
             Frame();
+            Require(FindOrNull(root.RootElement,"connection-edit-dialog") is null,"Initial screen should not be a form.");
+            ClickLayout("back");
+            Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Connection list dialog missing.");
+            Require(Bounds("connection-list-dialog").Width>=500&&Bounds("connection-list-dialog").Height>=250,"Manager dialog collapsed.");
+            ClickLayout("manager-new");
+            Require(Bounds("connection-edit-dialog").Width>=500&&Bounds("host").Width>100&&Bounds("port").Width>50,"Connection editor columns collapsed.");
+            window.Resize(new Size(920,660),1);Frame();
+            var form=Bounds("connection-edit-dialog");var save=Bounds("save");
+            Require(form.X>=0&&form.X+form.Width<=920&&save.Y+save.Height<=660,"Connection dialog clipped in narrow window.");
+            window.Resize(new Size(1280,800),1);Frame();
+            Require(FindOrNull(root.RootElement,"host") is not null&&FindOrNull(root.RootElement,"port") is not null,"Host/port editor missing.");
             Set(root,"name","Layout fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
-            Set(root,"database","db");ClickLayout("save");ClickLayout("open-query");
-            ClickLayout("load-measurements");WaitLayout("测点列表：2 项");ClickLayout("measurement-m");
+            Set(root,"database","db");ClickLayout("save");Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Save did not return to manager.");ClickLayout("open-query");
+            WaitLayout("测点列表：2 项");ClickLayout("measurement-m");
             ClickLayout("load-fields");WaitLayout("字段：1 项");
             Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("流式查询完成：1 批 / 1 行");
             CheckLayout(1280,800);
@@ -94,6 +105,10 @@ internal static partial class ConnectionUiSmoke
             root.Input.Click(menu);Frame();ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null,"Database menu failed.");
             ClickLayout("back-to-query");Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&requests.Count(q=>q.StartsWith("SELECT "))==1,"Menu navigation lost result or re-executed query.");
             CheckLayout(1600,900);
+            ClickLayout("back");
+            Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Connection list did not open over workspace.");
+            ClickLayout("manager-close");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&FindOrNull(root.RootElement,"result-0-1") is not null,"Closing manager lost workspace.");
         }
         finally
         {

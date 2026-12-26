@@ -21,7 +21,7 @@ internal static partial class ConnectionUiSmoke
         {
             root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
             string address=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server";
-            Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");
+            Click(root,"new");Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"manage-objects");Click(root,"manage-server");
             Click(root,"server-refresh-accounts");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
             Click(root,"server-user-reader");Click(root,"server-load-grants");WaitFor(root,dispatcher,timeout.Token,"reader 的数据库权限：1 项");
@@ -52,7 +52,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
 
             Click(root,"new");Set(root,"name","mini account");Set(root,"address",address);Click(root,"mini-backend");
-            Click(root,"open-query");Click(root,"manage-objects");Click(root,"manage-server");Click(root,"server-refresh-accounts");
+            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"manage-objects");Click(root,"manage-server");Click(root,"server-refresh-accounts");
             WaitFor(root,dispatcher,timeout.Token,"命名 Token：1 项");
             Require(FindOrNull(root.RootElement,"server-create-user") is null,"MiniInflux displayed unsupported user CRUD.");
             Set(root,"server-name","newtoken");Click(root,"server-token-permission-Read");Click(root,"server-create-token");
@@ -98,6 +98,7 @@ internal static partial class ConnectionUiSmoke
             {
                 result=first switch
                 {
+                    var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
                     var q when q.Contains("q=SHOW USERS")=>userCreated?
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false],["newuser",false]]}]}]}""":
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false]]}]}]}""",

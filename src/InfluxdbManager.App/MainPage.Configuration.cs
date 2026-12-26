@@ -55,6 +55,13 @@ internal sealed partial class MainPage
         catch{_status.Value="设置保存失败，原文件保留。";}
     }
     private void ResetConfiguration(){_configurationMode.Value=false;_importPlan.Value=null;}
+    private void ReturnFromConfiguration()
+    {
+        ResetConfiguration();
+        if(_connectionDialog.Value!=ConnectionDialog.None)return;
+        var previous=_returnSession;_returnSession=null;
+        if(previous is not null&&_sessions.Value.Contains(previous))ActivateSession(previous);
+    }
     private async Task<string?> PickLocalAsync(LocalFileKind kind,StorageProvider? provider,CancellationToken token)
     {
         if(_localPicker is not null)return await _localPicker(kind,token).ConfigureAwait(false);
@@ -108,13 +115,14 @@ internal sealed partial class MainPage
         {
             if(generation!=_generation)return;_request=null;_busy.Value=false;
             _status.Value=status;_importPlan.Value=plan;_configurationMode.Value=plan is not null;
+            if(plan is null){ReturnFromConfiguration();_status.Value=status;}
         });}catch(ObjectDisposedException){}catch(InvalidOperationException){}
     }
     private void ConfirmImport(ConnectionMergePlan plan)
     {
         if(_busy.Value||!ReferenceEquals(plan,_importPlan.Value)||plan.BaseRevision!=_revision||!_canSave.Value)return;
-        if(plan.Added.Count==0){ResetConfiguration();_status.Value="没有新增连接。";return;}
-        if(Persist(plan.Items)){ResetConfiguration();_status.Value=$"已合并 {plan.Added.Count} 个连接，现有连接未覆盖。";}
+        if(plan.Added.Count==0){ReturnFromConfiguration();_status.Value="没有新增连接。";return;}
+        if(Persist(plan.Items)){ReturnFromConfiguration();_status.Value=$"已合并 {plan.Added.Count} 个连接，现有连接未覆盖。";}
     }
     private Node BuildConfigurationPanel()
     {
@@ -125,7 +133,7 @@ internal sealed partial class MainPage
                 new Text("新版连接导入预览"){Class="section"},new Text(_status.Value){Class="status"},
                 new Text("只合并新增；相同项跳过、同名不同配置自动重命名，不替换已有连接。"),
                 new Div{Class="database-list",Children=[..plan.Added.Take(200).Select(x=>(Node)new Text(x))]},
-                new Div{Class="row",Children=[ActionButton("config-import-confirm","确认合并",()=>ConfirmImport(plan),enabled,true),ActionButton("config-back","取消",ResetConfiguration,enabled)]}
+                new Div{Class="row",Children=[ActionButton("config-import-confirm","确认合并",()=>ConfirmImport(plan),enabled,true),ActionButton("config-back","取消",ReturnFromConfiguration,enabled)]}
             ]};
         var d=_settingsDraft.Value;
         return new Div{Class="panel",Children=[
@@ -140,7 +148,7 @@ internal sealed partial class MainPage
             Field("导入每批最大点数（1–5000）","settings-batch",d.Batch,v=>_settingsDraft.Value=_settingsDraft.Value with{Batch=v},enabled),
             Field("单批写入请求超时（5–120 秒）","settings-write",d.Write,v=>_settingsDraft.Value=_settingsDraft.Value with{Write=v},enabled),
             new Div{Class="row",Children=[ActionButton("settings-save","保存并应用",SaveSettings,enabled&&_settingsWritable.Value,true),
-                ActionButton("settings-defaults","恢复默认值",()=>_settingsDraft.Value=new(),enabled),ActionButton("config-back","返回连接管理",ResetConfiguration,enabled)]},
+                ActionButton("settings-defaults","恢复默认值",()=>_settingsDraft.Value=new(),enabled),ActionButton("config-back","关闭",ReturnFromConfiguration,enabled)]},
             new Div{Class="status",Children=[new Text(_status.Value)]},
             new Text("关于 InfluxdbManager"){Class="section"},
             new Text(".NET 10 · AwAUI · Windows x64 Native AOT · 开发预览版"),

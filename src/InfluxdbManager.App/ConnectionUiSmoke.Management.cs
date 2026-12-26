@@ -26,7 +26,7 @@ internal static partial class ConnectionUiSmoke
         {
             root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));
             root.RunUntilIdle();
-            Set(root,"name","management fixture");
+            Click(root,"new");Set(root,"name","management fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/admin-test");
             Click(root,"token-auth");
             Set(root,"password","fixture-token");
@@ -34,9 +34,8 @@ internal static partial class ConnectionUiSmoke
             Click(root,"save");
             Require(!File.ReadAllText(Path.Combine(dir,"connections.json")).Contains("fixture-token"), "Token persisted.");
             Click(root,"open-query");
-            Click(root,"manage-objects");
-            Click(root,"manage-reload-dbs");
             WaitFor(root,dispatcher,timeout.Token,"数据库列表：203 项");
+            Click(root,"manage-objects");
             Require(FindOrNull(root.RootElement,"db-a") is null,"Large database list rendered unbounded.");
             Set(root,"tree-filter","a");
             Click(root,"db-a");
