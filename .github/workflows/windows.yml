@@ -22,6 +22,8 @@ jobs:
       - run: dotnet restore InfluxdbManager.slnx --locked-mode
       - run: dotnet build InfluxdbManager.slnx -c Release --no-restore
       - run: dotnet run --project tests/InfluxdbManager.SmokeTests -c Release --no-build
+      - name: Managed connection UI smoke
+        run: dotnet run --project src/InfluxdbManager.App -c Release --no-build -- --self-test
       - name: Publish Windows Native AOT
         run: dotnet publish src/InfluxdbManager.App -p:PublishProfile=WindowsX64Aot
       - name: Run Native AOT smoke

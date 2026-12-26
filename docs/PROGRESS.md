@@ -23,3 +23,12 @@
 - 验证：.NET 10 Release build 0 warning / 0 error；managed smoke 和应用 --self-test 通过。模拟覆盖 401/302、HTTP 200 内错误、格式异常、空列表、Unicode、超限、超时/取消、凭据脱敏、限定库阻止枚举。专用 IPv4 回环 TCP fixture 真实发起 HTTP Basic、反向代理路径、Ping、数据库查询及禁止重定向，未访问生产库。新增代码提交 `ffa5060bdc207f6d65278cf7f42c0ddc625617ad` 的 [Windows CI #51901519380](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51901519380) 全部成功：锁定 restore、Release、managed smoke、win-x64 Native AOT 编译及原生 EXE 自检通过；日志中未出现 IL2026/IL3050。
 - CI checkout/setup-dotnet 更新为 v5，修复 v4 Node.js 20 弃用提示；新版 Actions CI 通过，未出现此前 Node.js 20 弃用警告。未来不同时发布 Linux/macOS。
 - 下一步：继续 P0-04/05（真实 Windows 与数据表格 AOT），并在 P1 完成受限数据库验证与连接管理 UI；真实 InfluxDB/MiniInflux 兼容性尚未验证。
+
+## 2026-12-26 · 连接管理与真实 InfluxDB 验证（P1-01a / P1-02b1）
+
+- AwAUI 主窗口由占位页面改为左侧连接清单、右侧编辑表单和数据库预览。支持新建/编辑/复制/上移下移/删除二次确认、URL 校验、Ping 版本与耗时、异步测试/取消、错误提示。切换/取消后迟到请求不得覆盖结果；数据库预览最多展示 200 项并注明总量，避免大列表卡住界面。
+- 新配置采用 LocalApplicationData 独立版本化 JSON、1 MiB/500 条限制、名称去重、原子保存及修订号防止旧窗口覆盖；异常/损坏文件保留，不允许继续写。密码仅当前内存编辑会话，改变地址或用户名时清空，HTTP 认证必须显式允许，不持久化密码或明文认证许可。
+- 指定数据库使用带独立 db 参数的只读 SHOW MEASUREMENTS LIMIT 1；不枚举其他数据库。无指定库时 SHOW DATABASES。连接测试仅证明对应元数据请求成功，不等同完整 CRUD 权限。
+- Release build 0 warning/0 error，Core smoke 和应用 --self-test 通过。AwAUI UIRoot 实际挂载控件与输入/点击事件验证中文名称、密码遮盖、CRUD、复制清密、排序、删除确认、重新加载、改变地址清密、真实回环 Ping/SHOW DATABASES、切换后不保留旧结果。未创建 Windows OS 窗口或验证布局、IME/RDP。
+- 从 [InfluxDB 1.12.3 官方发布](https://github.com/influxdata/influxdb/releases/tag/v1.12.3) 获取 Linux AMD64 测试包并核验 SHA256（5649b7d4b6c4ececd98d3438719300dbf9692c3139e201df1f32fe4b03466cd7）；独立临时目录、仅回环、启用认证，验证管理员列表、受限 reader 对 allowed_db 的真实测点元数据、forbidden_db 拒绝和错误密码拒绝。测试结束停止服务器，不访问真实生产数据。可在 Release 构建后用 `bash tests/fixtures/influxdb-1.12.3.sh <官方tar.gz>` 复现。Linux 仅测试数据库，不发布桌面 Linux 版本。
+- Windows 新 CI 待验证；P1-01a/P1-02b1 代码和上述测试通过，其余多会话、旧配置迁移/安全持久化、MiniInflux、DataGrid AOT 与 Windows 真机仍未完成。下一步为 P0-05 数据网格风险门槛、P1-01b/P2 元数据对象树及查询工作区。

@@ -108,6 +108,15 @@ public sealed class InfluxHttpClient : IDisposable
         return SendAsync("query?q=" + Uri.EscapeDataString("SHOW DATABASES"), ParseDatabasesAsync, cancellationToken);
     }
 
+    /// <summary>Test metadata access to exactly the configured database, without enumerating other databases.</summary>
+    public Task<IReadOnlyList<string>> ProbeConfiguredDatabaseAsync(CancellationToken cancellationToken = default)
+    {
+        if (_database is null)
+            throw new InvalidOperationException("No database is configured.");
+        return SendAsync("query?db=" + Uri.EscapeDataString(_database) +
+            "&q=" + Uri.EscapeDataString("SHOW MEASUREMENTS LIMIT 1"), ParseDatabasesAsync, cancellationToken);
+    }
+
     private async Task<T> SendAsync<T>(string path,
         Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken)
     {
@@ -215,9 +224,9 @@ public sealed class InfluxHttpClient : IDisposable
     }
 
     private static InfluxClientException Invalid() =>
-        new(InfluxFailure.InvalidResponse, "InfluxDB database-list response is invalid.");
+        new(InfluxFailure.InvalidResponse, "InfluxDB metadata response is invalid.");
     private static InfluxClientException TooLarge() =>
-        new(InfluxFailure.ResponseTooLarge, "InfluxDB database-list response exceeds the 2 MiB limit.");
+        new(InfluxFailure.ResponseTooLarge, "InfluxDB metadata response exceeds the 2 MiB limit.");
 
     public void Dispose() => _http.Dispose();
 }

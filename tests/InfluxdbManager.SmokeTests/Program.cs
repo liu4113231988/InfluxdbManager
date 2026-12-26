@@ -1,3 +1,7 @@
 using InfluxdbManager.Core;
 FoundationSmoke.Verify();
-Console.WriteLine("PASS: source-generated profile JSON, Unicode, endpoint validation, HTTP ping/database metadata, errors, cancellation and redaction.");
+Console.WriteLine("PASS: profile JSON, profile file CRUD/revisions, endpoint validation, HTTP metadata, errors, cancellation and redaction.");
+if (args.Length == 2 && args[0] == "--influx-fixture" && int.TryParse(args[1], out int port))
+    await RealInfluxFixture.VerifyAsync(port);
+else if (args.Length != 0)
+    throw new ArgumentException("Expected --influx-fixture <loopback-port>.");

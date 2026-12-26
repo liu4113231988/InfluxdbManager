@@ -45,6 +45,16 @@ internal static class InfluxHttpSmoke
             catch (InvalidOperationException) { }
         }
 
+        using (var scoped = new InfluxHttpClient(profile with { Database = "库 &?" }, secret, false, null,
+                   new FakeHandler((request, _) =>
+                   {
+                       Require(request.RequestUri!.Query.StartsWith("?db=" + Uri.EscapeDataString("库 &?") +
+                           "&q=", StringComparison.Ordinal), "Scoped metadata query database");
+                       Require(Uri.UnescapeDataString(request.RequestUri.Query).EndsWith("SHOW MEASUREMENTS LIMIT 1"), "Scoped metadata query");
+                       return Task.FromResult(JsonResponse("""{"results":[{}]}"""));
+                   })))
+            Require((await scoped.ProbeConfiguredDatabaseAsync()).Count == 0, "Empty scoped database");
+
         var insecure = new FakeHandler((_, _) => throw new InvalidOperationException("Unexpected HTTP request."));
         try
         {

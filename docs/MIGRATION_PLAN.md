@@ -16,10 +16,13 @@
 
 ## P1 连接与 HTTP 核心
 - [ ] P1-01 连接配置 CRUD、复制、排序、测试/ping/版本/延迟、多连接同时打开、默认库、基础 URL 校验；首次启动空状态。
+  - [x] P1-01a 连接管理界面、配置 CRUD/复制/排序、删除二次确认、密码框、测试/取消、数据库预览、空状态；AwAUI 实际组件事件和临时配置文件测试通过。
+  - [ ] P1-01b 多连接工作区、会话复用和密码安全持久化、Windows 真机布局与输入法。
 - [ ] P1-02 HTTP 客户端、认证、连接池、单连接 TLS、超时/取消、错误脱敏、响应协议测试（含 401/403/429/5xx/200 内部错误）。开发中：
   - [x] P1-02a 只读 Ping/SHOW DATABASES 最小客户端；实际回环 HTTP 与模拟协议异常已验证（非真实数据库）；Basic 认证默认仅 HTTPS、HTTP 明确 opt-in、禁止重定向、连接隔离、2 MiB 元数据上限和请求超时/取消。
-  - [ ] P1-02b 数据库限定环境的连接测试及 SHOW 元数据、通用查询/POST、状态码细分、受控错误文本、完整真实 TLS/认证与服务器测试。
-- [ ] P1-03 旧连接及配置导入/导出：版本识别、中文、重复项、原子保存/损坏恢复、独立凭据保护、密码不随默认导出；禁止覆盖源配置。
+  - [x] P1-02b1 指定库只读 SHOW MEASUREMENTS LIMIT 1 验证、禁止跨库枚举；真实 InfluxDB 1.12.3 临时库管理员/受限 reader/错误密码通过。
+  - [ ] P1-02b2 通用 SHOW 元数据、通用查询/POST、状态码细分、受控错误文本、真实 TLS 和 MiniInflux 实例测试。
+- [ ] P1-03 旧连接及配置导入/导出（当前新配置已支持版本化 JSON、原子替换、修订号防止覆盖、损坏保留，密码未持久化）：版本识别、中文、重复项、原子保存/损坏恢复、独立凭据保护、密码不随默认导出；禁止覆盖源配置。
 - [ ] P1-04 目标库限定、权限不足友好显示、并发与迟到响应处理；InfluxDB 1.12.3 和 MiniInflux 实例验证。
 
 ## P2 主工作区与元数据
@@ -59,7 +62,7 @@
 
 | 旧实现 | 新任务 | 当前 |
 |---|---|---|
-| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 未迁移 |
+| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置与测试界面初步迁移；多连接会话、对象树和真机待完成 |
 | CreateDatabaseDialog、数据库右键命令 | P4-01 | 未迁移 |
 | MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 未迁移 |
 | QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 未迁移 |

@@ -5,6 +5,7 @@ public static class FoundationSmoke
     public static void Verify()
     {
         InfluxHttpSmoke.VerifyAsync().GetAwaiter().GetResult();
+        ConnectionStoreSmoke.Verify();
         var profile = new ConnectionProfile("测试", "https://localhost:8086/", "metrics", "reader");
         if (ConnectionProfile.Deserialize(ConnectionProfile.Serialize(profile)) != profile ||
             profile.ValidateEndpoint().Port != 8086)
