@@ -1,0 +1,223 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+
+namespace InfluxdbManager.Core;
+
+public sealed record InfluxPingResult(string? Version, TimeSpan Latency);
+
+public enum InfluxFailure
+{
+    HttpStatus, Network, Timeout, ServerError, InvalidResponse, ResponseTooLarge
+}
+
+/// <summary>Safe diagnostic: deliberately excludes URLs, credentials and untrusted response text.</summary>
+public sealed class InfluxClientException(InfluxFailure failure, string message, HttpStatusCode? statusCode = null)
+    : Exception(message)
+{
+    public InfluxFailure Failure { get; } = failure;
+    public HttpStatusCode? StatusCode { get; } = statusCode;
+}
+
+/// <summary>One reusable client per connection. No global certificate or authentication state.</summary>
+public sealed class InfluxHttpClient : IDisposable
+{
+    private const int MetadataLimit = 2 * 1024 * 1024;
+    private readonly HttpClient _http;
+    private readonly Uri _baseUri;
+    private readonly AuthenticationHeaderValue? _authorization;
+    private readonly TimeSpan _timeout;
+    private readonly string? _database;
+
+    public InfluxHttpClient(ConnectionProfile profile, string? password = null,
+        bool allowInsecureHttpAuthentication = false, TimeSpan? timeout = null)
+        : this(profile, password, allowInsecureHttpAuthentication, timeout, CreateHandler()) { }
+
+    internal InfluxHttpClient(ConnectionProfile profile, string? password,
+        bool allowInsecureHttpAuthentication, TimeSpan? timeout, HttpMessageHandler handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        try
+        {
+            var endpoint = profile.ValidateEndpoint();
+            // Relative operations must preserve any reverse-proxy directory.
+            _baseUri = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + '/', UriKind.Absolute);
+            _database = string.IsNullOrWhiteSpace(profile.Database) ? null : profile.Database;
+            _timeout = timeout ?? TimeSpan.FromSeconds(15);
+            if (_timeout <= TimeSpan.Zero || _timeout > TimeSpan.FromMinutes(2))
+                throw new ArgumentOutOfRangeException(nameof(timeout), "Metadata timeout must be > 0 and <= 2 minutes.");
+
+            if (string.IsNullOrEmpty(profile.UserName))
+            {
+                if (!string.IsNullOrEmpty(password))
+                    throw new ArgumentException("A username is required when supplying a password.");
+            }
+            else
+            {
+                if (profile.UserName.Contains(':') || profile.UserName.Any(char.IsControl) ||
+                    (password?.Any(char.IsControl) ?? false))
+                    throw new ArgumentException("Invalid Basic authentication credentials.");
+                if (endpoint.Scheme != Uri.UriSchemeHttps && !allowInsecureHttpAuthentication)
+                    throw new ArgumentException("Authentication over HTTP requires explicit opt-in. Prefer HTTPS.");
+                _authorization = new AuthenticationHeaderValue("Basic",
+                    Convert.ToBase64String(Encoding.UTF8.GetBytes(profile.UserName + ":" + (password ?? ""))));
+            }
+
+            _http = new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
+    }
+
+    private static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+        // Default TLS certificate verification is intentionally retained.
+    };
+
+    public Task<InfluxPingResult> PingAsync(CancellationToken cancellationToken = default) =>
+        SendAsync("ping", (response, started, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            string? version = response.Headers.TryGetValues("X-Influxdb-Version", out var versions)
+                ? versions.FirstOrDefault() : null;
+            if (version?.Length > 128 || version?.Any(char.IsControl) == true)
+                version = null;
+            return Task.FromResult(new InfluxPingResult(version, Stopwatch.GetElapsedTime(started)));
+        }, cancellationToken);
+
+    /// <summary>
+    /// Fetch databases only for an unrestricted profile. For a configured database,
+    /// do not enumerate broader server metadata; verification is a separate operation.
+    /// </summary>
+    public Task<IReadOnlyList<string>> ListDatabasesAsync(CancellationToken cancellationToken = default)
+    {
+        if (_database is not null)
+            throw new InvalidOperationException("Database enumeration is not available for a database-scoped profile.");
+        return SendAsync("query?q=" + Uri.EscapeDataString("SHOW DATABASES"), ParseDatabasesAsync, cancellationToken);
+    }
+
+    private async Task<T> SendAsync<T>(string path,
+        Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
+        budget.CancelAfter(_timeout);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, path));
+        request.Headers.Authorization = _authorization;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new InfluxClientException(InfluxFailure.HttpStatus,
+                    $"InfluxDB HTTP status {(int)response.StatusCode}.", response.StatusCode);
+            return await parse(response, started, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(callerToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new InfluxClientException(InfluxFailure.Timeout, "InfluxDB request timed out.");
+        }
+        catch (HttpRequestException)
+        {
+            throw new InfluxClientException(InfluxFailure.Network, "InfluxDB network or TLS request failed.");
+        }
+        catch (IOException)
+        {
+            throw new InfluxClientException(InfluxFailure.Network, "InfluxDB response stream failed.");
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>> ParseDatabasesAsync(
+        HttpResponseMessage response, long _, CancellationToken token)
+    {
+        if (response.Content.Headers.ContentLength > MetadataLimit)
+            throw TooLarge();
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var memory = new MemoryStream();
+        var buffer = new byte[8192];
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+            if (read == 0) break;
+            if (memory.Length + read > MetadataLimit) throw TooLarge();
+            memory.Write(buffer, 0, read);
+        }
+
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            using var json = JsonDocument.Parse(memory.GetBuffer().AsMemory(0, (int)memory.Length));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw Invalid();
+            CheckServerError(root);
+            if (!root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array ||
+                results.GetArrayLength() != 1) throw Invalid();
+            var result = results[0];
+            if (result.ValueKind != JsonValueKind.Object) throw Invalid();
+            CheckServerError(result);
+            if (!result.TryGetProperty("series", out var series)) return Array.Empty<string>();
+            if (series.ValueKind != JsonValueKind.Array) throw Invalid();
+
+            var names = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in series.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object ||
+                    !item.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array ||
+                    !item.TryGetProperty("values", out var rows) || rows.ValueKind != JsonValueKind.Array) throw Invalid();
+                var nameIndex = -1;
+                for (var i = 0; i < columns.GetArrayLength(); i++)
+                {
+                    if (columns[i].ValueKind != JsonValueKind.String) throw Invalid();
+                    if (columns[i].GetString() == "name")
+                    {
+                        if (nameIndex != -1) throw Invalid();
+                        nameIndex = i;
+                    }
+                }
+                if (nameIndex < 0) throw Invalid();
+                foreach (var row in rows.EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() != columns.GetArrayLength() ||
+                        row[nameIndex].ValueKind != JsonValueKind.String) throw Invalid();
+                    var name = row[nameIndex].GetString();
+                    if (string.IsNullOrEmpty(name)) throw Invalid();
+                    if (seen.Add(name)) names.Add(name);
+                }
+            }
+            return names.AsReadOnly();
+        }
+        catch (JsonException) { throw Invalid(); }
+    }
+
+    private static void CheckServerError(JsonElement obj)
+    {
+        if (obj.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+            throw new InfluxClientException(InfluxFailure.ServerError,
+                "InfluxDB reported an error in the response. Server text omitted to avoid exposing credentials.");
+    }
+
+    private static InfluxClientException Invalid() =>
+        new(InfluxFailure.InvalidResponse, "InfluxDB database-list response is invalid.");
+    private static InfluxClientException TooLarge() =>
+        new(InfluxFailure.ResponseTooLarge, "InfluxDB database-list response exceeds the 2 MiB limit.");
+
+    public void Dispose() => _http.Dispose();
+}
