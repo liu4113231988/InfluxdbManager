@@ -257,9 +257,9 @@ internal static partial class ConnectionUiSmoke
             Set(root, "sql-editor", "SELECT * FROM m");
             Click(root, "run-disk");
             WaitFor(root, dispatcher, timeout.Token, "查询完成：1 个结果集 / 20 行");
-            Set(root, "disk-jump", "20");
-            Click(root, "disk-go");
-            WaitFor(root, dispatcher, timeout.Token, "第 20 / 20 页");
+            Set(root, "result-row-jump", "20");
+            Click(root, "result-row-go");
+            WaitFor(root, dispatcher, timeout.Token, "结果集 1 / 1 · 20 行 · 第 1 / 1 页");
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Last disk page missing.");
             var active = SessionIds(root).Single();
             Click(root, "back");
@@ -366,6 +366,7 @@ internal static partial class ConnectionUiSmoke
                 "run-disk" or "run-current-disk" or "preview-stream-all" or "preview-stream-current" or "cancel-sql" => "query-more-run",
                 "export-json" or "export-csv" or "export-wide" => "result-export-menu",
                 "editor-format" or "editor-comment" or "editor-undo" or "editor-redo" => "editor-actions",
+                _ when id.StartsWith("page-size-") => "result-page-size",
                 _ when id.StartsWith("tag-") => "metadata-tag-select",
                 _ when id.StartsWith("time-mode-") => "time-menu",
                 _ when id.StartsWith("copy-selected-") || id.StartsWith("export-selected-") => "selection-menu",

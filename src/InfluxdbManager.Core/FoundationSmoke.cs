@@ -18,6 +18,11 @@ public static class FoundationSmoke
         var other=c with{Tags=[new("site","b")]};
         var index=ResultSetIndex.From([c,other,c with{Tags=[new("device","1"),new("site","a")],Partial=false},c with{StatementId=1},
             c with{Page=new QueryResultPage(["value","time"],[])}]);
+        if(index.Groups[0].LocateRow(1)!=(2,0))throw new Exception("Logical row locator lost interleaved page.");
+        var empty=c with{Page=new QueryResultPage(c.Page.Columns,[])};
+        var zero=ResultSetIndex.From([empty,c,empty,c,empty]);
+        if(zero.Groups[0].LocateRow(0)!=(1,0)||zero.Groups[0].LocateRow(1)!=(3,0))
+            throw new Exception("Logical row locator did not skip zero-row chunks.");
         if(index.Groups.Count!=4||index.Groups[0].RowCount!=2||!index.Groups[0].Pages.SequenceEqual(new[]{0,2})||
            index.Page(2)!=new ResultSetPage(0,1,1)||index.RowCount!=4)throw new Exception("Logical result grouping lost identity/order.");
         var profile = new ConnectionProfile("测试", "https://localhost:8086/", "metrics", "reader");

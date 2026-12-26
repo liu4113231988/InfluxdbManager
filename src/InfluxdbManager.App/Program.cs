@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.Length == 1 && args[0] == "--self-test")
         {
-            try { FoundationSmoke.Verify(); ConnectionUiSmoke.Verify(); ConnectionUiSmoke.VerifyDiskExport(); ConnectionUiSmoke.VerifyLargeLogicalResult(); ConnectionUiSmoke.VerifyManagement(); ConnectionUiSmoke.VerifyAdvancedManagement(); ConnectionUiSmoke.VerifyServerManagement(); ConnectionUiSmoke.VerifyWriteAndConfiguration(); ConnectionUiSmoke.VerifyEditorAndResults(); ConnectionUiSmoke.VerifyWorkbenchLayout(); ConnectionUiSmoke.VerifyConnectionDialogs(); return 0; }
+            try { using var icon=ManagerApplication.LoadIcon(); if(icon.Width!=256||icon.Height!=256)throw new InvalidDataException("Invalid application icon."); FoundationSmoke.Verify(); ConnectionUiSmoke.Verify(); ConnectionUiSmoke.VerifyDiskExport(); ConnectionUiSmoke.VerifyLargeLogicalResult(); ConnectionUiSmoke.VerifyManagement(); ConnectionUiSmoke.VerifyAdvancedManagement(); ConnectionUiSmoke.VerifyServerManagement(); ConnectionUiSmoke.VerifyWriteAndConfiguration(); ConnectionUiSmoke.VerifyEditorAndResults(); ConnectionUiSmoke.VerifyWorkbenchLayout(); ConnectionUiSmoke.VerifyConnectionDialogs(); return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         }
         return AwAppBuilder.Create().Run<ManagerApplication>(args);
@@ -22,12 +22,22 @@ internal static class Program
 
 public sealed class ManagerApplication : Application
 {
+    internal static AwAUI.Graphics.Bitmap LoadIcon()
+    {
+        using var stream=typeof(ManagerApplication).Assembly.GetManifestResourceStream("InfluxdbManager.AppIcon.png")
+            ?? throw new InvalidDataException("Application icon missing.");
+        using var bytes=new MemoryStream();
+        stream.CopyTo(bytes);
+        return AwAUI.Imaging.PngCodec.Decode(bytes.ToArray());
+    }
+    // The WindowOptions retains the bitmap reference for the lifetime of the desktop window.
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (Lifetime is DesktopApplicationLifetime desktop)
             desktop.MainWindow = new Window(new WindowOptions
             {
-                Title = "InfluxdbManager",
+                Title = "InfluxdbManager", Icon = LoadIcon(),
                 Size = new Size(1280, 800), MinWidth=920, MinHeight=660
             })
             {

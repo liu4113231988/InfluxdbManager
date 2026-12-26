@@ -4,7 +4,7 @@
 
 ## 功能与安全
 - 已有真实 InfluxDB 1.12.3 / MiniInflux v0.11.0 隔离回归：连接、认证、数据库/RP、元数据/Series、查询/流式分页/完整导出（InfluxDB）、CQ 实际调度/回填、用户与 Token、诊断/统计与真实 KILL、单点及 LP 文件批量写入。已验证精确 Int64、纳秒、微秒、受限权限拒绝、明确目标确认、失败不重试。
-- 已有新版连接文件导入/导出及设置：严格格式校验、无秘密归档、合并预览、重复跳过、同名重命名、不覆盖现有连接/导出文件；主题/查询与写入超时/行组/批次设置原子保存。
+- 已有新版连接文件导入/导出及设置：严格格式校验、无秘密归档、合并预览、重复跳过、同名重命名、不覆盖现有连接/导出文件；主题/查询与写入超时/批次设置原子保存。
 - 写入限制：确认相同时间/Tag/Field 可能覆盖；无法证明的失败批次可能部分成功，不自动重试；要求读取既有 RP，MiniInflux v0.11.0 字面反斜杠存在后端丢失缺陷，无法验证兼容时预先拦截。不能把受支持范围夸大为任意 LP 或全量事务。
 - Release 构建和本地自动化通过；Windows [CI #51928977484](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51928977484) 已全绿：构建、Native AOT、原生自检、托管 Windows 实际主窗口响应与正常关闭、ZIP 和 SHA256。正式 App 无裁剪警告。候选包[下载](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51928977484/artifacts/17904207896)（14 天保留期，非 Release）；独立下载校验 ZIP 完整，内层大小 19,468,445 B，SHA256 `71a4518ed5e505cce31b90ca3888e3785c4bb9aded8ad888b1390ea5aa7e071e`，x64 EXE 16,717,824 B，包含 .NET/AwAUI/InfluxDBStudio 许可声明。测试候选含 PDB 调试符号，正式发布可单独提供符号包。
 - NuGet App 直接及传递依赖漏洞扫描使用官方 nuget.org 源（本轮无已知漏洞），不等于完整安全审计。
@@ -18,7 +18,7 @@
 
 ## 稳定版本仍需完成
 - SQL 编辑器基础增强已完成：原生内联着色、上下文补全、快捷键、格式化/注释/搜索替换、撤销重做、会话历史、有界只读多语句、选中行原始 CSV/JSON、当前批排序与精确时间显示。仍需复杂语法/任意写 SQL、同步滚动行号栏、持久历史、复杂 CQ、Series 精确完整 key 等边界增强。
-- MiniInflux 450 grouped rows + 第二只读语句完整磁盘/JSON/CSV 导出与选择回归已通过；任务取消及超大文件压力、真实桌面 GPU/DPI/RDP/IME、长期运行与同机旧版性能对比。新增普通执行 20000 行/100 个 HTTP 分块仅呈现一个逻辑结果集，末页和跨页连续行号回归；百万行磁盘分页是合成试验，不是旧版对比的实测。
+- MiniInflux 450 grouped rows + 第二只读语句完整磁盘/JSON/CSV 导出与选择回归已通过；任务取消及超大文件压力、真实桌面 GPU/DPI/RDP/IME、长期运行与同机旧版性能对比。新增普通执行 100000 行/500 个 HTTP 分块仅呈现一个逻辑结果集（可设每页 100000），末页、任意行跳转及跨页连续行号回归；百万行磁盘分页是合成试验，不是旧版对比的实测。
 - 连接密码/Token 使用 Windows 当前用户 DPAPI 加密保存；编辑时遮蔽，重启可直接连接。归档不携带密钥，复制或换 Windows 用户/电脑须重新输入；仍需用户真机验证。不要将生产数据/认证信息带入测试或导出配置。
 
 实际 Windows 用户验收请按 [WINDOWS_TEST_GUIDE](WINDOWS_TEST_GUIDE.md) 执行。上一轮 [e716bd1 功能候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 已通过 Windows CI/原生自检，内层 ZIP 7,597,508 字节，SHA256 `c263369375cf724f8706affb03de49730f90806a9262b8b8aa1f5083d3dc5b30`（历史包）。根据用户真机反馈重构经典数据库工作台，[新布局候选 CI #51933149543](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543) 全绿，推荐下载 [新 Windows x64 Native AOT 候选包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543/artifacts/17905973249)（非正式 Release）。内层 ZIP 7,713,711 字节，SHA256 `a60b60f046ced8b3bcce4eed02af0d9420f5cb884c20f301e49f13a95e8025d4`，校验完整；无 PDB，附 Windows 测试指南。

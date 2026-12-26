@@ -151,3 +151,10 @@
 - 查询上下文使用 Measurement，其他菜单、树、状态、管理及补全统一使用“测量”，不将 measurement 误称为单个测点。
 - 普通执行、全部执行和 Ctrl+Enter/Ctrl+Shift+Enter 默认完整流式读取到临时磁盘缓存，显式快速预览仍有上限。以语句编号、Measurement、完整无序 Tag 集合、有序列名（重复列别名按位置保留）为逻辑结果集，传输分块不再各自生成标签；最多 10 万页 / 512 MiB 单结果 / 1 GiB 进程缓存，身份元数据另限 16 Mi 字符。显示结果集总行数，按逻辑组页码跳转、行号连续，跨页行窗口导航不重复查询；缓存导出保持全量原值，选中行按内部物理页及行定位。超限、失败或取消保留旧完整缓存，不宣称部分结果完整。
 - .NET 10 Release 应用构建、Core+UI --self-test 通过，回环服务正常执行 LIMIT 20000，实际读取 100 个 200 行分块，仅呈现 1 个逻辑结果集；第 100 页包含全局第 19801–20000 行，跨页前后翻阅不重查 SQL；多语句/不同 Tag/不同列序身份隔离和跨页选择导出仍通过。锁定 restore（包括独立 GridProbe）与 Release solution 构建 0 warning/0 error，Core smoke、应用 --self-test、独立 GridProbe 百万行有界分页均通过。[Windows CI #51951719183](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951719183) 对代码 336c32c 两条 job 全通过，实际 Windows DPAPI、managed 和 Native AOT 自检（含 20000 行）、主窗口启动/响应/关闭及独立 GridProbe 全通过；正式 App 无 IL2026/IL3050。已独立下载 [新候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951719183/artifacts/17913228287) 核对外层 SHA256、内层 ZIP 校验及 CRC，内层 7,843,097 B、SHA256 `9fa94a62dc871f4d1b524c3964a0c8b1a1843411e417c17d10a8729dd1022ad8`，AMD64 PE 17,737,728 B，含许可与测试指引、无 PDB。用户真机和实际数据库性能验收待补，未正式发布。
+
+### 2026-12-26 用户反馈：应用图标、精简界面及十万行逻辑分页
+
+- 原创数据库 + 时序波形图标，SVG 源、16/24/32/48/64/128/256 ICO 与 256px PNG；EXE ApplicationIcon 和 AwAUI WindowOptions.Icon 共用设计，嵌入资源，无额外运行时依赖。
+- 主菜单仅隐藏顶层下拉箭头，右键及普通下拉菜单功能保留；清理对象树“右键操作”、重复提示、连接列表/编辑器冗余文案，保留真实状态、错误、认证安全与数据风险说明。
+- 设置移除“查询结果每组行数”，旧 v1 配置字段兼容读取但不再控制界面。每页记录数改至查询结果区，默认 200，可选 100–100000。逻辑页独立于 200 行 HTTP 传输块；二分查询实际组内偏移，跳页或直接跳行只读相应磁盘缓存。UI 始终最多 25 行×6 列，按需读取；本页全选按逻辑范围且 10000 行上限，排序限定已加载块和逻辑页交集，不越界。保留跨页选择、完整导出、分页连续编号、失败保留原缓存及不重查。
+- 云电脑合成回环 SELECT LIMIT 100000，3 列、500 个传输分块，实际 HeadlessPlatform/SoftwareRenderBackend UIHost（含渲染帧）：两次完整读取约 595.7 / 664.3 ms，10 次随机跳行中位 56.7 / 37.0 ms、最大 107.6 / 53.3 ms，GC 后托管内存增量约 1.19 / 1.15 MB，磁盘缓存约 5.35 MB；始终最多 25 可见行、仅 1 次 SQL。用户真实库宽列/长值、数据库执行、网络、磁盘、Windows DPI/硬件等可能影响速度；不承诺十万行所有场景无卡顿。最窄 920×660 布局通过。Release 构建 0 warning / 0 error 与全量 App --self-test 通过；锁定 restore（含独立 GridProbe）、Release solution 0 warning/0 error、Core smoke、App --self-test、独立 GridProbe 百万行有界页回归均已通过；Windows Native AOT 和包内图标待验证。

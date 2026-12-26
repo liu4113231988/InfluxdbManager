@@ -22,9 +22,17 @@ internal sealed partial class MainPage
     private void SelectBatchRows()
     {
         if(_busy.Value||_active.Value is not{} session||_result.Value is not{} page)return;
-        int batch=CurrentBatch;
-        var missing=Enumerable.Range(0,page.RowCount).Select(r=>new ResultRowRef(batch,r)).Where(r=>!session.SelectedRows.Contains(r)).ToArray();
-        if(session.SelectedRows.Count+missing.Length>10000){_status.Value="超过 10000 行选择上限。";return;}
+        long count=LogicalPageEnd-LogicalPageStart;
+        if(count>10000){_status.Value="本页超过 10000 行选择上限；请缩小每页记录数或完整导出。";return;}
+        var group=CurrentResultGroup;
+        var missing=new List<ResultRowRef>();
+        for(long row=LogicalPageStart;row<LogicalPageEnd;row++)
+        {
+            var location=group is null?(CurrentBatch,checked((int)row)):group.LocateRow(row);
+            var key=new ResultRowRef(location.Item1,location.Item2);
+            if(!session.SelectedRows.Contains(key))missing.Add(key);
+        }
+        if(session.SelectedRows.Count+missing.Count>10000){_status.Value="超过 10000 行选择上限。";return;}
         foreach(var row in missing)session.SelectedRows.Add(row);
         _editorRevision.Value++;
     }
@@ -49,7 +57,14 @@ internal sealed partial class MainPage
     {
         if(_busy.Value||!ReferenceEquals(_result.Value,page)||_active.Value is not{} s)return;
         bool descending=ReferenceEquals(s.SortPage,page)&&s.SortColumn==column&&!s.SortDescending;
-        s.SortPage=page;s.SortColumn=column;s.SortDescending=descending;s.SortOrder=ResultSort.Order(page,column,descending);_rowOffset.Value=0;
+        // Sort only the loaded chunk intersection with the current logical page.
+        int first=(int)Math.Max(0,LogicalPageStart-ResultPosition.RowOffset);
+        int end=(int)Math.Min(page.RowCount,LogicalPageEnd-ResultPosition.RowOffset);
+        var sorted=ResultSort.Order(page,column,descending).Where(r=>r>=first&&r<end).ToArray();
+        var order=Enumerable.Range(0,page.RowCount).ToArray();
+        Array.Copy(sorted,0,order,first,sorted.Length);
+        s.SortPage=page;s.SortColumn=column;s.SortDescending=descending;s.SortOrder=order;_rowOffset.Value=first;_cell.Value=null;SyncResultNavigation();
+        _status.Value="已按当前加载区排序（不改变整页其他记录及导出顺序）。";
         _editorRevision.Value++;
     }
     private string SortMarker(QueryResultPage page,int column)

@@ -29,8 +29,8 @@ internal static partial class ConnectionUiSmoke
             Click(root,"configuration-import");WaitFor(root,dispatcher,timeout.Token,"导入预览：新增 1");
             Require(store.Load().Items.Count==1,"Import saved before confirmation.");
             Click(root,"config-import-confirm");Require(store.Load().Items.Count==2&&store.Load().Items[0].Id==id,"Merge replaced saved connection.");
-            Click(root,"configuration-settings");Set(root,"settings-batch","1");Set(root,"settings-rows","40");Click(root,"settings-theme-Dark");Click(root,"settings-save");
-            Require(new SettingsStore(Path.Combine(store.ConfigurationDirectory,"settings.json")).Load().Settings==new ManagerSettings(UiTheme.Dark,ResultRows:40,WriteBatchPoints:1),"Settings UI persistence failed.");
+            Click(root,"configuration-settings");Set(root,"settings-batch","1");Require(FindOrNull(root.RootElement,"settings-rows") is null,"Obsolete query row-window setting is still visible.");Click(root,"settings-theme-Dark");Click(root,"settings-save");
+            Require(new SettingsStore(Path.Combine(store.ConfigurationDirectory,"settings.json")).Load().Settings==new ManagerSettings(UiTheme.Dark,WriteBatchPoints:1),"Settings UI persistence failed.");
             Click(root,"config-back");Click(root,"new");Set(root,"name","write fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/lp");Click(root,"open-query");
             WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");

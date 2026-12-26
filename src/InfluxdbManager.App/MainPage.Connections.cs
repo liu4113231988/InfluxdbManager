@@ -132,7 +132,7 @@ internal sealed partial class MainPage
             ];
             rows.Add(new Div{Class="connection-table-item",OnDoubleClick=_=>{if(idle){Select(entry);ConnectSelected();}},Children=[row]});
         }
-        if(_items.Value.Count==0)rows.Add(new Div{Class="connection-empty",Children=[new Text("没有已保存的连接"){Class="section"},new Text("点击新建，填写服务地址后即可连接。"){Class="note"}]});
+        if(_items.Value.Count==0)rows.Add(new Div{Class="connection-empty",Children=[new Text("没有已保存的连接"){Class="section"}]});
         return new Div{Id="connection-list-dialog",Class="connection-dialog-body",Children=[
             new Div{Class="dialog-toolbar",Children=[
                 ToolbarAction("manager-new","新建","new",New,!_mutating.Value),
@@ -143,7 +143,7 @@ internal sealed partial class MainPage
                 ToolbarAction("down","下移","down",()=>Move(1),idle&&at>=0&&at+1<_items.Value.Count&&_canSave.Value)
             ]},
             new Div{Id="saved-connections-table",Class="connection-table",Children=[..rows]},
-            new Text($"{_items.Value.Count} 个已保存连接 · 双击打开；认证信息仅在本机加密保存。"){Class="note"},
+            new Text($"{_items.Value.Count} 个已保存连接"){Class="note"},
             new Text(_status.Value){Class="dialog-status"},
             new Div{Class="dialog-footer",Children=[
                 ToolbarAction("manager-import","导入","import",()=>StartArchive(true),idle&&_canSave.Value),
@@ -173,8 +173,7 @@ internal sealed partial class MainPage
                 FormRow("连接名称",FormInput("name","连接名称",d.Name,v=>Change(x=>x with{Name=v}),idle,watermark:"例如 Local")),
                 FormRow("服务地址",endpoint),
                 FormRow("",new Div{Class="endpoint-help",Children=[
-                    ActionButton("address-mode",ep.FullUrl?"使用主机 / 端口":"完整 URL / 反向代理",ToggleAddressMode,idle),
-                    new Text(ep.FullUrl?"支持带路径的 HTTP(S) URL":"输入主机与端口；SSL 使用 HTTPS"){Class="note"}
+                    ActionButton("address-mode",ep.FullUrl?"使用主机 / 端口":"完整 URL / 反向代理",ToggleAddressMode,idle)
                 ]}),
                 FormRow("数据库",FormInput("database","指定数据库",d.Database,v=>Change(x=>x with{Database=v}),idle,watermark:"可留空，使用数据库列表")),
                 FormRow("用户名",FormInput("user","用户名",d.User,v=>Change(x=>x with{User=v,Password="",AllowHttpAuth=false}),idle&&!d.UseToken)),
@@ -184,7 +183,6 @@ internal sealed partial class MainPage
                     new CheckBoxCtl{Id="token-auth",IsChecked=d.UseToken,IsEnabled=idle,IsCheckedChanged=v=>Change(x=>x with{UseToken=v==true,MiniInflux=v==true||x.MiniInflux,User="",Password="",AllowHttpAuth=false}),Children=[new Text("命名 Token (Bearer)")]}
                 ]}),
                 FormRow("安全",new CheckBoxCtl{Id="allow-http-auth",IsChecked=d.AllowHttpAuth,IsEnabled=idle&&d.Address.StartsWith("http://",StringComparison.OrdinalIgnoreCase),IsCheckedChanged=v=>Change(x=>x with{AllowHttpAuth=v==true}),Children=[new Text("明确允许 HTTP 明文认证（不推荐）")]}),
-                new Text("留空数据库时列出可访问的库；指定库时不枚举其他库。"){Class="connection-help"},
                 new Text(_status.Value){Class="dialog-status"},
                 _databases.Value.Count>0?new Div{Class="connection-preview",Children=[new Text("数据库预览"){Class="note"},.._databases.Value.Take(200).Select(x=>(Node)new Text(x))]}:new Div{Style="display:none;"}
             ]},

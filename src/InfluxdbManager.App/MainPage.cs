@@ -38,7 +38,7 @@ internal sealed partial class MainPage : Component
     private readonly State<bool> _canSave = new(false);
     private readonly State<bool> _busy = new(false);
     private readonly State<bool> _confirmDelete = new(false);
-    private readonly State<string> _status = new("请选择或新建一个连接。");
+    private readonly State<string> _status = new("就绪");
     private readonly State<IReadOnlyList<string>> _databases = new(Array.Empty<string>());
     private sealed record WorkspaceSnapshot(string Database, string Measurement, string Tag, string Filter, int MeasurementOffset,
         IReadOnlyList<string> Databases, IReadOnlyList<string> Measurements,
@@ -98,13 +98,16 @@ internal sealed partial class MainPage : Component
     private readonly State<QueryStreamChunk?> _diskChunk = new((QueryStreamChunk?)null);
     private readonly State<int> _diskIndex = new(0);
     private readonly State<string> _diskJump = new("1");
+    private readonly State<string> _resultRowJump = new("1");
+    private readonly State<int> _resultPageSize = new(200);
+    private static readonly int[] ResultPageSizes=[100,200,500,1000,2000,5000,10000,20000,50000,100000];
     private readonly State<bool> _fileOperation = new(false);
     private TimeSpan FullQueryTimeout => TimeSpan.FromMinutes(_settings.Value.FullQueryMinutes);
     private const int StreamPageLimit = 16, StreamCellLimit = 64_000, StreamTextLimit = 2 * 1024 * 1024;
     private readonly State<int> _rowOffset = new(0);
     private readonly State<int> _columnOffset = new(0);
     private readonly State<(int Row, int Col)?> _cell = new(((int Row, int Col)?)null);
-    private int RowWindow => _settings.Value.ResultRows;
+    private const int RowWindow = 25;
     private const int ColumnWindow = 6;
     private string _revision = "";
     private CancellationTokenSource? _request;
@@ -176,7 +179,7 @@ internal sealed partial class MainPage : Component
         if (dropCache) { _active.Value?.ReplaceCache(null); _active.Value?.SelectedRows.Clear(); if(_active.Value is{} reset){reset.SortPage=null;reset.SortOrder=null;} _editorRevision.Value++; }
         _diskChunk.Value = null;
         _diskIndex.Value = 0;
-        _diskJump.Value = "1";_groupJump.Value="1";
+        _diskJump.Value = "1";_groupJump.Value="1";_resultRowJump.Value="1";
         _result.Value = null;
         _streamPages.Value = Array.Empty<QueryStreamChunk>();_indexedPreview=null;_previewSetIndex=null;
         _streamIndex.Value = 0;
@@ -451,8 +454,8 @@ internal sealed partial class MainPage : Component
         _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
         CloseEditorTransient();
         _sql.Value = state.Sql; _streamPages.Value = state.StreamPages ?? []; _streamIndex.Value = state.StreamIndex;
-        _diskChunk.Value = state.DiskChunk; _diskIndex.Value = state.DiskIndex; _diskJump.Value = ((session.Cache is {} cache && state.DiskIndex < cache.PageCount ? cache.ResultSets.Page(state.DiskIndex).PageIndex : state.StreamIndex) + 1).ToString();
-        _groupJump.Value=(ResultPosition.GroupIndex+1).ToString();_diskJump.Value=(ResultPosition.PageIndex+1).ToString();
+        _diskChunk.Value = state.DiskChunk; _diskIndex.Value = state.DiskIndex;
+        SyncResultNavigation();
         _status.Value = state.Status;
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
         dispatcher?.Post(()=>{if(ReferenceEquals(_active.Value,session)&&EditorInput() is{} input)input.SetSelectionRange(Math.Clamp(session.Editor.Start,0,_sql.Value.Length),Math.Clamp(session.Editor.End,0,_sql.Value.Length));});
@@ -679,13 +682,14 @@ internal sealed partial class MainPage : Component
         SetSql("SELECT * FROM \"" + m + "\" ORDER BY time DESC LIMIT 200");
     }
 
-    private void SelectStreamPage(int index, bool last=false)
+    private void SelectStreamPage(int index, int row=0)
     {
         var pages = _streamPages.Value;
         if (index < 0 || index >= pages.Count) return;
         _streamIndex.Value = index;
         _result.Value = pages[index].Page;
-        _rowOffset.Value = last ? LastRowWindow(pages[index].Page) : 0; _columnOffset.Value = 0;
+        _rowOffset.Value = Math.Clamp(row,0,Math.Max(0,pages[index].Page.RowCount-1)); _columnOffset.Value = 0;
+        SyncResultNavigation();
         _cell.Value = null;
     }
 
@@ -812,6 +816,7 @@ internal sealed partial class MainPage : Component
         QueryResultSpool? spool = null;
         string status;
         QueryStreamChunk? first = null;
+        int firstIndex=0;
         bool complete = false;
         try
         {
@@ -828,7 +833,12 @@ internal sealed partial class MainPage : Component
                 }
             }
             await spool.CompleteAsync(source.Token).ConfigureAwait(false);
-            if (spool.PageCount > 0) first = await spool.ReadPageAsync(0, source.Token).ConfigureAwait(false);
+            if(spool.PageCount>0)
+            {
+                var group=spool.ResultSets.Groups[0];
+                firstIndex=group.RowCount>0?group.LocateRow(0).PhysicalIndex:group.Pages[0];
+                first=await spool.ReadPageAsync(firstIndex,source.Token).ConfigureAwait(false);
+            }
             source.Token.ThrowIfCancellationRequested();
             complete = true;
             status = $"查询完成：{spool.ResultSets.Groups.Count:N0} 个结果集 / {spool.RowCount:N0} 行 · {spool.Bytes / 1048576.0:F1} MiB";
@@ -850,8 +860,8 @@ internal sealed partial class MainPage : Component
                 {
                     ResetResult(dropCache: true);
                     session.ReplaceCache(ready);
-                    _diskChunk.Value = first;
-                    _result.Value = first?.Page;
+                    _diskIndex.Value=firstIndex;_diskChunk.Value = first;
+                    _result.Value = first?.Page;SyncResultNavigation();
                 }
                 _status.Value = status;
             });
@@ -861,7 +871,7 @@ internal sealed partial class MainPage : Component
         finally { source.Dispose(); }
     }
 
-    private void StartDiskPage(int index,bool last=false)
+    private void StartDiskPage(int index,int row=0)
     {
         if (_busy.Value || _active.Value is not { Cache: { } cache } session || index < 0 || index >= cache.PageCount) return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
@@ -874,7 +884,7 @@ internal sealed partial class MainPage : Component
             QueryStreamChunk? page = null;
             string status;
             try { page = await cache.ReadPageAsync(index, source.Token).ConfigureAwait(false); var pos=cache.ResultSets.Page(index);var group=cache.ResultSets.Groups[pos.GroupIndex];
-                status = $"结果集 {pos.GroupIndex+1} / {cache.ResultSets.Groups.Count} · 第 {pos.PageIndex+1} / {group.Pages.Count} 页 · {group.RowCount:N0} 行"; }
+                status = $"结果集 {pos.GroupIndex+1} / {cache.ResultSets.Groups.Count} · {group.RowCount:N0} 行"; }
             catch (OperationCanceledException) { status = "已取消读页。"; }
             catch { status = "磁盘页读取失败；原页保持不变。"; }
             try
@@ -885,8 +895,10 @@ internal sealed partial class MainPage : Component
                     _request = null; _busy.Value = false; _fileOperation.Value = false;
                     if (page is not null)
                     {
-                        _diskIndex.Value = index; _diskJump.Value = (cache.ResultSets.Page(index).PageIndex + 1).ToString(); _diskChunk.Value = page;
-                        _result.Value = page.Page; _rowOffset.Value = last ? LastRowWindow(page.Page) : 0; _columnOffset.Value = 0; _cell.Value = null;
+                        _diskIndex.Value=index;_diskChunk.Value=page;
+                        _result.Value=page.Page;_rowOffset.Value=Math.Clamp(row,0,Math.Max(0,page.Page.RowCount-1));_columnOffset.Value=0;_cell.Value=null;
+                        SyncResultNavigation();
+                        status += $" · 第 {LogicalPageNumber} / {LogicalPageCount} 页";
                     }
                     _status.Value = status;
                 });
@@ -1016,7 +1028,7 @@ internal sealed partial class MainPage : Component
         if (page is not null)
         {
             int rs = _rowOffset.Value, cs = _columnOffset.Value;
-            int re = Math.Min(rs + RowWindow, page.RowCount), ce = Math.Min(cs + ColumnWindow, page.Columns.Count);
+            int re = VisibleRowEnd(page), ce = Math.Min(cs + ColumnWindow, page.Columns.Count);
             var styles = Enumerable.Range(cs,ce-cs).ToDictionary(c=>c,c=>ResultColumnStyle(page,c));
             var header = new List<Node> { new Text("#") { Class = "grid-index" } };
             for(int c=cs;c<ce;c++)
@@ -1044,11 +1056,11 @@ internal sealed partial class MainPage : Component
             }
             if (page.RowCount == 0) grid.Add(new Text("无数据") { Class = "note" });
         }
-        else grid.Add(new Text("运行查询后，结果将在此显示。") { Class = "empty-result" });
+        else grid.Add(new Text("暂无结果") { Class = "empty-result" });
 
         var details = page is not null && _cell.Value is { } selected
             ?  $"第 {ResultPosition.RowOffset+selected.Row + 1} 行 · {page.Columns[selected.Col]}：{page.GetValue(selected.Row, selected.Col).DisplayText(500)}"
-            : "选择单元格后可复制原始值。";
+            : "";
         var editor = new Div { Id = "editor-pane", Class = "editor-pane", Children = [
             new Div { Class = "query-context", Children = [
                 new Text("InfluxQL") { Class = "pane-title" },
@@ -1077,22 +1089,22 @@ internal sealed partial class MainPage : Component
         Node results = _metadataView.Value is {} view ? BuildMetadataResult(view) : new Div { Id = "result-pane", Class = "result-pane", Children = [
             new Div { Class = "pane-heading", Children = [
                 new Text("查询结果") { Class = "pane-title" },
-                new Text(page is null ? "就绪 · 默认只读" : $"{(CurrentResultGroup?.RowCount??page.RowCount):N0} 行 · {page.Columns.Count:N0} 列") { Class = "note" },
+                new Text(page is null ? "" : $"{(CurrentResultGroup?.RowCount??page.RowCount):N0} 行 · {page.Columns.Count:N0} 列") { Class = "note" },
                 Menu("result-export-menu", _active.Value?.Cache is null ? "完整导出（重查）" : "完整导出（缓存）", true,
                     MenuAction("export-json", "JSON", () => StartExport(QueryExportFormat.Json), !busy),
                     MenuAction("export-csv", "CSV 长表", () => StartExport(QueryExportFormat.Csv), !busy),
                     MenuAction("export-wide", "CSV 宽表", () => StartExport(QueryExportFormat.CsvWide), !busy)),
-                ActionButton("prev-rows", "‹ 行", () => MoveResultRows(-1), !busy&&page is not null&&(_rowOffset.Value>0||ResultPosition.PageIndex>0)),
-                ActionButton("next-rows", "行 ›", () => MoveResultRows(1), !busy&&page is not null&&(_rowOffset.Value+RowWindow<page.RowCount||ResultPosition.PageIndex+1<(CurrentResultGroup?.Pages.Count??1))),
+                ActionButton("prev-rows", "‹ 行", () => MoveResultRows(-1), !busy&&page is not null&&DisplayedRowStart>0),
+                ActionButton("next-rows", "行 ›", () => MoveResultRows(1), !busy&&page is not null&&DisplayedRowEnd<TotalResultRows),
                 ActionButton("prev-cols", "‹ 列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
                 ActionButton("next-cols", "列 ›", () => _columnOffset.Value += ColumnWindow, page is not null && _columnOffset.Value + ColumnWindow < page.Columns.Count),
-                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {ResultPosition.RowOffset+_rowOffset.Value+1:N0}–{ResultPosition.RowOffset+Math.Min(_rowOffset.Value + RowWindow, page.RowCount):N0} / {(CurrentResultGroup?.RowCount??page.RowCount):N0}") { Class = "note" },
+                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {ResultPosition.RowOffset+_rowOffset.Value+1:N0}–{DisplayedRowEnd:N0} / {(CurrentResultGroup?.RowCount??page.RowCount):N0}") { Class = "note" },
                 ActionButton("copy-cell", "复制单元格", () => _ = CopyCellAsync(), _cell.Value is not null)
             ] },
             BuildStreamPageSelector(),
             BuildResultTools(page,busy),
             new Div { Id = "result-grid", Class = "grid-window result-grid", Children = [..grid] },
-            new Text(details) { Class = "result-detail" }
+            new Text(details) { Class = "result-detail", Style=details.Length==0?"display:none;":null }
         ] };
         return new AwAUI.Controls.GridSplitter { Id = "query-splitter", Class = "query-splitter",
             Orientation = AwAUI.Controls.Primitives.Orientation.Vertical, SplitPosition = _editorSplit.Value, SplitPositionChanged=v=>_editorSplit.Value=Math.Clamp(v,0.32,0.68),
@@ -1116,55 +1128,105 @@ internal sealed partial class MainPage : Component
     }
     private ResultSetPage ResultPosition=>CurrentResultIndex is {} index&&CurrentBatch<index.PageCount?index.Page(CurrentBatch):default;
     private ResultSetGroup? CurrentResultGroup=>CurrentResultIndex is {} index&&index.Groups.Count>0?index.Groups[ResultPosition.GroupIndex]:null;
-    private int LastRowWindow(QueryResultPage page)=>Math.Max(0,(page.RowCount-1)/RowWindow*RowWindow);
-    private void JumpResultPage(int page,bool last=false)
+    private long TotalResultRows=>CurrentResultGroup?.RowCount??_result.Value?.RowCount??0;
+    private long DisplayedRowStart=>ResultPosition.RowOffset+_rowOffset.Value;
+    private long LogicalPageNumber=>DisplayedRowStart/_resultPageSize.Value+1;
+    private long LogicalPageCount=>Math.Max(1,(TotalResultRows+_resultPageSize.Value-1)/_resultPageSize.Value);
+    private long LogicalPageStart=>(LogicalPageNumber-1)*_resultPageSize.Value;
+    private long LogicalPageEnd=>Math.Min(TotalResultRows,LogicalPageStart+_resultPageSize.Value);
+    private int VisibleRowEnd(QueryResultPage page)=>(int)Math.Min(Math.Min((long)_rowOffset.Value+RowWindow,page.RowCount),Math.Max(0,LogicalPageEnd-ResultPosition.RowOffset));
+    private long DisplayedRowEnd=>_result.Value is {} page?ResultPosition.RowOffset+VisibleRowEnd(page):0;
+    private void SyncResultNavigation()
     {
-        if(_busy.Value||CurrentResultGroup is not {} group||(uint)page>=(uint)group.Pages.Count)return;
-        var physical=group.Pages[page];
-        if(_active.Value?.Cache is not null)StartDiskPage(physical,last);
-        else {SelectStreamPage(physical,last);_diskJump.Value=(page+1).ToString();}
+        _groupJump.Value=(ResultPosition.GroupIndex+1).ToString();
+        _diskJump.Value=LogicalPageNumber.ToString();
+        _resultRowJump.Value=(DisplayedRowStart+1).ToString();
+    }
+    private void ClearChunkSort()
+    {
+        if(_active.Value is not {} s)return;
+        s.SortPage=null;s.SortOrder=null;_editorRevision.Value++;
+    }
+    private void ChangeResultPageSize(int size)
+    {
+        if(_busy.Value||!ResultPageSizes.Contains(size))return;
+        if(_resultPageSize.Value==size)return;
+        _resultPageSize.Value=size;
+        ClearChunkSort();_cell.Value=null;SyncResultNavigation();
+    }
+    private void JumpResultRow(long row)
+    {
+        if(_busy.Value||_result.Value is null||row<0||row>=TotalResultRows)return;
+        long oldPage=LogicalPageNumber;
+        var target=CurrentResultGroup is {} group?group.LocateRow(row):(CurrentBatch,checked((int)row));
+        if(target.Item1==CurrentBatch)
+        {
+            _rowOffset.Value=target.Item2;_cell.Value=null;
+            if(oldPage!=LogicalPageNumber)ClearChunkSort();
+            SyncResultNavigation();
+        }
+        else
+        {
+            ClearChunkSort();
+            if(_active.Value?.Cache is not null)StartDiskPage(target.Item1,target.Item2);
+            else SelectStreamPage(target.Item1,target.Item2);
+        }
+    }
+    private void JumpResultPage(long page)
+    {
+        if(page<1||page>LogicalPageCount)return;
+        JumpResultRow((page-1)*_resultPageSize.Value);
     }
     private void JumpResultSet(int group)
     {
         if(_busy.Value||CurrentResultIndex is not {} index||(uint)group>=(uint)index.Groups.Count)return;
-        var first=index.Groups[group].Pages[0];
+        var target=index.Groups[group];
+        int first=target.RowCount>0?target.LocateRow(0).PhysicalIndex:target.Pages[0];
+        ClearChunkSort();
         if(_active.Value?.Cache is not null)StartDiskPage(first);
-        else {SelectStreamPage(first);_diskJump.Value="1";}
-        _groupJump.Value=(group+1).ToString();
+        else SelectStreamPage(first);
     }
     private void MoveResultRows(int direction)
     {
         if(_busy.Value||_result.Value is not {} page)return;
-        if(direction<0)
-        {
-            if(_rowOffset.Value>0)_rowOffset.Value=Math.Max(0,_rowOffset.Value-RowWindow);
-            else JumpResultPage(ResultPosition.PageIndex-1,true);
-        }
-        else if(_rowOffset.Value+RowWindow<page.RowCount)_rowOffset.Value+=RowWindow;
-        else JumpResultPage(ResultPosition.PageIndex+1);
-        _cell.Value=null;
+        if(direction>0){JumpResultRow(DisplayedRowEnd);return;}
+        long previous=DisplayedRowStart-1;
+        if(previous<0)return;
+        var target=CurrentResultGroup is {} group?group.LocateRow(previous):(CurrentBatch,checked((int)previous));
+        long chunkStart=previous-target.Item2;
+        long pageStart=previous/_resultPageSize.Value*_resultPageSize.Value;
+        JumpResultRow(Math.Max(Math.Max(chunkStart,pageStart),DisplayedRowStart-RowWindow));
     }
     private Node BuildStreamPageSelector()
     {
-        if(CurrentResultIndex is not {} index||CurrentResultGroup is not {} group)return new Div { Style="display:none;" };
-        var pos=ResultPosition;bool idle=!_busy.Value;
+        if(_result.Value is null)return new Div{Style="display:none;"};
+        var index=CurrentResultIndex;var group=CurrentResultGroup;var pos=ResultPosition;bool idle=!_busy.Value;
         var items=new List<Node>();
-        if(index.Groups.Count>1)
+        if(index is not null&&group is not null)
         {
-            items.Add(ActionButton("result-set-prev","‹ 结果集",()=>JumpResultSet(pos.GroupIndex-1),idle&&pos.GroupIndex>0));
-            items.Add(new Text($"结果集 {pos.GroupIndex+1:N0}/{index.Groups.Count:N0}"){Class="note"});
-            items.Add(ActionButton("result-set-next","结果集 ›",()=>JumpResultSet(pos.GroupIndex+1),idle&&pos.GroupIndex+1<index.Groups.Count));
-            items.Add(new TextBoxCtl{Id="result-set-jump",Text=_groupJump.Value,TextChanged=v=>_groupJump.Value=v,IsEnabled=idle,Style="width:65px;"});
-            items.Add(ActionButton("result-set-go","跳转",()=>{if(int.TryParse(_groupJump.Value,out int n))JumpResultSet(n-1);},idle));
+            if(index.Groups.Count>1)
+            {
+                items.Add(ActionButton("result-set-prev","‹ 结果集",()=>JumpResultSet(pos.GroupIndex-1),idle&&pos.GroupIndex>0));
+                items.Add(new Text($"结果集 {pos.GroupIndex+1:N0}/{index.Groups.Count:N0}"){Class="note"});
+                items.Add(ActionButton("result-set-next","结果集 ›",()=>JumpResultSet(pos.GroupIndex+1),idle&&pos.GroupIndex+1<index.Groups.Count));
+                items.Add(new TextBoxCtl{Id="result-set-jump",Text=_groupJump.Value,TextChanged=v=>_groupJump.Value=v,IsEnabled=idle,Style="width:65px;"});
+                items.Add(ActionButton("result-set-go","跳转",()=>{if(int.TryParse(_groupJump.Value,out int n))JumpResultSet(n-1);},idle));
+            }
+            items.Add(new Text($"语句 {group.StatementId+1} · {group.Name}"+(group.Tags.Length>0?$" [{group.Tags}]":"")){Id="result-set-label",Class="note"});
         }
-        items.Add(new Text($"语句 {group.StatementId+1} · {group.Name}"+(group.Tags.Length>0?$" [{group.Tags}]":"")){Id="result-set-label",Class="note"});
-        if(group.Pages.Count>1)
+        items.Add(Menu("result-page-size",$"每页 {_resultPageSize.Value:N0} 条",idle,ResultPageSizes.Select(n=>(Node)MenuAction("page-size-"+n,$"{n:N0} 条",()=>ChangeResultPageSize(n))).ToArray()));
+        items.Add(ActionButton("disk-prev","‹ 上一页",()=>JumpResultPage(LogicalPageNumber-1),idle&&LogicalPageNumber>1));
+        items.Add(new Text($"第 {LogicalPageNumber:N0} / {LogicalPageCount:N0} 页"){Id="logical-page-number",Class="note"});
+        items.Add(ActionButton("disk-next","下一页 ›",()=>JumpResultPage(LogicalPageNumber+1),idle&&LogicalPageNumber<LogicalPageCount));
+        if(LogicalPageCount>1)
         {
-            items.Add(ActionButton("disk-prev","‹ 上一页",()=>JumpResultPage(pos.PageIndex-1),idle&&pos.PageIndex>0));
-            items.Add(new Text($"第 {pos.PageIndex+1:N0}/{group.Pages.Count:N0} 页"){Class="note"});
-            items.Add(ActionButton("disk-next","下一页 ›",()=>JumpResultPage(pos.PageIndex+1),idle&&pos.PageIndex+1<group.Pages.Count));
-            items.Add(new TextBoxCtl{Id="disk-jump",Text=_diskJump.Value,TextChanged=v=>_diskJump.Value=v,IsEnabled=idle,Style="width:72px;"});
-            items.Add(ActionButton("disk-go","跳转页",()=>{if(int.TryParse(_diskJump.Value,out int n))JumpResultPage(n-1);},idle));
+            items.Add(new TextBoxCtl{Id="disk-jump",AriaLabel="跳转页码",Text=_diskJump.Value,TextChanged=v=>_diskJump.Value=v,IsEnabled=idle,Style="width:60px;"});
+            items.Add(ActionButton("disk-go","跳页",()=>{if(long.TryParse(_diskJump.Value,out long n))JumpResultPage(n);},idle));
+        }
+        if(TotalResultRows>RowWindow||(group?.Pages.Count??0)>1)
+        {
+            items.Add(new TextBoxCtl{Id="result-row-jump",AriaLabel="跳转结果行号",Text=_resultRowJump.Value,TextChanged=v=>_resultRowJump.Value=v,IsEnabled=idle,Style="width:84px;"});
+            items.Add(ActionButton("result-row-go","跳转行",()=>{if(long.TryParse(_resultRowJump.Value,out long n)&&n>0)JumpResultRow(n-1);},idle));
         }
         return new Div{Id="logical-result-navigation",Class="work-toolbar",Children=[..items]};
     }
@@ -1205,7 +1267,7 @@ internal sealed partial class MainPage : Component
         var session=_active.Value!;
         if(!string.IsNullOrEmpty(selectedDb)&&!all.Contains(selectedDb))all.Insert(0,selectedDb);
         if(all.Count>200)items.Add(TreeText("显示前 200 项，可筛选其他库",1));
-        if(all.Count==0)items.Add(TreeText("右键连接刷新数据库",1));
+        if(all.Count==0)items.Add(TreeText("未加载数据库",1));
         foreach(var db in all.Take(200))
         {
             bool chosen=db==selectedDb;
@@ -1228,10 +1290,10 @@ internal sealed partial class MainPage : Component
             },1,!busy,selected),target));
             if(!chosen||session.TreeDatabaseCollapsed)continue;
             if(!session.MeasurementsLoaded)
-                items.Add(TreeText(busy?"正在加载测量…":"右键数据库刷新测量",2));
+                items.Add(TreeText(busy?"正在加载测量…":"未加载测量",2));
             else if(_measurements.Value.Count==0)items.Add(TreeText("无测量",2));
             else if(_measurementOffset.Value>0||_measurements.Value.Count==200)
-                items.Add(TreeText($"第 {_measurementOffset.Value/200+1} 页 · {_measurements.Value.Count} 项（右键翻页）",2));
+                items.Add(TreeText($"第 {_measurementOffset.Value/200+1} 页 · {_measurements.Value.Count} 项",2));
             var visible=_measurements.Value.Where(Matches).ToList();
             if(!string.IsNullOrEmpty(_measurement.Value)&&Matches(_measurement.Value)&&!visible.Contains(_measurement.Value))visible.Insert(0,_measurement.Value);
             foreach(var x in visible)
@@ -1250,6 +1312,7 @@ internal sealed partial class MainPage : Component
         .menu-bar .aw-drop-down-button-trigger { background-color:transparent; border-color:transparent; border-radius:3px; min-height:29px; padding:4px 10px; }
         .main-menu-item { justify-content:flex-start; align-items:center; text-align:left; }
         .main-menu-label { display:flex; flex-direction:row; justify-content:flex-start; align-items:center; flex:1; text-align:left; }
+        .menu-bar .aw-drop-down-button-trigger > [part="indicator"] { display:none; }
         .menu-bar .aw-drop-down-button-trigger:hover { background-color:var(--aw-bg); border-color:var(--aw-border); }
         .workbench-toolbar { display:flex; flex-direction:row; align-items:center; gap:6px; flex-shrink:0; padding:5px 8px; border-bottom:1px solid var(--aw-border); }
         .brand { font-size:15px; font-weight:600; margin-right:12px; }
@@ -1293,7 +1356,7 @@ internal sealed partial class MainPage : Component
         .grid-line { display:flex; flex-direction:row; align-items:stretch; gap:0; width:max-content; min-width:100%; flex-shrink:0; }
         .column-head { background-color:var(--aw-bg); }
         .alt-row { background-color:var(--aw-bg); }
-        .grid-index { width:48px; flex-shrink:0; font-size:12px; font-weight:400; padding:4px; border:0; border-radius:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; }
+        .grid-index { width:64px; flex-shrink:0; font-size:12px; font-weight:400; padding:4px; border:0; border-radius:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; }
         .grid-header { width:130px; flex-shrink:0; font-weight:600; padding:5px 8px; border-radius:0; border:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; justify-content:flex-start; text-align:left; min-height:30px; }
         .grid-cell { width:130px; flex-shrink:0; font-weight:400; height:28px; min-height:28px; overflow:hidden; border-radius:0; border:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; justify-content:flex-start; text-align:left; padding:3px 8px; }
         .grid-cell:hover,.grid-header:hover { background-color:var(--aw-control-hover); }
@@ -1388,11 +1451,10 @@ internal sealed partial class MainPage : Component
                 }, 0, !_mutating.Value, Equals(_treeSelection.Value,target)),target));
             if (active && !session.TreeSessionCollapsed) tree.Add(BuildObjectTree());
         }
-        if (_sessions.Value.Count == 0) tree.Add(TreeText("打开连接后显示数据库", 0));
+        if (_sessions.Value.Count == 0) tree.Add(TreeText("暂无连接", 0));
         var side = new Div { Id = "object-explorer", Class = "side", Children = [
             new Div { Class = "side-heading", Children = [
-                new Text("连接对象"),
-                new Text("右键操作"){Class="note"}
+                new Text("连接对象")
             ] },
             _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选数据库/测量", Watermark="筛选数据库 / 测量",
                 Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="width:100%;" }] } : new Div { Style="display:none;" },
@@ -1401,7 +1463,7 @@ internal sealed partial class MainPage : Component
         Node content = _queryMode.Value ? (_managementMode.Value && !(_pendingManagement.Value is{} deletion&&deletion.ReturnToQuery&&IsDeletion(deletion.Command)) ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() :
             new Div{Class="workspace-empty",Children=[
                 WorkbenchGlyph("server",42),new Text("没有打开的查询工作台"){Class="section"},
-                new Text("从连接管理选择已保存的连接，或新建一个连接。"){Class="note"},
+
                 new Div{Class="row",Children=[ActionButton("empty-connect","管理连接",ShowConnectionManager,true,true),ActionButton("empty-new","新建连接",New)]}
             ]};
         return new Div { Class = "page", Children = [

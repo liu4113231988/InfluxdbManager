@@ -60,6 +60,7 @@ public readonly record struct ResultSetPage(int GroupIndex,int PageIndex,long Ro
 public sealed class ResultSetGroup
 {
     private readonly List<int> _pages=[];
+    private readonly List<long> _starts=[];
     public IReadOnlyList<int> Pages=>_pages;
     public int StatementId {get;}
     public string Name {get;}
@@ -68,5 +69,16 @@ public sealed class ResultSetGroup
     public long RowCount {get;private set;}
     internal ResultSetGroup(int statementId,string name,string tags,int columns)
     {StatementId=statementId;Name=name;Tags=tags;ColumnCount=columns;}
-    internal void Add(int page,int rows){_pages.Add(page);RowCount+=rows;}
+    internal void Add(int page,int rows){_pages.Add(page);_starts.Add(RowCount);RowCount+=rows;}
+
+    // Transport chunks can have any number of rows (including zero).
+    // Binary search by row offset, not chunk_size or a guessed physical page number.
+    public (int PhysicalIndex,int LocalRow) LocateRow(long row)
+    {
+        if(row<0||row>=RowCount)throw new ArgumentOutOfRangeException(nameof(row));
+        int lo=0,hi=_starts.Count;
+        while(lo<hi){int mid=lo+(hi-lo)/2;if(_starts[mid]<=row)lo=mid+1;else hi=mid;}
+        int index=lo-1;
+        return (_pages[index],checked((int)(row-_starts[index])));
+    }
 }

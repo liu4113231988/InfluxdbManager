@@ -86,6 +86,7 @@ internal static partial class ConnectionUiSmoke
             Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("integer"),"Fields did not display in result pane.");ClickLayout("metadata-back");
             Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("查询完成：1 个结果集 / 1 行");
             CheckLayout(1280,800);
+            Require(!Find(root.RootElement,"object-explorer").TextContent.Contains("右键操作"),"Redundant right-click heading is visible.");
             Require(Find(root.RootElement,"result-0-0").TextContent.Contains("2026-12-26T00:00:00.123456789Z"),"Rendered precise time lost.");
             var before=Bounds("object-explorer").Width;var top=Bounds("editor-pane").Height;
             Drag("workspace-splitter",65,0);Drag("query-splitter",0,-40);
@@ -109,6 +110,8 @@ internal static partial class ConnectionUiSmoke
             foreach(var menuId in new[]{"menu-file","menu-connection","menu-edit","menu-query","menu-database","menu-tools","menu-help"})
             {
                 var trigger=Walk(Find(root.RootElement,menuId)).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
+                var indicators=Walk(trigger).Where(e=>e.GetAttribute("part")=="indicator").ToArray();
+                Require(indicators.Length==0||indicators.All(e=>e.GetBoundingClientRect().Width<=1||e.GetBoundingClientRect().Height<=1),"Visible arrow in top menu: "+menuId);
                 root.Input.Click(trigger);Frame();
                 var rows=Walk(root.RootElement).Where(e=>e.Classes.Contains("main-menu-label")).ToArray();
                 Require(rows.Length>0,"Menu content absent: "+menuId);

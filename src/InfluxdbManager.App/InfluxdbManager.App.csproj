@@ -2,12 +2,14 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>InfluxdbManager</AssemblyName>
+    <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
     <AwAUIUseDesktop>true</AwAUIUseDesktop>
     <AwAUIUseMarkup>false</AwAUIUseMarkup>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Assets/AppIcon.png" LogicalName="InfluxdbManager.AppIcon.png" />
     <PackageReference Include="AwAUI.Desktop.App" Version="[0.3.24]" />
     <ProjectReference Include="../InfluxdbManager.Core/InfluxdbManager.Core.csproj" />
   </ItemGroup>

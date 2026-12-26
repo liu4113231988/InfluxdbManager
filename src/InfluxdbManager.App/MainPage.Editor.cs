@@ -309,13 +309,13 @@ internal sealed partial class MainPage
                 OnSelectionChange=OnEditorSelection,OnKeyDownCapture=EditorKey,HighlightSpans=EditorHighlights(_sql.Value),
                 Disabled=busy,AutoCorrect="off",AutoCapitalize="none",ShowSuggestions=false,
                 Class="editor-input",Style="flex:1;min-height:75px;width:100%;font-family:Consolas,monospace;font-size:14px;background-color:var(--aw-control);color:var(--aw-text);"},
-            new Text($"第 {line} 行 / 第 {col} 列 · {_sql.Value.Length:N0} 字符 · Ctrl+Enter 当前/选中 · Ctrl+Shift+Enter 全部"){Class="editor-caption"}
+            new Text($"第 {line} 行 / 第 {col} 列 · {_sql.Value.Length:N0} 字符"){Class="editor-caption"}
         };
         if(_suggestionsOpen.Value)
         {
-            var options=new List<Node>{new Text("候选（↑↓选择、Enter/Tab 接受、Esc 关闭；仅当前会话元数据）"){Class="note"}};
+            var options=new List<Node>{new Text("候选"){Class="note"}};
             for(int i=0;i<_editorSuggestions.Value.Count;i++){int n=i;var item=_editorSuggestions.Value[i];options.Add(ActionButton("editor-suggestion-"+n,item.Label+" · "+item.Kind,()=>AcceptSuggestion(item),!busy,i==_suggestionIndex.Value));}
-            if(_editorSuggestions.Value.Count==0)options.Add(new Text("暂无候选，加载元数据或调整光标后再试。"){Class="note"});
+            if(_editorSuggestions.Value.Count==0)options.Add(new Text("暂无候选"){Class="note"});
             nodes.Add(new Div{Class="editor-extra",Children=[..options]});
         }
         if(_searchOpen.Value)nodes.Add(new Div{Class="editor-extra",Children=[
