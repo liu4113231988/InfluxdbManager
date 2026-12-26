@@ -309,8 +309,16 @@
           "AwAUI.Unicode": "0.3.24"
         }
       },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "OQ//5KAkMYVd4qboo5sUKfYZW+BDprAgx7wzLNBkNXB1+hmh8u0GIglDwakZ2rEDUHpczbIipqlIfNscAPV2tw=="
+      },
       "influxdbmanager.core": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "System.Security.Cryptography.ProtectedData": "[10.0.16, 10.0.16]"
+        }
       }
     }
   }

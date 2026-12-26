@@ -33,6 +33,7 @@ internal sealed partial class MainPage : Component
     }
     private readonly State<IReadOnlyList<SavedConnection>> _items = new(Array.Empty<SavedConnection>());
     private readonly State<Draft> _draft = new(new Draft());
+    private bool _credentialReadFailed;
     private readonly State<Guid?> _selected = new((Guid?)null);
     private readonly State<bool> _canSave = new(false);
     private readonly State<bool> _busy = new(false);
@@ -190,7 +191,7 @@ internal sealed partial class MainPage : Component
         ClearTest();
         _queryMode.Value = false;
         _selected.Value = null;
-        _draft.Value = new Draft();SyncEndpoint();
+        _draft.Value = new Draft();_credentialReadFailed=false;SyncEndpoint();
         _connectionDialog.Value=ConnectionDialog.Edit;
         _status.Value = "填写连接信息后保存或测试。";
     }
@@ -203,9 +204,11 @@ internal sealed partial class MainPage : Component
         _queryMode.Value = false;
         _selected.Value = entry.Id;
         var p = entry.Profile;
-        _draft.Value = new Draft(p.Name, p.Address, p.Database ?? "", p.UserName ?? "", UseToken: p.UseToken, MiniInflux: p.MiniInflux);
+        bool loaded = _store.TryReadCredential(entry, out var password);
+        _credentialReadFailed = entry.ProtectedCredential is not null && !loaded;
+        _draft.Value = new Draft(p.Name, p.Address, p.Database ?? "", p.UserName ?? "", password, loaded && entry.AllowHttpAuth, p.UseToken, p.MiniInflux);
         SyncEndpoint();_connectionDialog.Value=ConnectionDialog.List;
-        _status.Value = "已选择连接。密码仅用于本次测试，不会写入配置。";
+        _status.Value = entry.ProtectedCredential is not null && !loaded ? "保存的凭据无法解密，请重新输入并保存。" : "已选择连接。密码/Token 保存在当前 Windows 用户的加密配置中。";
     }
 
     private void Change(Func<Draft, Draft> update)
@@ -214,6 +217,7 @@ internal sealed partial class MainPage : Component
         var current = _draft.Value;
         var next = update(current);
         if (next == current) return;
+        if (next.Password != current.Password || next.Address != current.Address || next.User != current.User || next.UseToken != current.UseToken || next.MiniInflux != current.MiniInflux) _credentialReadFailed=false;
         ClearTest();
         _draft.Value = next;
         _status.Value = "连接信息已修改，测试结果已清除。";
@@ -227,6 +231,7 @@ internal sealed partial class MainPage : Component
         _queryMode.Value = false;
         _selected.Value = null;
         _draft.Value = current with { Name = current.Name + " 副本", Password = "", AllowHttpAuth = false };
+        _credentialReadFailed=false;
         SyncEndpoint();_connectionDialog.Value=ConnectionDialog.Edit;
         _status.Value = "已复制为未保存的新连接。";
     }
@@ -251,18 +256,30 @@ internal sealed partial class MainPage : Component
     private void Save()
     {
         if (_busy.Value || !_canSave.Value || _queryMode.Value) return;
+        if (_credentialReadFailed) { _status.Value="原认证信息无法解密，请重新输入凭据后保存。"; return; }
         ClearTest();
         var id = _selected.Value ?? Guid.NewGuid();
         var profile = _draft.Value.Profile();
         var next = _items.Value.ToList();
         var at = next.FindIndex(x => x.Id == id);
-        if (at < 0) next.Add(new(id, profile)); else next[at] = new(id, profile);
+        var previous = at < 0 ? null : next[at];
+        SavedConnection entry;
+        try
+        {
+            var candidate = previous is not null ? previous with { Profile = profile } : new SavedConnection(id, profile);
+            entry = _store.WithCredential(candidate, _draft.Value.Password, _draft.Value.AllowHttpAuth);
+        }
+        catch (ArgumentException) { _status.Value = "认证或连接字段无效，请检查用户名、密码和 Token。"; return; }
+        catch { _status.Value = "凭据加密失败，未保存任何连接修改。请检查 Windows 用户环境。"; return; }
+        if (at < 0) next.Add(entry); else next[at] = entry;
         if (!Persist(next)) return;
-        CloseSavedSessions(id, profile);
+        bool credentialsChanged = previous is not null &&
+            (previous.ProtectedCredential != entry.ProtectedCredential || previous.AllowHttpAuth != entry.AllowHttpAuth);
+        CloseSavedSessions(id, credentialsChanged ? null : profile);
         _selected.Value = id;
         _draft.Value = _draft.Value with { Name = profile.Name, Address = profile.Address };
         SyncEndpoint();_connectionDialog.Value=ConnectionDialog.List;
-        _status.Value = "连接已保存（密码未保存）。";
+        _status.Value = entry.ProtectedCredential is null ? "连接已保存。" : "连接已保存；认证信息已在本机加密保存。";
     }
 
     private void Remove()
@@ -277,7 +294,7 @@ internal sealed partial class MainPage : Component
         ClearTest();
         if (!Persist(_items.Value.Where(x => x.Id != id))) return;
         CloseSavedSessions(id, null);
-        _selected.Value=null;_draft.Value=new();SyncEndpoint();_connectionDialog.Value=ConnectionDialog.List;
+        _selected.Value=null;_draft.Value=new();_credentialReadFailed=false;SyncEndpoint();_connectionDialog.Value=ConnectionDialog.List;
         _status.Value = "本地连接配置已删除，关联查询会话已关闭。";
     }
 
@@ -1190,6 +1207,8 @@ internal sealed partial class MainPage : Component
         .page { width:100%; height:100%; display:flex; flex-direction:column; background-color:var(--aw-bg); color:var(--aw-text); font-size:13px; }
         .menu-bar { display:flex; flex-direction:row; align-items:center; padding:2px 8px; gap:2px; flex-shrink:0; background-color:var(--aw-surface); border-bottom:1px solid var(--aw-border); }
         .menu-bar .aw-drop-down-button-trigger { background-color:transparent; border-color:transparent; border-radius:3px; min-height:29px; padding:4px 10px; }
+        .main-menu-item { justify-content:flex-start; align-items:center; text-align:left; }
+        .main-menu-label { display:flex; flex-direction:row; justify-content:flex-start; align-items:center; flex:1; text-align:left; }
         .menu-bar .aw-drop-down-button-trigger:hover { background-color:var(--aw-bg); border-color:var(--aw-border); }
         .workbench-toolbar { display:flex; flex-direction:row; align-items:center; gap:6px; flex-shrink:0; padding:5px 8px; border-bottom:1px solid var(--aw-border); }
         .brand { font-size:15px; font-weight:600; margin-right:12px; }

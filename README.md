@@ -38,4 +38,4 @@ bash tests/fixtures/influxdb-1.12.3.sh /path/to/influxdb-1.12.3_linux_amd64.tar.
 bash tests/fixtures/miniinflux-0.11.0.sh /path/to/MiniInflux-v0.11.0-linux-x64.tar.gz
 ```
 
-脚本校验固定 SHA256，使用新临时目录、动态回环端口和合成凭据，禁止针对现有生产实例运行破坏性测试。MiniInflux 请明确选择兼容后端；命名 Token 仅当前会话使用。支持范围及不支持的 RP/权限选项见功能对照表。
+脚本校验固定 SHA256，使用新临时目录、动态回环端口和合成凭据，禁止针对现有生产实例运行破坏性测试。MiniInflux 请明确选择兼容后端；连接密码和命名 Token 使用 Windows 当前用户 DPAPI 加密保存；导出的连接归档不含密码、Token 或 HTTP 明文认证许可。支持范围及不支持的 RP/权限选项见功能对照表。

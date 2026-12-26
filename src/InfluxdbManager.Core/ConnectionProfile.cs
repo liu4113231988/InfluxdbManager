@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace InfluxdbManager.Core;
 
 // This persisted record intentionally contains no password or token.
-// Authentication secrets will be implemented separately in milestone P1.
+// Local encrypted credentials belong to SavedConnection, not portable profiles.
 public sealed record ConnectionProfile(string Name, string Address, string? Database = null, string? UserName = null, bool UseToken = false, bool MiniInflux = false)
 {
     public Uri ValidateEndpoint()

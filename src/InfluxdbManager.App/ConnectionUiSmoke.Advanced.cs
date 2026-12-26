@@ -21,7 +21,7 @@ internal static partial class ConnectionUiSmoke
         var server=ServeAdvancedAsync(listener,posts,timeout.Token);
         try
         {
-            root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
+            root.Mount(new MainPage(ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
             Click(root,"new");Set(root,"name","advanced fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/advanced");
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");

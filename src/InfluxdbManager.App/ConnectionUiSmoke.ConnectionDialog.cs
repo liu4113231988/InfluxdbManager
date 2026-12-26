@@ -12,7 +12,7 @@ internal static partial class ConnectionUiSmoke
     internal static void VerifyConnectionDialogs()
     {
         string dir=Path.Combine(Path.GetTempPath(),"influx-connection-ui-"+Guid.NewGuid().ToString("N"));
-        var store=new ConnectionStore(Path.Combine(dir,"connections.json"));
+        var store=ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"));
         var original=Reactive.CurrentThreadDispatcher;var dispatcher=new TestDispatcher();var root=new UIRoot(dispatcher);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(25));
         using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
@@ -42,10 +42,27 @@ internal static partial class ConnectionUiSmoke
             Click(root,"ping");WaitFor(root,dispatcher,timeout.Token,"服务可达，未验证数据库权限");
             Click(root,"test");WaitFor(root,dispatcher,timeout.Token,"成功获取 1 个数据库");
             Require(root.RootElement.TextContent.Contains("fixture-db"),"Test didn't display database metadata.");
-            server.GetAwaiter().GetResult();
-            Click(root,"editor-cancel");Click(root,"manager-close");
+            Click(root,"save");
+            var protectedEntry=store.Load().Items.Single(x=>x.Profile.Name=="Ping fixture");
+            Require(store.TryReadCredential(protectedEntry,out var decoded)&&decoded=="fixture-secret"&&protectedEntry.AllowHttpAuth,
+                "Saved authentication did not roundtrip.");
+            Click(root,"manager-edit");
+            Require(((InputElement)Find(root.RootElement,"password")).Value=="fixture-secret"&&((InputElement)Find(root.RootElement,"password")).IsPassword,"Edit did not restore masked credential.");
+            Set(root,"password","discard-me");Click(root,"editor-cancel");Click(root,"manager-edit");
+            Require(((InputElement)Find(root.RootElement,"password")).Value=="fixture-secret","Cancel changed the stored credential.");
+            Set(root,"password","updated-fixture-secret");Click(root,"save");
+            var changed=store.Load().Items.Single(x=>x.Id==protectedEntry.Id);
+            Require(changed.ProtectedCredential!=protectedEntry.ProtectedCredential&&store.TryReadCredential(changed,out var updated)&&updated=="updated-fixture-secret",
+                "Editing and saving did not replace the protected password.");
+            Click(root,"manager-close");
             Require(FindOrNull(root.RootElement,"connection-list-dialog") is null&&FindOrNull(root.RootElement,"connection-edit-dialog") is null,"Dialog didn't close.");
-            Require(!File.ReadAllText(Path.Combine(dir,"connections.json")).Contains("fixture-secret"),"Connection settings persisted credential.");
+            Require(!File.ReadAllText(Path.Combine(dir,"connections.json")).Contains("fixture-secret"),"Connection settings persisted plaintext credential.");
+            root.Unmount();
+            root.Mount(new MainPage(OperatingSystem.IsWindows()?new ConnectionStore(Path.Combine(dir,"connections.json")):store));root.RunUntilIdle();
+            Click(root,"back");Click(root,"profile-"+protectedEntry.Id.ToString("N"));Click(root,"open-query");
+            WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
+            Require(FindOrNull(root.RootElement,"connection-edit-dialog") is null,"Saved credential required re-entry after restart.");
+            server.GetAwaiter().GetResult();
         }
         finally
         {
@@ -57,7 +74,7 @@ internal static partial class ConnectionUiSmoke
     private static async Task ServeConnectionPingAsync(TcpListener listener,CancellationToken token)
     {
         string expected="Basic "+Convert.ToBase64String(Encoding.UTF8.GetBytes("fixture-reader:fixture-secret"));
-        for(int i=0;i<3;i++)
+        for(int i=0;i<4;i++)
         {
             using var client=await listener.AcceptTcpClientAsync(token);
             await using var stream=client.GetStream();
@@ -66,7 +83,7 @@ internal static partial class ConnectionUiSmoke
             string? auth=null;
             for(var line=await reader.ReadLineAsync(token);!string.IsNullOrEmpty(line);line=await reader.ReadLineAsync(token))
                 if(line.StartsWith("Authorization:",StringComparison.OrdinalIgnoreCase))auth=line["Authorization:".Length..].Trim();
-            Require(i==0?auth is null:auth==expected,"Ping sent credentials or Test omitted expected authorization.");
+            Require(i==0?auth is null:i==3?auth=="Basic "+Convert.ToBase64String(Encoding.UTF8.GetBytes("fixture-reader:updated-fixture-secret")):auth==expected,"Ping sent credentials or Test omitted expected authorization.");
             Require(path.StartsWith(i<2?"GET /ping ":"GET /query?q=SHOW DATABASES ",StringComparison.Ordinal),"Ping/Test used wrong route.");
             string response=i<2?"HTTP/1.1 204 No Content\r\nX-Influxdb-Version: 1.12.3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n":
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"results\":[{\"series\":[{\"columns\":[\"name\"],\"values\":[[\"fixture-db\"]]}]}]}";

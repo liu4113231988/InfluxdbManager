@@ -19,7 +19,7 @@ internal static partial class ConnectionUiSmoke
         var server=ServeServerAsync(listener,mutations,timeout.Token);
         try
         {
-            root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
+            root.Mount(new MainPage(ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
             string address=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server";
             Click(root,"new");Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             ObjectClick(root,SessionIds(root).Single(),"Users");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");

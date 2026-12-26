@@ -13,7 +13,7 @@ internal static partial class ConnectionUiSmoke
     internal static void VerifyEditorAndResults()
     {
         string dir=Path.Combine(Path.GetTempPath(),"influx-editor-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-        var store=new ConnectionStore(Path.Combine(dir,"config","connections.json"));
+        var store=ConnectionStore.ForSmokeTests(Path.Combine(dir,"config","connections.json"));
         var original=Reactive.CurrentThreadDispatcher;var dispatcher=new TestDispatcher();var root=new UIRoot(dispatcher);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
         var requests=new ConcurrentQueue<string>();var server=ServeEditorAsync(listener,requests,timeout.Token);

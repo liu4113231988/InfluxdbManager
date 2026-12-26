@@ -68,7 +68,7 @@ internal sealed partial class MainPage
             Select(entry);
         else
         {
-            ClearTest();_selected.Value=null;_draft.Value=new();SyncEndpoint();
+            ClearTest();_selected.Value=null;_draft.Value=new();_credentialReadFailed=false;SyncEndpoint();
         }
         _connectionDialog.Value=ConnectionDialog.List;
         _status.Value="选择连接后连接、编辑，或新建连接。";
@@ -78,21 +78,21 @@ internal sealed partial class MainPage
         if(_busy.Value||!HasSavedSelection)return;
         _connectionDialog.Value=ConnectionDialog.Edit;
         SyncEndpoint();
-        _status.Value="编辑连接设置。密码/Token 仅当前编辑会话使用。";
+        _status.Value=_credentialReadFailed?"原认证信息无法解密，请重新输入凭据后保存。":"编辑连接设置。保存时密码/Token 使用当前 Windows 用户加密。";
     }
     private void CancelConnectionEdit()
     {
         if(_busy.Value)ClearTest();
         if(_selected.Value is Guid id&&_items.Value.FirstOrDefault(x=>x.Id==id) is{} entry)Select(entry);
-        else{ClearTest();_draft.Value=new();_selected.Value=null;SyncEndpoint();}
+        else{ClearTest();_draft.Value=new();_credentialReadFailed=false;_selected.Value=null;SyncEndpoint();}
         _connectionDialog.Value=ConnectionDialog.List;
-        _status.Value="已取消编辑，未保存的修改与认证信息已清除。";
+        _status.Value="已取消编辑，未保存的修改已撤销，恢复原有连接配置。";
     }
     private void CloseConnectionManager()
     {
         if(_mutating.Value)return;
         ClearTest();
-        _draft.Value=new();_selected.Value=null;SyncEndpoint();
+        _draft.Value=new();_credentialReadFailed=false;_selected.Value=null;SyncEndpoint();
         _connectionDialog.Value=ConnectionDialog.None;
         var previous=_returnSession;_returnSession=null;
         if(previous is not null&&_sessions.Value.Contains(previous))ActivateSession(previous);
@@ -102,12 +102,12 @@ internal sealed partial class MainPage
     {
         if(_busy.Value||!HasSavedSelection||_items.Value.FirstOrDefault(x=>x.Id==_selected.Value) is not{} entry)return;
         // A list selection can connect only the saved profile, never an unsaved edit.
-        if(_draft.Value.Profile()!=entry.Profile)Select(entry);
+        Select(entry);
         var profile=entry.Profile;
-        if((profile.UseToken||!string.IsNullOrEmpty(profile.UserName))&&string.IsNullOrEmpty(_draft.Value.Password))
+        if((profile.UseToken||!string.IsNullOrEmpty(profile.UserName))&&(entry.ProtectedCredential is null || _credentialReadFailed || (profile.Address.StartsWith("http://",StringComparison.OrdinalIgnoreCase)&&!_draft.Value.AllowHttpAuth)))
         {
             EditSelectedConnection();
-            _status.Value="请输入本次连接的密码或 Token 后点击连接。";
+            _status.Value="请输入密码或 Token；HTTP 认证须明确允许。保存后可直接连接。";
             return;
         }
         OpenQuery();
@@ -143,7 +143,7 @@ internal sealed partial class MainPage
                 ToolbarAction("down","下移","down",()=>Move(1),idle&&at>=0&&at+1<_items.Value.Count&&_canSave.Value)
             ]},
             new Div{Id="saved-connections-table",Class="connection-table",Children=[..rows]},
-            new Text($"{_items.Value.Count} 个已保存连接 · 双击打开；认证信息不写入文件。"){Class="note"},
+            new Text($"{_items.Value.Count} 个已保存连接 · 双击打开；认证信息仅在本机加密保存。"){Class="note"},
             new Text(_status.Value){Class="dialog-status"},
             new Div{Class="dialog-footer",Children=[
                 ToolbarAction("manager-import","导入","import",()=>StartArchive(true),idle&&_canSave.Value),
@@ -178,9 +178,9 @@ internal sealed partial class MainPage
                 ]}),
                 FormRow("数据库",FormInput("database","指定数据库",d.Database,v=>Change(x=>x with{Database=v}),idle,watermark:"可留空，使用数据库列表")),
                 FormRow("用户名",FormInput("user","用户名",d.User,v=>Change(x=>x with{User=v,Password="",AllowHttpAuth=false}),idle&&!d.UseToken)),
-                FormRow(d.UseToken?"Token":"密码",FormInput("password",d.UseToken?"Token":"密码",d.Password,v=>Change(x=>x with{Password=v}),idle,true,watermark:"仅本次使用，不保存")),
+                FormRow(d.UseToken?"Token":"密码",FormInput("password",d.UseToken?"Token":"密码",d.Password,v=>Change(x=>x with{Password=v}),idle,true,watermark:"保存时本机加密")),
                 FormRow("后端",new Div{Class="row",Children=[
-                    new CheckBoxCtl{Id="mini-backend",IsChecked=d.MiniInflux,IsEnabled=idle&&!d.UseToken,IsCheckedChanged=v=>Change(x=>x with{MiniInflux=v==true}),Children=[new Text("MiniInflux")]},
+                    new CheckBoxCtl{Id="mini-backend",IsChecked=d.MiniInflux,IsEnabled=idle&&!d.UseToken,IsCheckedChanged=v=>Change(x=>x with{MiniInflux=v==true,Password="",AllowHttpAuth=false}),Children=[new Text("MiniInflux")]},
                     new CheckBoxCtl{Id="token-auth",IsChecked=d.UseToken,IsEnabled=idle,IsCheckedChanged=v=>Change(x=>x with{UseToken=v==true,MiniInflux=v==true||x.MiniInflux,User="",Password="",AllowHttpAuth=false}),Children=[new Text("命名 Token (Bearer)")]}
                 ]}),
                 FormRow("安全",new CheckBoxCtl{Id="allow-http-auth",IsChecked=d.AllowHttpAuth,IsEnabled=idle&&d.Address.StartsWith("http://",StringComparison.OrdinalIgnoreCase),IsCheckedChanged=v=>Change(x=>x with{AllowHttpAuth=v==true}),Children=[new Text("明确允许 HTTP 明文认证（不推荐）")]}),

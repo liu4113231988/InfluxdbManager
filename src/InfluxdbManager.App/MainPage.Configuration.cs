@@ -153,7 +153,7 @@ internal sealed partial class MainPage
             new Text("关于 InfluxdbManager"){Class="section"},
             new Text(".NET 10 · AwAUI · Windows x64 Native AOT · 开发预览版"),
             new Text("支持 InfluxDB 1.12.x / MiniInflux。首次发布前请在实际 Windows 桌面验收，完整功能及兼容差异见仓库文档。"){Class="note"},
-            new Text("连接导入导出仅支持新版格式；不迁移旧 InfluxDBStudio 配置，不保存认证密钥。"){Class="note"}
+            new Text("连接导入导出仅支持新版格式；不迁移旧 InfluxDBStudio 配置，导入导出不包含认证密钥。"){Class="note"}
         ]};
     }
 }

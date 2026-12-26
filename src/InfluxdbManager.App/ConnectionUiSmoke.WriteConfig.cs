@@ -12,7 +12,7 @@ internal static partial class ConnectionUiSmoke
     internal static void VerifyWriteAndConfiguration()
     {
         string dir=Path.Combine(Path.GetTempPath(),"influx-write-config-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
-        var store=new ConnectionStore(Path.Combine(dir,"config","connections.json"));
+        var store=ConnectionStore.ForSmokeTests(Path.Combine(dir,"config","connections.json"));
         var id=Guid.NewGuid();store.Save([new(id,new("seed","https://example.invalid","db","reader"))],"");
         string exported=Path.Combine(dir,"export.json"),imported=Path.Combine(dir,"import.json"),lp=Path.Combine(dir,"batch.lp");
         ConnectionArchive.ExportAsync(imported,[new(Guid.NewGuid(),new("seed","https://other.invalid",UseToken:true,MiniInflux:true))]).GetAwaiter().GetResult();

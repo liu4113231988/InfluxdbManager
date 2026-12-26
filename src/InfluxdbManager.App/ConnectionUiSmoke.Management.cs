@@ -24,7 +24,7 @@ internal static partial class ConnectionUiSmoke
         var server = ServeManagementAsync(listener,received,release.Task,timeout.Token);
         try
         {
-            root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));
+            root.Mount(new MainPage(ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"))));
             root.RunUntilIdle();
             Click(root,"new");Set(root,"name","management fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/admin-test");

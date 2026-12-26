@@ -7,7 +7,7 @@ namespace InfluxdbManager.App;
 internal sealed partial class MainPage
 {
     private static MenuFlyoutItem MenuAction(string id, string label, Action action, bool enabled = true) =>
-        new() { Id = id, IsEnabled = enabled, TextValue = label, Children = [new Text(label)], OnClick = _ => action() };
+        new() { Id = id, IsEnabled = enabled, TextValue = label, Class = "main-menu-item", Children = [new Div { Class = "main-menu-label", Children = [new Text(label)] }], OnClick = _ => action() };
 
     private static DropDownButton Menu(string id, string label, bool enabled, params Node[] actions) =>
         new() { Id = id, IsEnabled = enabled, MenuAriaLabel = label, Children = [new Text(label)], Items = [..actions] };

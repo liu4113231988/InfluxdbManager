@@ -21,7 +21,7 @@ internal static partial class ConnectionUiSmoke
     internal static void VerifyWorkbenchLayout()
     {
         string dir=Path.Combine(Path.GetTempPath(),"influx-workbench-"+Guid.NewGuid().ToString("N"));
-        var store=new ConnectionStore(Path.Combine(dir,"connections.json"));
+        var store=ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"));
         var original=Reactive.CurrentThreadDispatcher;
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var listener=new TcpListener(IPAddress.Loopback,0);
@@ -106,8 +106,23 @@ internal static partial class ConnectionUiSmoke
             FluentTheme.SetVariant(root,FluentThemeVariant.Dark);Frame();CheckLayout(920,660);
             window.Resize(new Size(1600,900),1);CheckLayout(1600,900);
             // Real menu trigger → semantic menu item → back, without mutating saved query.
+            foreach(var menuId in new[]{"menu-file","menu-connection","menu-edit","menu-query","menu-database","menu-tools","menu-help"})
+            {
+                var trigger=Walk(Find(root.RootElement,menuId)).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
+                root.Input.Click(trigger);Frame();
+                var rows=Walk(root.RootElement).Where(e=>e.Classes.Contains("main-menu-label")).ToArray();
+                Require(rows.Length>0,"Menu content absent: "+menuId);
+                var positions=rows.Select(e=>e.Children[0].GetBoundingClientRect().X).ToArray();
+                Require(positions.All(x=>Math.Abs(x-positions[0])<2),"Menu labels not left aligned: "+menuId);
+                root.Input.DispatchKey(esc,"Escape");Frame();
+            }
             var menu=Walk(Find(root.RootElement,"menu-database")).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
-            root.Input.Click(menu);Frame();ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null,"Database menu failed.");
+            root.Input.Click(menu);Frame();
+            var labels=Walk(root.RootElement).Where(e=>e.Classes.Contains("main-menu-label")).ToArray();
+            Require(labels.Length==5,"Missing menu rows.");
+            var content=labels.Select(e=>e.Children[0].GetBoundingClientRect()).ToArray();
+            Require(content.All(b=>Math.Abs(b.X-content[0].X)<2),"Main menu labels are not left-aligned: "+string.Join(",",content.Select(b=>b.X)));
+            ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null,"Database menu failed.");
             ClickLayout("back-to-query");Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&requests.Count(q=>q.StartsWith("SELECT "))==1,"Menu navigation lost result or re-executed query.");
             CheckLayout(1600,900);
             // Scoped connection: destructive database/global actions are shown disabled.

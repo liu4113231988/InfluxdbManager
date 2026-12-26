@@ -16,7 +16,7 @@ internal static partial class ConnectionUiSmoke
     public static void Verify()
     {
         var dir = Path.Combine(Path.GetTempPath(), "influx-ui-" + Guid.NewGuid().ToString("N"));
-        var store = new ConnectionStore(Path.Combine(dir, "connections.json"));
+        var store = ConnectionStore.ForSmokeTests(Path.Combine(dir, "connections.json"));
         var originalDispatcher = Reactive.CurrentThreadDispatcher;
         var dispatcher = new TestDispatcher();
         var root = new UIRoot(dispatcher);
@@ -29,6 +29,10 @@ internal static partial class ConnectionUiSmoke
             Set(root, "password", "test-secret");
             var password = (InputElement)Find(root.RootElement, "password");
             Require(password.IsPassword, "Password input isn't masked.");
+            password.SelectAll();
+            root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down,PhysicalKey.Backspace,KeyModifiers.None,false,0,TimeSpan.Zero,"Backspace"),"Backspace");
+            root.RunUntilIdle();
+            Require(((InputElement)Find(root.RootElement,"password")).Value.Length==0,"Password clearing failed.");
             Click(root, "save");
             var entry = store.Load().Items.Single();
             Require(entry.Profile.Name == "中文连接", "Save did not persist name.");
@@ -231,7 +235,7 @@ internal static partial class ConnectionUiSmoke
         var dir = Path.Combine(Path.GetTempPath(), "influxui-export-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         string cacheDir = Path.Combine(dir, "cache");
-        var store = new ConnectionStore(Path.Combine(dir, "connections.json"));
+        var store = ConnectionStore.ForSmokeTests(Path.Combine(dir, "connections.json"));
         var original = Reactive.CurrentThreadDispatcher;
         var dispatcher = new TestDispatcher();
         var root = new UIRoot(dispatcher);

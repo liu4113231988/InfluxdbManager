@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace InfluxdbManager.Core;
 
-public sealed record SavedConnection(Guid Id, ConnectionProfile Profile);
+public sealed record SavedConnection(Guid Id, ConnectionProfile Profile, string? ProtectedCredential = null, bool AllowHttpAuth = false);
 public sealed record ConnectionSnapshot(IReadOnlyList<SavedConnection> Items, string Revision);
 
 internal sealed record ConnectionDocument(int Version, SavedConnection[] Items);
@@ -12,13 +12,15 @@ internal sealed record ConnectionDocument(int Version, SavedConnection[] Items);
 [JsonSerializable(typeof(ConnectionDocument))]
 internal partial class ConnectionDocumentContext : JsonSerializerContext { }
 
-/// <summary>Versioned, bounded profile file; no credentials or insecure-auth permission persisted.</summary>
-public sealed class ConnectionStore
+/// <summary>Versioned, bounded profile file; credentials encrypted for the current Windows user; exports remain secret-free.</summary>
+public sealed partial class ConnectionStore
 {
     private const int Limit = 1024 * 1024;
     private readonly string _path;
+    private readonly Func<byte[], byte[], bool, byte[]>? _testProtector;
 
     public ConnectionStore(string path) => _path = Path.GetFullPath(path);
+    private ConnectionStore(string path, Func<byte[], byte[], bool, byte[]> protector) : this(path) => _testProtector = protector;
 
     public string ConfigurationDirectory => Path.GetDirectoryName(_path)!;
 
@@ -32,9 +34,11 @@ public sealed class ConnectionStore
         if (data is null) return new(Array.Empty<SavedConnection>(), "");
         var document = JsonSerializer.Deserialize(data, ConnectionDocumentContext.Default.ConnectionDocument)
             ?? throw new InvalidDataException("连接配置内容为空。");
-        if (document.Version != 1 || document.Items is null)
+        if (document.Version is not (1 or 2) || document.Items is null)
             throw new InvalidDataException("连接配置版本不受支持。");
         Validate(document.Items);
+        if (document.Version == 1 && document.Items.Any(x => x.ProtectedCredential is not null || x.AllowHttpAuth))
+            throw new InvalidDataException("旧版连接配置包含未知认证字段。");
         return new(Array.AsReadOnly(document.Items), Revision(data));
     }
 
@@ -42,7 +46,7 @@ public sealed class ConnectionStore
     {
         var list = items.ToArray();
         Validate(list);
-        var data = JsonSerializer.SerializeToUtf8Bytes(new ConnectionDocument(1, list),
+        var data = JsonSerializer.SerializeToUtf8Bytes(new ConnectionDocument(2, list),
             ConnectionDocumentContext.Default.ConnectionDocument);
         if (data.Length > Limit) throw new InvalidDataException("连接配置过大。");
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -98,7 +102,10 @@ public sealed class ConnectionStore
                 item.Profile.Database?.Any(char.IsControl) == true || item.Profile.UserName?.Any(char.IsControl) == true ||
                 item.Profile.UserName?.Contains(':') == true)
                 throw new InvalidDataException("连接字段无效或过长。");
-            item.Profile.ValidateEndpoint();
+            var endpoint = item.Profile.ValidateEndpoint();
+            if (item.ProtectedCredential is { Length: > 65536 } ||
+                (item.AllowHttpAuth && (endpoint.Scheme != Uri.UriSchemeHttp || item.ProtectedCredential is null)))
+                throw new InvalidDataException("认证配置无效。");
         }
     }
 }
