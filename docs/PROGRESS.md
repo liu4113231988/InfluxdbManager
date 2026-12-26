@@ -58,4 +58,4 @@
 - UI 首批先于 EOF 展示，分 Series/Tag/批次切换并复用原有 25×6 行列窗口。内存预览最多 16 批、64,000 单元格、2 Mi UTF-16 字符（先到为准，最多 3,200 行），超限立刻停止并明确标记“未读取完整结果”，不默默覆盖或丢弃已收集数据。完整结果磁盘分页、导出、多 statement、写操作仍待开发。
 - Release build 0 warning/0 error，Core smoke 覆盖危险/跨库词法、分片 JSON、转义字符串、两个 Series/Tag、重复列/64 位整数、1000 连续 JSON 对象、超大 envelope、截断/partial、错误脱敏、预取消和中途取消/响应释放。实际 AwAUI 控件与双本地回环 HTTP 测试：非法 SQL 禁止发送、首批已显示时服务器仍未发送末批、两个 Series 可切换且标签保真、切换会话恢复 SQL 和批次、16 批上限提示。
 - 真实 InfluxDB 1.12.3 专用 fixture（官方包校验 SHA256 同前）新增 stream_measurement 含两个 site 标签组共 450 个不同值；服务器真实 chunked GET 返回至少 4 批且 450 个值无重复/遗漏，受限库用户的跨库 SQL 客户端拒绝。已有 RP、分页与字段/Tag/Series 权限回归仍通过。
-- Windows CI 待验证。下一步：完整流式 CSV/JSON 导出及磁盘分页、通用编辑器快捷键/格式化/补全、多语句与显式写入许可、可调超时和真实 Windows/ MiniInflux。未发布版本。
+- Windows [CI #51908581184](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51908581184)（`acc5122cce5d3666f73e65fac68f340efa98dc44`）两条 job 均成功，锁定 restore、Release、Core、managed UI、Win-x64 原生 AOT EXE 自检均通过；正式 App 无 IL2026/IL3050，独立 DataGrid 探针保持已归因的 8 条上游 IL2026、无 IL3050。下一步：完整流式 CSV/JSON 导出及磁盘分页、通用编辑器快捷键/格式化/补全、多语句与显式写入许可、可调超时和真实 Windows/ MiniInflux。未发布版本。
