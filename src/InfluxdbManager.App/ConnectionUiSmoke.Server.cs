@@ -54,9 +54,9 @@ internal static partial class ConnectionUiSmoke
             Set(root,"server-password","cancel-secret");Set(root,"server-password-repeat","cancel-secret");Click(root,"server-cancel");
             Require(mutations.Count==1&&FindOrNull(root.RootElement,"server-password") is null,"Cancelled password mutation posted or retained.");
 
-            ObjectClick(root,SessionIds(root).Single(),"Diagnostics");WaitFor(root,dispatcher,timeout.Token,"读取 Diagnostics：2 个结果批次");
+            Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Diagnostics");WaitFor(root,dispatcher,timeout.Token,"读取 Diagnostics：2 个结果批次");
             Require(root.RootElement.TextContent.Contains("[已隐藏]")&&!root.RootElement.TextContent.Contains("diag-secret"),"Diagnostics credential not redacted.");
-            ObjectClick(root,SessionIds(root).Single(),"Running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
             Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"目标状态已变化");
             Require(mutations.Count==1,"Reused query identity killed.");
@@ -67,7 +67,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
 
             Click(root,"new");Set(root,"name","mini account");Set(root,"address",address);Click(root,"mini-backend");
-            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"manage-objects");Click(root,"manage-server");
+            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"open-objects-menu");Click(root,"manage-server");
             WaitFor(root,dispatcher,timeout.Token,"命名 Token：1 项");
             Require(FindOrNull(root.RootElement,"server-create-user") is null,"MiniInflux displayed unsupported user CRUD.");
             Set(root,"server-name","newtoken");Click(root,"server-token-permission-Read");Click(root,"server-create-token");
@@ -113,8 +113,8 @@ internal static partial class ConnectionUiSmoke
             void Visible(string id)
             {
                 var b=Find(root.RootElement,id).GetBoundingClientRect();
-                var side=Find(root.RootElement,"object-explorer").GetBoundingClientRect();
-                Require(b.Width>20&&b.Height>=20&&b.Y>=side.Y&&b.Y+b.Height<=660&&b.X>=side.X+side.Width-2&&b.X+b.Width<=922,
+                var dialog=Find(root.RootElement,"management-dialog-body").GetBoundingClientRect();
+                Require(b.Width>20&&b.Height>=20&&b.Y>=dialog.Y&&b.Y+b.Height<=660&&b.X>=dialog.X-2&&b.X+b.Width<=922,
                     "Management control clipped: "+id+" "+b);
             }
             Frame();ClickLayout("new");Set(root,"name","Layout server");
@@ -122,12 +122,26 @@ internal static partial class ConnectionUiSmoke
             ClickLayout("open-query");WaitLayout("数据库列表：1 项");
             ClickLayout("db-db");WaitLayout("测量列表：1 项");ClickLayout("measurement-m");
             ClickLayout("toolbar-create");
-            Visible("manage-db-name");Visible("manage-create-db");
+            Visible("manage-db-name");Visible("manage-create-db");Visible("back-to-query");
+            Require(FindOrNull(root.RootElement,"sql-editor") is not null&&FindOrNull(root.RootElement,"manage-objects") is null,"Management overlay replaced query or left redundant query button.");
             Set(root,"manage-db-name","candidate");ClickLayout("manage-create-db");
             Visible("manage-confirm");ClickLayout("manage-cancel");ClickLayout("back-to-query");
             ClickLayout("measurement-m");ClickLayout("toolbar-users");WaitLayout("用户：2 项");
-            Visible("server-refresh-accounts");Visible("server-user-admin");Visible("server-user-reader");
+            Visible("server-refresh-accounts");Visible("server-user-admin");Visible("server-user-reader");Visible("back-to-query");
             Require(root.RootElement.TextContent.Contains("普通用户")&&mutations.IsEmpty,"Account list or read-only navigation failed.");
+            var body=Find(root.RootElement,"management-dialog-body");
+            var panel=Walk(body).First(e=>e.Classes.Contains("panel"));
+            var scrollbar=panel.ScrollController??throw new Exception("Management form lacks vertical scrolling.");
+            Require(scrollbar.MaxOffset.Y>0,"Long account form not scrollable.");
+            var closeBefore=Find(root.RootElement,"back-to-query").GetBoundingClientRect();
+            var bounds=panel.GetBoundingClientRect();
+            var wheel=new RawPointerEvent(RawPointerEventType.Wheel,PointerType.Mouse,1,new Point(bounds.X+10,bounds.Y+Math.Min(65,bounds.Height/2)),PointerButtons.None,PointerButtons.None,KeyModifiers.None,TimeSpan.Zero,0,0,-1000,true);
+            root.Input.DispatchPointer(wheel,panel);
+            for(int tries=0;tries<30&&scrollbar.OffsetY<1;tries++){Frame();Thread.Sleep(5);}
+            Require(scrollbar.OffsetY>0,"Mouse wheel did not scroll management form.");
+            var closeAfter=Find(root.RootElement,"back-to-query").GetBoundingClientRect();
+            Require(Math.Abs(closeBefore.Y-closeAfter.Y)<1,"Management close footer scrolled away.");
+            ClickLayout("back-to-query");Require(FindOrNull(root.RootElement,"management-dialog-body") is null&&FindOrNull(root.RootElement,"sql-editor") is not null,"Close failed to return to intact workspace.");
         }
         finally
         {

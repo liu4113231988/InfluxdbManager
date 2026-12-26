@@ -492,7 +492,7 @@ internal sealed partial class MainPage : Component
 
     private void SetQueryDatabase(string database)
     {
-        if (_busy.Value || database == _queryDatabase.Value || _active.Value is not { } session) return;
+        if (_busy.Value || _managementMode.Value || database == _queryDatabase.Value || _active.Value is not { } session) return;
         if (session.Profile.Database is { } scope && !string.Equals(scope, database, StringComparison.Ordinal)) return;
         InvalidateRequest();
         _measurements.Value = [];
@@ -513,7 +513,7 @@ internal sealed partial class MainPage : Component
 
     private void SetMeasurement(string measurement)
     {
-        if (_busy.Value || measurement == _measurement.Value) return;
+        if (_busy.Value || _managementMode.Value || measurement == _measurement.Value) return;
         InvalidateRequest();
         ResetResult(dropCache: true);
         ResetMeasurementObjects();
@@ -554,7 +554,7 @@ internal sealed partial class MainPage : Component
 
     private void StartQuery(QueryAction action,int metadataOffset=0)
     {
-        if (_busy.Value || _active.Value is not { } session || metadataOffset is <0 or >1_000_000) return;
+        if (_busy.Value || _managementMode.Value&&action==QueryAction.Preview || _active.Value is not { } session || metadataOffset is <0 or >1_000_000) return;
         InvalidateRequest();
         // Refresh clears only data owned by the refreshed node, not unrelated session state.
         switch (action)
@@ -675,7 +675,7 @@ internal sealed partial class MainPage : Component
 
     private void SetSql(string sql)
     {
-        if (_busy.Value || sql == _sql.Value) return;
+        if (_busy.Value || _managementMode.Value || sql == _sql.Value) return;
         if(sql.Length>InfluxQlEditor.MaxDocumentChars){_status.Value="编辑文档最多 64 Ki 字符。";_editorRevision.Value++;return;}
         if(!_applyingEditor&&_active.Value is{} session)session.Editor.RecordUndo(_sql.Value);
         _sql.Value = sql;
@@ -709,6 +709,7 @@ internal sealed partial class MainPage : Component
     private void StartPreviewQuery()=>StartPreviewQuery(false);
     private void StartPreviewQuery(bool current)
     {
+        if(_managementMode.Value)return;
         if(!_busy.Value)CloseMetadataView();
         if (_busy.Value || _active.Value is not { } session) return;
         var statements=PrepareEditorStatements(session,current);if(statements is null)return;
@@ -805,6 +806,7 @@ internal sealed partial class MainPage : Component
     private void StartDiskQuery()=>StartDiskQuery(false);
     private void StartDiskQuery(bool current)
     {
+        if(_managementMode.Value)return;
         if(!_busy.Value)CloseMetadataView();
         if (_busy.Value || _active.Value is not { } session) return;
         var statements=PrepareEditorStatements(session,current);if(statements is null)return;
@@ -1055,7 +1057,7 @@ internal sealed partial class MainPage : Component
 
     private Node BuildQueryPanel()
     {
-        bool busy = _busy.Value;
+        bool busy = _busy.Value||_managementMode.Value;
         var grid = new List<Node>();
         var page = _result.Value;
         if (page is not null)
@@ -1116,9 +1118,8 @@ internal sealed partial class MainPage : Component
                     MenuAction("preview-stream-current", "快速预览当前（有上限）", () => StartPreviewQuery(true), !busy),
                     MenuAction("run-disk", "完整读取全部到磁盘", StartDiskQuery, !busy),
                     MenuAction("run-current-disk", "完整读取选中/当前到磁盘", () => StartDiskQuery(true), !busy),
-                    MenuAction("cancel-sql", "取消查询", CancelQuery, busy && !_mutating.Value)),
-                ActionButton("cancel-query", "停止", CancelQuery, busy && !_mutating.Value),
-                ActionButton("manage-objects", "对象管理", OpenManagement, !busy),
+                    MenuAction("cancel-sql", "取消查询", CancelQuery, _busy.Value && !_mutating.Value && !_managementMode.Value)),
+                ActionButton("cancel-query", "停止", CancelQuery, _busy.Value && !_mutating.Value && !_managementMode.Value),
                 ..BuildEditorCommands(busy)
             ] },
             BuildSqlEditor(busy)
@@ -1313,7 +1314,7 @@ internal sealed partial class MainPage : Component
 
     private Node BuildObjectTree()
     {
-        bool busy = _busy.Value;
+        bool busy = _busy.Value||_managementMode.Value;
         var items=new List<Node>();
         bool Matches(string value)=>string.IsNullOrEmpty(_treeFilter.Value)||value.Contains(_treeFilter.Value,StringComparison.OrdinalIgnoreCase);
         var all=_databases.Value.Where(Matches).Take(201).ToList();
@@ -1431,6 +1432,10 @@ internal sealed partial class MainPage : Component
         .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; }
         .aw-dialog-content { width:640px; max-width:calc(100vw - 48px); max-height:calc(100vh - 48px); padding:0; gap:0; border-radius:6px; overflow:auto; }
         .aw-dialog-title { padding:13px 17px; font-size:16px; border-bottom:1px solid var(--aw-border); }
+        .management-dialog-body { display:flex; flex-direction:column; min-width:0; max-height:calc(100vh - 120px); overflow:hidden; }
+        .management-dialog-body > .panel { height:auto; max-height:calc(100vh - 190px); flex:0 1 auto; overflow-y:auto; min-height:0; }
+        .management-footer { flex-shrink:0; display:flex; flex-direction:row; align-items:center; gap:8px; padding:8px 16px; border-top:1px solid var(--aw-border); background-color:var(--aw-surface); }
+        .management-footer-status { flex:1; min-width:0; overflow:hidden; }
         .connection-dialog-body { display:flex; flex-direction:column; gap:10px; padding:12px 16px 14px; min-width:0; }
         .dialog-toolbar,.dialog-footer { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; }
         .dialog-footer { padding-top:10px; border-top:1px solid var(--aw-border); }
@@ -1494,7 +1499,7 @@ internal sealed partial class MainPage : Component
     protected override Node Build()
     {
         _=_treeRevision.Value;
-        bool busy = _busy.Value;
+        bool busy = _busy.Value||_managementMode.Value;
         var tree = new List<Node>();
         foreach (var session in _sessions.Value)
         {
@@ -1510,7 +1515,7 @@ internal sealed partial class MainPage : Component
                     }
                     else ActivateSession(session);
                     SelectTreeTarget(target);
-                }, 0, !_mutating.Value, Equals(_treeSelection.Value,target)),target));
+                }, 0, !_mutating.Value&&!_managementMode.Value, Equals(_treeSelection.Value,target)),target));
             if (active && !session.TreeSessionCollapsed) tree.Add(BuildObjectTree());
         }
         if (_sessions.Value.Count == 0) tree.Add(TreeText("暂无连接", 0));
@@ -1522,7 +1527,7 @@ internal sealed partial class MainPage : Component
                 Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="width:100%;" }] } : new Div { Style="display:none;" },
             new Div { Class = "tree-scroll", Children = [..tree] }
         ] };
-        Node content = _queryMode.Value ? (_managementMode.Value && !(_pendingManagement.Value is{} deletion&&deletion.ReturnToQuery&&IsDeletion(deletion.Command)) ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() :
+        Node content = _queryMode.Value ? BuildQueryPanel() : _configurationMode.Value ? BuildConfigurationPanel() :
             new Div{Class="workspace-empty",Children=[
                 WorkbenchGlyph("server",42),new Text("没有打开的查询工作台"){Class="section"},
 
@@ -1540,7 +1545,7 @@ internal sealed partial class MainPage : Component
                 new Text(_status.Value) { Class = "status-message" },
                 new Text("Native AOT · 只读查询") { Class = "note" }
             ] },
-            BuildConnectionDialog(),BuildDeleteConfirmation()
+            BuildConnectionDialog(),BuildManagementDialog(),BuildDeleteConfirmation()
         ] };
     }
 }

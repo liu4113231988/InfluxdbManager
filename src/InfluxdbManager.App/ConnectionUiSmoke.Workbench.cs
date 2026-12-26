@@ -132,7 +132,11 @@ internal static partial class ConnectionUiSmoke
             Require(labels.Length==10,"Missing menu rows.");
             var content=labels.Select(e=>e.Children[0].GetBoundingClientRect()).ToArray();
             Require(content.All(b=>Math.Abs(b.X-content[0].X)<2),"Main menu labels are not left-aligned: "+string.Join(",",content.Select(b=>b.X)));
-            ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null,"Database menu failed.");
+            ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null&&FindOrNull(root.RootElement,"management-dialog-body") is not null,"Database menu did not open modal.");
+            Require(FindOrNull(root.RootElement,"sql-editor") is not null&&FindOrNull(root.RootElement,"result-0-1") is not null&&FindOrNull(root.RootElement,"manage-objects") is null,"Modal replaced query or retained redundant button.");
+            Require(Find(root.RootElement,"run-sql").IsDisabled,"Query allowed through management modal.");
+            var modal=Bounds("management-dialog-body");var closeButton=Bounds("back-to-query");
+            Require(modal.Width>400&&modal.Y>=0&&closeButton.Y+closeButton.Height<=900,"Management dialog not bounded.");
             ClickLayout("back-to-query");Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&requests.Count(q=>q.StartsWith("SELECT "))==1,"Menu navigation lost result or re-executed query.");
             CheckLayout(1600,900);
             // Scoped connection: destructive database/global actions are shown disabled.

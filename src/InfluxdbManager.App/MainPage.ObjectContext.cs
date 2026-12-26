@@ -49,7 +49,7 @@ internal sealed partial class MainPage
     {
         var s=t.Session;
         bool active=ReferenceEquals(s,_active.Value);
-        bool idle=!_busy.Value&&!_mutating.Value&&_sessions.Value.Contains(s);
+        bool idle=!_busy.Value&&!_mutating.Value&&!_managementMode.Value&&_sessions.Value.Contains(s);
         bool unscoped=s.Profile.Database is null;
         bool actualDb=t.Database is not null&&active&&_databases.Value.Contains(t.Database);
         bool scopedValid=t.Database is not null&&(unscoped||StringComparer.Ordinal.Equals(s.Profile.Database,t.Database));

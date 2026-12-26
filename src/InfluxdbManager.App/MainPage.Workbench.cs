@@ -22,21 +22,21 @@ internal sealed partial class MainPage
 
     private Node BuildMenuBar()
     {
-        bool idle = !_busy.Value && !_mutating.Value;
+        bool idle = !_busy.Value && !_mutating.Value && !_managementMode.Value;
         bool query = _queryMode.Value && !_managementMode.Value;
         bool active = _active.Value is not null;
         bool unrestricted = _active.Value is { Profile.Database: null };
         bool database = !string.IsNullOrWhiteSpace(_queryDatabase.Value);
         return new Div { Id = "main-menu", Class = "menu-bar", Children = [
-            Menu("menu-file", "文件", true,
+            Menu("menu-file", "文件", !_managementMode.Value,
                 MenuAction("menu-new", "新建连接", New, !_mutating.Value),
                 MenuAction("menu-connections", "连接管理", BackToConnection, !_mutating.Value),
                 MenuAction("configuration-import", "导入连接…", () => OpenConfigurationFromMenu(() => StartArchive(true)), idle && _canSave.Value),
                 MenuAction("configuration-export", "导出连接…", () => OpenConfigurationFromMenu(() => StartArchive(false)), idle && _canSave.Value),
                 MenuAction("menu-close-session", "关闭当前会话", () => { if (_active.Value is {} s) CloseSession(s); }, active && !_mutating.Value)),
-            Menu("menu-connection", "连接", true,
-                MenuAction("menu-connection-list","管理连接…",ShowConnectionManager,!_mutating.Value),
-                MenuAction("menu-connection-new","新建连接…",New,!_mutating.Value),
+            Menu("menu-connection", "连接", !_managementMode.Value,
+                MenuAction("menu-connection-list","管理连接…",ShowConnectionManager,!_mutating.Value&&!_managementMode.Value),
+                MenuAction("menu-connection-new","新建连接…",New,!_mutating.Value&&!_managementMode.Value),
                 MenuAction("menu-connection-refresh","刷新对象",()=>StartQuery(QueryAction.Databases),idle&&active),
                 MenuAction("menu-connection-close","断开当前连接",()=>{if(_active.Value is{} session)CloseSession(session);},active&&!_mutating.Value)),
             Menu("menu-edit", "编辑", query,
@@ -45,13 +45,12 @@ internal sealed partial class MainPage
                 MenuAction("menu-editor-find", "查找 / 替换    Ctrl+F", () => _searchOpen.Value = !_searchOpen.Value, idle),
                 MenuAction("menu-editor-undo", "撤销    Ctrl+Z", () => UndoEditor(false), idle),
                 MenuAction("menu-editor-redo", "重做    Ctrl+Y", () => UndoEditor(true), idle)),
-            Menu("menu-query", "查询", active,
-                MenuAction("menu-return-query", "查询工作台", () => { if (idle) ResetManagement(); }, idle && _managementMode.Value),
+            Menu("menu-query", "查询", active&&!_managementMode.Value,
                 MenuAction("menu-run-current", "执行当前 / 选中    Ctrl+Enter", () => StartStreamQuery(true), idle && query),
                 MenuAction("menu-run-all", "执行全部    Ctrl+Shift+Enter", StartStreamQuery, idle && query),
                 MenuAction("menu-complete-query", "快速预览（有上限）", StartPreviewQuery, idle && query),
                 MenuAction("menu-cancel-query", "停止当前查询", CancelQuery, query && _busy.Value && !_mutating.Value)),
-            Menu("menu-database", "数据库", active,
+            Menu("menu-database", "数据库", active&&!_managementMode.Value,
                 MenuAction("menu-refresh-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), idle),
                 MenuAction("menu-create-database", unrestricted?"创建数据库…":"创建数据库…（限定库连接不可用）", OpenCreateDatabase, idle && unrestricted),
                 MenuAction("menu-manage-objects", "数据库与保留策略", OpenManagement, idle),
@@ -62,9 +61,9 @@ internal sealed partial class MainPage
                 MenuAction("menu-statistics", "服务器统计", () => { if(_active.Value is{} s) InvokeObjectCommand(new(s),ObjectCommand.Statistics); }, idle && unrestricted),
                 MenuAction("menu-diagnostics", "服务器诊断", () => { if(_active.Value is{} s) InvokeObjectCommand(new(s),ObjectCommand.Diagnostics); }, idle && unrestricted),
                 MenuAction("menu-manage-write", "数据写入 / LP 导入", () => { OpenManagement(); OpenWrite(); }, idle && database)),
-            Menu("menu-tools", "设置", true,
+            Menu("menu-tools", "设置", !_managementMode.Value,
                 MenuAction("configuration-settings", "系统设置…", () => OpenConfigurationFromMenu(OpenSettings), idle)),
-            Menu("menu-help", "帮助", true,
+            Menu("menu-help", "帮助", !_managementMode.Value,
                 MenuAction("menu-about", "关于 InfluxdbManager", () => OpenConfigurationFromMenu(OpenSettings), idle))
         ] };
     }
@@ -117,7 +116,7 @@ internal sealed partial class MainPage
 
     private Node BuildWorkbenchToolbar()
     {
-        bool idle=!_busy.Value&&!_mutating.Value;
+        bool idle=!_busy.Value&&!_mutating.Value&&!_managementMode.Value;
         bool active=_queryMode.Value;
         bool query=active&&!_managementMode.Value;
         var target=CurrentTreeTarget();
@@ -139,12 +138,12 @@ internal sealed partial class MainPage
         // The fixed icon groups never jump as selection changes; inapplicable commands
         // are disabled. The full menus and contextual node menus remain keyboard-accessible.
         return new Div{Id="main-toolbar",Class="workbench-toolbar",Children=[
-            IconToolbarAction("new","新建连接","new",New,!_mutating.Value),
-            IconToolbarAction("back","管理连接","connect",ShowConnectionManager,!_mutating.Value),
-            IconToolbarAction("close-session","断开所选连接","disconnect",()=>{if(target is{} t&&_sessions.Value.Contains(t.Session))CloseSession(t.Session);},target is not null&&!_mutating.Value),
+            IconToolbarAction("new","新建连接","new",New,!_mutating.Value&&!_managementMode.Value),
+            IconToolbarAction("back","管理连接","connect",ShowConnectionManager,!_mutating.Value&&!_managementMode.Value),
+            IconToolbarAction("close-session","断开所选连接","disconnect",()=>{if(target is{} t&&_sessions.Value.Contains(t.Session))CloseSession(t.Session);},target is not null&&!_mutating.Value&&!_managementMode.Value),
             new Div{Class="toolbar-separator"},
             Obj("toolbar-refresh","刷新当前对象","refresh",ObjectCommand.Refresh),
-            IconToolbarAction("open-objects-menu",_managementMode.Value?"返回查询":"对象管理",_managementMode.Value?"query":"database",()=>{if(_managementMode.Value)ResetManagement();else if(target is{} t&&BindObjectTarget(t))OpenManagement();},target is not null&&idle),
+            IconToolbarAction("open-objects-menu","数据库对象管理…","database",()=>{if(target is{} t&&BindObjectTarget(t))OpenManagement();},target is not null&&idle),
             ServerObj("toolbar-create","创建数据库","database-new",ObjectCommand.CreateDatabase),
             Obj("toolbar-retention","查看保留策略","retention",ObjectCommand.Retention),
             ServerObj("toolbar-users","用户 / 命名 Token","users",ObjectCommand.Users),

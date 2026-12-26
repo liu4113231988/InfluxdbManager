@@ -1,4 +1,5 @@
 using AwAUI.UI;
+using AwAUI.Controls;
 using AwAUI.Threading;
 using InfluxdbManager.Core;
 using CheckBoxCtl = AwAUI.Controls.CheckBox;
@@ -56,8 +57,7 @@ internal sealed partial class MainPage
             new Text(_status.Value) { Class = "status" },
             Field("数据库名称", "manage-db-name", draft.Name, v => EditManagement(x => x with { Name = v }), enabled),
             new Div { Class = "row", Children = [
-                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(draft.Name)), enabled && !string.IsNullOrWhiteSpace(draft.Name), true),
-                ActionButton("back-to-query", "返回查询", ResetManagement, enabled)
+                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(draft.Name)), enabled && !string.IsNullOrWhiteSpace(draft.Name), true)
             ] }
         ] };
 
@@ -198,6 +198,30 @@ internal sealed partial class MainPage
 
     private static bool NeedsTypedConfirmation(ManagementCommand command) => !IsDeletion(command)&&(command.Destructive || command.CqOperation==1);
 
+    // A management surface is a modal owned by the current connection. The
+    // query splitter/editor/result collection remains mounted behind it.
+    private Node BuildManagementDialog()
+    {
+        if(!_queryMode.Value||!_managementMode.Value||_active.Value is not{} session||
+            (_pendingManagement.Value is{} pending&&IsDeletion(pending.Command))||
+            (_pendingServer.Value is{} server&&IsServerDeletion(server)))
+            return new Div{Style="display:none;"};
+        string title=_createDatabaseMode.Value?"创建数据库":_serverMode.Value?
+            (_reportMode.Value?"服务器运维":session.Profile.MiniInflux?"命名 Token 管理":"用户与权限管理"):
+            _writeMode.Value?"数据写入 / Line Protocol":_advancedMode.Value?"Series / CQ / 历史回填":"数据库对象管理";
+        return new DialogHost{Id="management-dialog",Title=title,IsOpen=true,
+            ShowCloseButton=false,IsLightDismissEnabled=false,
+            IsOpenChanged=open=>{if(!open&&!_busy.Value&&!_mutating.Value)ResetManagement();},
+            Children=[new Div{Id="management-dialog-body",Class="management-dialog-body",Children=[
+                BuildManagementPanel(),
+                new Div{Class="management-footer",Children=[
+                    new Text(_busy.Value?_status.Value:""){Class="note management-footer-status"},
+                    _busy.Value&&!_mutating.Value?ActionButton("management-cancel-operation","取消读取",()=>{if(_busy.Value&&!_mutating.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}}):new Div{Style="display:none;"},
+                    ActionButton("back-to-query","关闭",ResetManagement,!_busy.Value&&!_mutating.Value,true)
+                ]}
+            ]}]};
+    }
+
     private Node BuildManagementPanel()
     {
         bool enabled = !_busy.Value;
@@ -240,9 +264,8 @@ internal sealed partial class MainPage
         var nodes = new List<Node> {
             new Text("数据库与对象管理") { Class = "section" },
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
-            new Text("当前库：" + (dbSelected ? db : "未选择")) { Class = "note" },
+            new Text("当前库：" + (dbSelected ? db : "未选择；如需管理指定库，请关闭后在对象树选择数据库。")) { Class = "note" },
             new Div { Class = "row", Children = [
-                ActionButton("back-to-query", "返回只读查询", () => { if (!_busy.Value) ResetManagement(); }, enabled),
                 ActionButton("manage-advanced","Series / CQ / 回填", () => { if(!_busy.Value) { ClearAdvancedResults(); _advancedMode.Value=true; } },enabled),
                 ActionButton("manage-server","用户权限 / 服务器运维",()=>OpenServerAccounts(),enabled),
                 ActionButton("manage-write","数据写入 / LP 导入",OpenWrite,enabled&&dbSelected),
@@ -257,7 +280,7 @@ internal sealed partial class MainPage
                 ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(d.Name)), enabled && unscoped && !string.IsNullOrWhiteSpace(d.Name)),
                 ActionButton("manage-drop-db", "删除当前数据库", () => PrepareManagement(() => ManagementCommand.DropDatabase(db)), enabled && unscoped && actualDb)
             ] },
-            new Text(unscoped ? "删除当前数据库前须从左侧已加载列表选择目标。" : "限定库连接不能创建/删除数据库。") { Class = "note" },
+            new Text(unscoped ? "当前数据库由打开弹窗前选中的对象决定。" : "限定库连接不能创建/删除数据库。") { Class = "note" },
             new Text("保留策略") { Class = "section" }
         };
         if (_retention.Value is { } page)

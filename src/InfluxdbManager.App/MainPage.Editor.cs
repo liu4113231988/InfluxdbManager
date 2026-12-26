@@ -213,7 +213,7 @@ internal sealed partial class MainPage
     }
     private void EditorKey(KeyEvent e)
     {
-        if(_busy.Value||e.IsComposing||EditorInput()?.IsComposing==true||
+        if(_busy.Value||_managementMode.Value||e.IsComposing||EditorInput()?.IsComposing==true||
            e.Modifiers.HasFlag(KeyModifiers.Alt)||e.Modifiers.HasFlag(KeyModifiers.AltGraph))return;
         bool ctrl=e.Modifiers.HasFlag(KeyModifiers.Control)||e.HasPrimaryModifier;
         bool shift=e.Modifiers.HasFlag(KeyModifiers.Shift);Action? action=null;
