@@ -50,6 +50,15 @@ internal sealed partial class MainPage
         if(next.Name!=previous.Name)_serverGrants.Value=[];
         _serverDraft.Value=next;ClearServerConfirmation();
     }
+    private void OpenServerAccounts()
+    {
+        if (_busy.Value || _mutating.Value || _active.Value is not { } session) return;
+        OpenManagement();
+        _serverMode.Value = true;
+        if(session.Profile.Database is null) LoadServerAccounts();
+        else _status.Value = "当前为限定库连接。查看或管理服务器用户，请编辑连接并清空限定数据库后重新连接。";
+    }
+
     private void LoadServerAccounts()
     {
         if(_busy.Value||_active.Value is not{} s||s.Profile.Database is not null)return;
@@ -238,18 +247,20 @@ internal sealed partial class MainPage
             return new Div{Class="panel",Children=[..nodes]};
         }
         nodes.Add(new Text(s.Profile.MiniInflux?"MiniInflux 支持命名 Token（read/write/all），不支持运行时 InfluxDB 用户或按库授权。":"InfluxDB 用户与全局/数据库权限；服务器实际鉴权决定是否允许。"){Class="note"});
-        nodes.Add(ActionButton("server-refresh-accounts","刷新账户列表",LoadServerAccounts,enabled));
+        nodes.Add(ActionButton("server-refresh-accounts",s.Profile.MiniInflux?"刷新 Token 列表":"刷新用户列表",LoadServerAccounts,enabled));
         nodes.Add(Field("筛选名称","server-filter",_serverFilter.Value,v=>_serverFilter.Value=v,enabled));
         bool Match(string name)=>name.Contains(_serverFilter.Value,StringComparison.OrdinalIgnoreCase);
         if(s.Profile.MiniInflux)
         {
-            foreach(var t in _serverTokens.Value.Where(t=>Match(t.Name)).Take(200))
-                nodes.Add(ActionButton("server-token-"+t.Id,t.Name+" · "+t.Permissions+" · "+t.Prefix+(t.CreatedAt is{} stamp?" · "+stamp:""),()=>_selectedToken.Value=t,enabled,_selectedToken.Value==t));
+            var matches=_serverTokens.Value.Where(t=>Match(t.Name)).Take(201).ToArray();
+            nodes.Add(new Text($"命名 Token（{Math.Min(matches.Length,200)}"+(matches.Length>200?"+": "")+$" / {_serverTokens.Value.Count}）"){Class="section"});
+            nodes.Add(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配 Token"){Class="note"}]:
+                [..matches.Take(200).Select(t=>(Node)ActionButton("server-token-"+t.Id,t.Name+" · "+t.Permissions+" · "+t.Prefix+(t.CreatedAt is{} stamp?" · "+stamp:""),()=>_selectedToken.Value=t,enabled,_selectedToken.Value==t))]});
             if(_selectedToken.Value is{} selected)
                 nodes.Add(ActionButton("server-revoke-token","撤销所选 Token",()=>PrepareServer(new(s,ServerMutation.RevokeToken,selected.Name,$"撤销 Token {selected.Name}（ID {selected.Id}）",Token:selected)),enabled));
             nodes.Add(Field("新 Token 名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
             nodes.Add(new Div{Class="row",Children=[..Enum.GetValues<MiniTokenPermission>().Select(value=>(Node)ActionButton("server-token-permission-"+value,value.ToString().ToLowerInvariant(),()=>EditServer(x=>x with{TokenPermission=value}),enabled,d.TokenPermission==value))]});
-            nodes.Add(ActionButton("server-create-token","创建命名 Token",PrepareTokenCreate,enabled&&_newToken.Value is null));
+            nodes.Add(ActionButton("server-create-token","创建命名 Token",PrepareTokenCreate,enabled&&_newToken.Value is null&&!string.IsNullOrWhiteSpace(d.Name)));
             if(_newToken.Value is{} created)
             {
                 nodes.Add(new Text("新 Token 仅创建时返回；切换连接会清空，务必先保存。"){Class="note"});
@@ -263,18 +274,21 @@ internal sealed partial class MainPage
         }
         else
         {
-            foreach(var user in _serverUsers.Value.Where(u=>Match(u.Name)).Take(200))
-                nodes.Add(ActionButton("server-user-"+user.Name,user.Name+(user.Administrator?" · 管理员":""),()=>EditServer(x=>x with{Name=user.Name}),enabled,d.Name==user.Name));
+            var matches=_serverUsers.Value.Where(u=>Match(u.Name)).Take(201).ToArray();
+            nodes.Add(new Text($"用户列表（{Math.Min(matches.Length,200)}"+(matches.Length>200?"+":"")+$" / {_serverUsers.Value.Count}）"){Class="section"});
+            nodes.Add(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配用户"){Class="note"}]:
+                [..matches.Take(200).Select(user=>(Node)ActionButton("server-user-"+user.Name,user.Name+(user.Administrator?" · 管理员":" · 普通用户"),()=>EditServer(x=>x with{Name=user.Name}),enabled,d.Name==user.Name))]});
             bool existing=_serverUsers.Value.Any(u=>u.Name==d.Name);
             nodes.Add(Field("用户名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
             nodes.Add(new CheckBoxCtl{Id="server-admin",IsChecked=d.Admin,IsEnabled=enabled&&!existing,IsCheckedChanged=v=>EditServer(x=>x with{Admin=v==true}),Children=[new Text("创建为全局管理员")]});
             nodes.Add(new Div{Class="row",Children=[
-                ActionButton("server-create-user","创建用户",()=>PrepareUser(UserOperation.Create),enabled&&!existing),
+                ActionButton("server-create-user","创建用户",()=>PrepareUser(UserOperation.Create),enabled&&!existing&&!string.IsNullOrWhiteSpace(d.Name)),
                 ActionButton("server-drop-user","删除用户",()=>PrepareUser(UserOperation.Drop),enabled&&existing),
                 ActionButton("server-set-password","修改密码",()=>PrepareUser(UserOperation.SetPassword),enabled&&existing),
                 ActionButton("server-grant-admin","授予管理员",()=>PrepareUser(UserOperation.GrantAdministrator),enabled&&existing),
                 ActionButton("server-revoke-admin","撤销管理员",()=>PrepareUser(UserOperation.RevokeAdministrator),enabled&&existing)
             ]});
+            nodes.Add(new Text(existing?$"所选用户：{d.Name} · "+(_serverUsers.Value.First(u=>u.Name==d.Name).Administrator?"管理员":"普通用户"):"未选择已有用户"){Class="section"});
             nodes.Add(ActionButton("server-load-grants","读取所选用户数据库权限",LoadServerGrants,enabled&&existing));
             if(_serverGrants.Value.Count>200)nodes.Add(new Text("仅展示前 200 条授权，可直接填写准确数据库名操作。"){Class="note"});
             foreach(var grant in _serverGrants.Value.Take(200))

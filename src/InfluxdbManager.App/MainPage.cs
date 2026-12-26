@@ -1382,7 +1382,10 @@ internal sealed partial class MainPage : Component
         .tree-group { color:var(--aw-text-muted); padding:8px 8px 4px; font-weight:600; font-size:12px; flex-shrink:0; }
         .side-actions { flex-shrink:0; padding:6px; border-top:1px solid var(--aw-border); display:flex; gap:4px; flex-wrap:wrap; }
         .scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
-        .panel { flex:1; min-width:0; height:100%; padding:16px; display:flex; flex-direction:column; gap:10px; background-color:var(--aw-surface); overflow-y:auto; }
+        .panel { flex:1; min-width:0; min-height:0; height:100%; padding:16px; display:flex; flex-direction:column; gap:10px; background-color:var(--aw-surface); overflow-y:auto; }
+        .panel > * { flex-shrink:0; }
+        .account-list { display:flex; flex-direction:column; gap:3px; max-height:220px; min-height:34px; overflow-y:auto; border:1px solid var(--aw-border); padding:4px; }
+        .account-list > * { flex-shrink:0; }
         .section { font-size:17px; font-weight:600; }
         .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
         .field { display:flex; flex-direction:column; gap:4px; }

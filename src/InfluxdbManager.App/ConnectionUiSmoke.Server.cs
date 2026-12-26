@@ -2,6 +2,13 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using AwAUI;
+using AwAUI.Headless;
+using AwAUI.Platform;
+using AwAUI.Render;
+using AwAUI.Text;
+using AwAUI.Text.Testing;
+using AwAUI.Themes.Fluent;
 using AwAUI.Threading;
 using AwAUI.UI;
 using InfluxdbManager.Core;
@@ -22,7 +29,13 @@ internal static partial class ConnectionUiSmoke
             root.Mount(new MainPage(ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
             string address=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server";
             Click(root,"new");Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            ObjectClick(root,SessionIds(root).Single(),"Users");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
+            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
+            Click(root,"measurement-m");
+            Require(!Find(root.RootElement,"toolbar-users").IsDisabled,"Server accounts disabled on measurement selection.");
+            Click(root,"toolbar-users");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
+            Require(FindOrNull(root.RootElement,"server-user-reader") is not null,"Toolbar did not actually load users.");
+            Click(root,"server-back");Click(root,"back-to-query");
+            Click(root,"menu-manage-server");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
             Click(root,"server-user-reader");Click(root,"server-load-grants");WaitFor(root,dispatcher,timeout.Token,"reader 的数据库权限：1 项");
             Require(root.RootElement.TextContent.Contains("db · READ"),"Grant target not shown.");
             Click(root,"server-drop-user");
@@ -54,7 +67,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
 
             Click(root,"new");Set(root,"name","mini account");Set(root,"address",address);Click(root,"mini-backend");
-            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"manage-objects");Click(root,"manage-server");Click(root,"server-refresh-accounts");
+            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"manage-objects");Click(root,"manage-server");
             WaitFor(root,dispatcher,timeout.Token,"命名 Token：1 项");
             Require(FindOrNull(root.RootElement,"server-create-user") is null,"MiniInflux displayed unsupported user CRUD.");
             Set(root,"server-name","newtoken");Click(root,"server-token-permission-Read");Click(root,"server-create-token");
@@ -75,6 +88,55 @@ internal static partial class ConnectionUiSmoke
             Directory.Delete(dir,true);
         }
     }
+    // Real layout/renderer regression: verify the two management entries from a
+    // selected measurement, not only the existence of a control in the UI tree.
+    internal static void VerifyManagementEntryLayout()
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"influx-management-layout-"+Guid.NewGuid().ToString("N"));
+        var original=Reactive.CurrentThreadDispatcher;
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var mutations=new ConcurrentQueue<string>();
+        var server=ServeServerAsync(listener,mutations,timeout.Token);
+        var platform=new HeadlessPlatform();
+        var options=new WindowOptions{Size=new Size(920,660)};
+        var window=(HeadlessWindow)platform.CreateWindow(options);
+        try
+        {
+            using var host=new UIHost(window,new SoftwareRenderBackend(),new TestTextEngine(BasicTextShaper.Instance,2048),
+                platform.Dispatcher,platform.HeadlessSettings,options);
+            host.UseFluentTheme();host.Mount(new MainPage(ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"))));
+            var root=host.Root;
+            void Frame(){for(int i=0;i<3;i++){platform.RunFrame();host.RunFrame();}}
+            void WaitLayout(string text){while(!root.RootElement.TextContent.Contains(text,StringComparison.Ordinal)){timeout.Token.ThrowIfCancellationRequested();Frame();Thread.Sleep(5);}Frame();}
+            void ClickLayout(string id){Click(root,id);Frame();}
+            void Visible(string id)
+            {
+                var b=Find(root.RootElement,id).GetBoundingClientRect();
+                var side=Find(root.RootElement,"object-explorer").GetBoundingClientRect();
+                Require(b.Width>20&&b.Height>=20&&b.Y>=side.Y&&b.Y+b.Height<=660&&b.X>=side.X+side.Width-2&&b.X+b.Width<=922,
+                    "Management control clipped: "+id+" "+b);
+            }
+            Frame();ClickLayout("new");Set(root,"name","Layout server");
+            Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server");
+            ClickLayout("open-query");WaitLayout("数据库列表：1 项");
+            ClickLayout("db-db");WaitLayout("测量列表：1 项");ClickLayout("measurement-m");
+            ClickLayout("toolbar-create");
+            Visible("manage-db-name");Visible("manage-create-db");
+            Set(root,"manage-db-name","candidate");ClickLayout("manage-create-db");
+            Visible("manage-confirm");ClickLayout("manage-cancel");ClickLayout("back-to-query");
+            ClickLayout("measurement-m");ClickLayout("toolbar-users");WaitLayout("用户：2 项");
+            Visible("server-refresh-accounts");Visible("server-user-admin");Visible("server-user-reader");
+            Require(root.RootElement.TextContent.Contains("普通用户")&&mutations.IsEmpty,"Account list or read-only navigation failed.");
+        }
+        finally
+        {
+            timeout.Cancel();listener.Stop();Reactive.CurrentThreadDispatcher=original;
+            try{server.GetAwaiter().GetResult();}catch(OperationCanceledException){}catch(SocketException)when(timeout.IsCancellationRequested){}
+            if(Directory.Exists(dir))Directory.Delete(dir,true);
+        }
+    }
+
     private static async Task ServeServerAsync(TcpListener listener,ConcurrentQueue<string> mutations,CancellationToken token)
     {
         bool userCreated=false,tokenCreated=false;int queryReads=0;bool killed=false;
@@ -100,6 +162,7 @@ internal static partial class ConnectionUiSmoke
             {
                 result=first switch
                 {
+                    var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
                     var q when q.Contains("q=SHOW USERS")=>userCreated?
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false],["newuser",false]]}]}]}""":

@@ -9,7 +9,7 @@ namespace InfluxdbManager.App;
 internal sealed partial class MainPage
 {
     private sealed record ObjectTarget(WorkspaceSession Session,string? Database=null,string? Measurement=null);
-    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,CreateDatabase,Retention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,DropMeasurement,DropSeries,Write }
+    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,DropMeasurement,DropSeries,Write }
     private sealed record ObjectAction(ObjectCommand Command,string Label,string Icon,bool Enabled=true,bool Destructive=false);
     private readonly State<ObjectTarget?> _treeSelection=new((ObjectTarget?)null);
     private readonly State<QueryAction?> _metadataView=new((QueryAction?)null);
@@ -76,6 +76,7 @@ internal sealed partial class MainPage
                         A(ObjectCommand.NextMeasurements,"下一页测量","down",dbAction&&_measurements.Value.Count==200&&_measurementOffset.Value<1_000_000)}:[]),
                 A(ObjectCommand.NewQuery,"新建查询","query",dbAction),
                 A(ObjectCommand.Retention,"查看保留策略","retention",dbAction),
+                A(ObjectCommand.ManageRetention,"管理保留策略…","retention",dbAction),
                 A(ObjectCommand.ContinuousQueries,"查看连续查询","cq",dbAction&&unscoped),
                 A(ObjectCommand.Backfill,"历史数据回填…","backfill",dbAction),
                 A(ObjectCommand.Write,"数据写入 / LP 导入…","write",dbAction),
@@ -114,11 +115,12 @@ internal sealed partial class MainPage
                 ResetResult(dropCache:true);
                 _status.Value="已准备当前会话的新查询，未执行；Ctrl+Z 可恢复之前的文本。";
                 return;
-            case ObjectCommand.CreateDatabase:OpenManagement();return;
+            case ObjectCommand.CreateDatabase:OpenCreateDatabase();return;
+            case ObjectCommand.ManageRetention:OpenManagement();StartQuery(QueryAction.Retention);return;
             case ObjectCommand.Retention:
                 if(string.IsNullOrWhiteSpace(_queryDatabase.Value)){OpenManagement();_status.Value="请选择数据库后查看该库的保留策略。";return;}
                 ShowMetadata(QueryAction.Retention);return;
-            case ObjectCommand.Users:OpenManagement();_serverMode.Value=true;LoadServerAccounts();return;
+            case ObjectCommand.Users:OpenServerAccounts();return;
             case ObjectCommand.Running:OpenManagement();_serverMode.Value=true;_reportMode.Value=true;LoadRunning();return;
             case ObjectCommand.Statistics:OpenManagement();_serverMode.Value=true;_reportMode.Value=true;LoadReport(ServerReportKind.Statistics);return;
             case ObjectCommand.Diagnostics:OpenManagement();_serverMode.Value=true;_reportMode.Value=true;LoadReport(ServerReportKind.Diagnostics);return;

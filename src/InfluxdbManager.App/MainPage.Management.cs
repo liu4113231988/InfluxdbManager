@@ -14,11 +14,13 @@ internal sealed partial class MainPage
     private readonly State<PendingManagement?> _pendingManagement = new((PendingManagement?)null);
     private readonly State<string> _confirmManagementText = new("");
     private readonly State<bool> _managementMode = new(false);
+    private readonly State<bool> _createDatabaseMode = new(false);
     private readonly State<bool> _mutating = new(false);
 
     private void ResetManagement()
     {
         _managementMode.Value = false;
+        _createDatabaseMode.Value = false;
         _writeMode.Value=false;
         ResetWrite();
         _serverMode.Value = false;
@@ -38,6 +40,26 @@ internal sealed partial class MainPage
         _managementMode.Value = true;
         _status.Value = "选择明确的数据库、保留策略或测量；先检查命令，再执行。";
     }
+
+    private void OpenCreateDatabase()
+    {
+        if (_busy.Value || _mutating.Value || _active.Value is not { Profile.Database: null }) return;
+        OpenManagement();
+        _createDatabaseMode.Value = true;
+        _status.Value = "填写新数据库名称。创建后自动刷新连接对象。";
+    }
+
+    private Node BuildCreateDatabasePanel(bool enabled, WorkspaceSession session, ManagementDraft draft) =>
+        new Div { Id = "create-database-panel", Class = "panel", Children = [
+            new Text("创建数据库") { Class = "section" },
+            new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
+            new Text(_status.Value) { Class = "status" },
+            Field("数据库名称", "manage-db-name", draft.Name, v => EditManagement(x => x with { Name = v }), enabled),
+            new Div { Class = "row", Children = [
+                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(draft.Name)), enabled && !string.IsNullOrWhiteSpace(draft.Name), true),
+                ActionButton("back-to-query", "返回查询", ResetManagement, enabled)
+            ] }
+        ] };
 
     private void EditManagement(Func<ManagementDraft, ManagementDraft> edit)
     {
@@ -166,7 +188,7 @@ internal sealed partial class MainPage
                 _managementDraft.Value = new();
                 ClearAdvancedResults();
                 if(cqs is not null) _continuousQueries.Value=cqs;
-                if(pending.ReturnToQuery)ResetManagement();
+                if(pending.ReturnToQuery || (_createDatabaseMode.Value && acknowledged))ResetManagement();
                 _status.Value = status;
             });
         }
@@ -211,6 +233,7 @@ internal sealed partial class MainPage
             ] });
             return new Div { Class = "panel", Children = [..confirmNodes] };
         }
+        if(_createDatabaseMode.Value) return BuildCreateDatabasePanel(enabled, session, d);
         if(_writeMode.Value) return BuildWritePanel();
         if(_serverMode.Value) return BuildServerPanel();
         if(_advancedMode.Value) return BuildAdvancedManagementPanel();
@@ -221,7 +244,7 @@ internal sealed partial class MainPage
             new Div { Class = "row", Children = [
                 ActionButton("back-to-query", "返回只读查询", () => { if (!_busy.Value) ResetManagement(); }, enabled),
                 ActionButton("manage-advanced","Series / CQ / 回填", () => { if(!_busy.Value) { ClearAdvancedResults(); _advancedMode.Value=true; } },enabled),
-                ActionButton("manage-server","用户权限 / 服务器运维",()=>{if(!_busy.Value){ResetServer();_serverMode.Value=true;}},enabled),
+                ActionButton("manage-server","用户权限 / 服务器运维",()=>OpenServerAccounts(),enabled),
                 ActionButton("manage-write","数据写入 / LP 导入",OpenWrite,enabled&&dbSelected),
                 ActionButton("manage-reload-dbs", "刷新数据库", () => StartQuery(QueryAction.Databases), enabled),
                 ActionButton("manage-reload-rps", "刷新保留策略", () => StartQuery(QueryAction.Retention), enabled && dbSelected),
@@ -231,7 +254,7 @@ internal sealed partial class MainPage
             new Text("数据库") { Class = "section" },
             Field("新数据库名称", "manage-db-name", d.Name, v => EditManagement(x => x with { Name = v }), enabled && unscoped),
             new Div { Class = "row", Children = [
-                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(d.Name)), enabled && unscoped),
+                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(d.Name)), enabled && unscoped && !string.IsNullOrWhiteSpace(d.Name)),
                 ActionButton("manage-drop-db", "删除当前数据库", () => PrepareManagement(() => ManagementCommand.DropDatabase(db)), enabled && unscoped && actualDb)
             ] },
             new Text(unscoped ? "删除当前数据库前须从左侧已加载列表选择目标。" : "限定库连接不能创建/删除数据库。") { Class = "note" },

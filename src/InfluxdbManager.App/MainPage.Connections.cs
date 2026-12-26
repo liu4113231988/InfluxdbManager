@@ -175,7 +175,8 @@ internal sealed partial class MainPage
                 FormRow("",new Div{Class="endpoint-help",Children=[
                     ActionButton("address-mode",ep.FullUrl?"使用主机 / 端口":"完整 URL / 反向代理",ToggleAddressMode,idle)
                 ]}),
-                FormRow("数据库",FormInput("database","指定数据库",d.Database,v=>Change(x=>x with{Database=v}),idle,watermark:"可留空，使用数据库列表")),
+                FormRow("限定数据库",FormInput("database","限定数据库（可选）",d.Database,v=>Change(x=>x with{Database=v}),idle,watermark:"留空：全部数据库及服务器管理")),
+                FormRow("",new Text("填写后仅访问该库；创建数据库、用户管理等需留空。"){Class="note"}),
                 FormRow("用户名",FormInput("user","用户名",d.User,v=>Change(x=>x with{User=v,Password="",AllowHttpAuth=false}),idle&&!d.UseToken)),
                 FormRow(d.UseToken?"Token":"密码",FormInput("password",d.UseToken?"Token":"密码",d.Password,v=>Change(x=>x with{Password=v}),idle,true,watermark:"保存时本机加密")),
                 FormRow("后端",new Div{Class="row",Children=[

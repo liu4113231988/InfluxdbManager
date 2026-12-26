@@ -25,6 +25,7 @@ internal sealed partial class MainPage
         bool idle = !_busy.Value && !_mutating.Value;
         bool query = _queryMode.Value && !_managementMode.Value;
         bool active = _active.Value is not null;
+        bool unrestricted = _active.Value is { Profile.Database: null };
         bool database = !string.IsNullOrWhiteSpace(_queryDatabase.Value);
         return new Div { Id = "main-menu", Class = "menu-bar", Children = [
             Menu("menu-file", "文件", true,
@@ -52,9 +53,14 @@ internal sealed partial class MainPage
                 MenuAction("menu-cancel-query", "停止当前查询", CancelQuery, query && _busy.Value && !_mutating.Value)),
             Menu("menu-database", "数据库", active,
                 MenuAction("menu-refresh-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), idle),
+                MenuAction("menu-create-database", unrestricted?"创建数据库…":"创建数据库…（限定库连接不可用）", OpenCreateDatabase, idle && unrestricted),
                 MenuAction("menu-manage-objects", "数据库与保留策略", OpenManagement, idle),
+                MenuAction("menu-manage-retention", "管理保留策略…", () => { OpenManagement(); StartQuery(QueryAction.Retention); }, idle && database),
                 MenuAction("menu-manage-advanced", "Series / CQ / 回填", () => { OpenManagement(); ClearAdvancedResults(); _advancedMode.Value=true; }, idle),
-                MenuAction("menu-manage-server", "用户权限 / 服务器运维", () => { OpenManagement(); ResetServer(); _serverMode.Value=true; }, idle),
+                MenuAction("menu-manage-server", _active.Value?.Profile.MiniInflux==true?"命名 Token 管理":"查看用户 / 权限管理", OpenServerAccounts, idle),
+                MenuAction("menu-running", "运行查询", () => { if(_active.Value is{} s) InvokeObjectCommand(new(s),ObjectCommand.Running); }, idle && unrestricted),
+                MenuAction("menu-statistics", "服务器统计", () => { if(_active.Value is{} s) InvokeObjectCommand(new(s),ObjectCommand.Statistics); }, idle && unrestricted),
+                MenuAction("menu-diagnostics", "服务器诊断", () => { if(_active.Value is{} s) InvokeObjectCommand(new(s),ObjectCommand.Diagnostics); }, idle && unrestricted),
                 MenuAction("menu-manage-write", "数据写入 / LP 导入", () => { OpenManagement(); OpenWrite(); }, idle && database)),
             Menu("menu-tools", "设置", true,
                 MenuAction("configuration-settings", "系统设置…", () => OpenConfigurationFromMenu(OpenSettings), idle)),
@@ -121,6 +127,15 @@ internal sealed partial class MainPage
         Node Obj(string id,string label,string icon,ObjectCommand command)=>
             IconToolbarAction(id,label,icon,()=>{if(target is not null)InvokeObjectCommand(target,command);},
                 target is not null&&actions.Any(a=>a.Command==command&&a.Enabled));
+        // Server-level commands operate on the parent connection, regardless of
+        // whether a database or measurement is currently selected.
+        Node ServerObj(string id,string label,string icon,ObjectCommand command)
+        {
+            var parent=target is null?null:new ObjectTarget(target.Session);
+            return IconToolbarAction(id,parent?.Session.Profile.Database is not null?label+"（限定库连接不可用）":label,icon,
+                ()=>{if(parent is not null)InvokeObjectCommand(parent,command);},
+                parent is not null && ObjectActions(parent).Any(a=>a.Command==command&&a.Enabled));
+        }
         // The fixed icon groups never jump as selection changes; inapplicable commands
         // are disabled. The full menus and contextual node menus remain keyboard-accessible.
         return new Div{Id="main-toolbar",Class="workbench-toolbar",Children=[
@@ -130,12 +145,12 @@ internal sealed partial class MainPage
             new Div{Class="toolbar-separator"},
             Obj("toolbar-refresh","刷新当前对象","refresh",ObjectCommand.Refresh),
             IconToolbarAction("open-objects-menu",_managementMode.Value?"返回查询":"对象管理",_managementMode.Value?"query":"database",()=>{if(_managementMode.Value)ResetManagement();else if(target is{} t&&BindObjectTarget(t))OpenManagement();},target is not null&&idle),
-            Obj("toolbar-create","创建数据库","database-new",ObjectCommand.CreateDatabase),
+            ServerObj("toolbar-create","创建数据库","database-new",ObjectCommand.CreateDatabase),
             Obj("toolbar-retention","查看保留策略","retention",ObjectCommand.Retention),
-            Obj("toolbar-users","用户 / 命名 Token","users",ObjectCommand.Users),
-            Obj("toolbar-running","运行查询","queries",ObjectCommand.Running),
-            Obj("toolbar-stats","统计信息","stats",ObjectCommand.Statistics),
-            Obj("toolbar-diagnostics","诊断信息","diagnostics",ObjectCommand.Diagnostics),
+            ServerObj("toolbar-users","用户 / 命名 Token","users",ObjectCommand.Users),
+            ServerObj("toolbar-running","运行查询","queries",ObjectCommand.Running),
+            ServerObj("toolbar-stats","统计信息","stats",ObjectCommand.Statistics),
+            ServerObj("toolbar-diagnostics","诊断信息","diagnostics",ObjectCommand.Diagnostics),
             new Div{Class="toolbar-separator"},
             Obj("toolbar-new-query","新建查询","query",ObjectCommand.NewQuery),
             Obj("toolbar-cq","连续查询","cq",ObjectCommand.ContinuousQueries),

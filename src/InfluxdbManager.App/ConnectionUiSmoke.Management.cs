@@ -67,6 +67,16 @@ internal static partial class ConnectionUiSmoke
             release.TrySetResult();
             WaitFor(root,dispatcher,timeout.Token,"服务器拒绝命令");
             Require(!root.RootElement.TextContent.Contains("服务器已确认命令成功"), "HTTP 200 statement error reported success.");
+            // A database row is selected: server-wide creation must still be reachable.
+            Require(!Find(root.RootElement,"toolbar-create").IsDisabled,"Create database disabled when a child database is selected.");
+            Click(root,"toolbar-create");
+            Require(FindOrNull(root.RootElement,"create-database-panel") is not null,"Create action did not open focused form.");
+            Set(root,"manage-db-name","cancelled");
+            Click(root,"manage-create-db");Click(root,"manage-cancel");
+            Require(FindOrNull(root.RootElement,"create-database-panel") is not null,"Cancel did not return to focused create form.");
+            Click(root,"back-to-query");
+            Click(root,"menu-create-database");
+            Require(FindOrNull(root.RootElement,"create-database-panel") is not null,"Database menu did not open focused form.");
             Set(root,"manage-db-name","c");
             Click(root,"manage-create-db");
             Click(root,"manage-confirm");
@@ -74,7 +84,7 @@ internal static partial class ConnectionUiSmoke
             Set(root,"tree-filter","c");
             Require(FindOrNull(root.RootElement,"db-c") is not null, "Created database was not refreshed.");
             server.GetAwaiter().GetResult();
-            Click(root,"back-to-query");
+            Require(FindOrNull(root.RootElement,"sql-editor") is not null,"Successful creation did not return to query workspace.");
             Click(root,"close-session");
         }
         finally
