@@ -25,4 +25,4 @@
 
 - 新布局：顶部下拉菜单、左侧可收合连接/数据库/测点、右上查询编辑器和右下结果集、双向可拖分割、底部状态栏。已通过实际框架软件布局、窄窗、浅/深色绘制和拖动回归；待用户真实 Windows/DPI/IME 验收。
 
-- 对照旧版实际截图的新连接（管理列表/设置）模态窗口、主机端口 SSL/完整 URL、独立 Ping/Test、原生图标工具栏与自动只读对象加载已完成；新候选 Windows CI 待核验，须继续用户桌面验收。
+- 对照旧版实际截图的新连接（管理列表/设置）模态窗口、主机端口 SSL/完整 URL、独立 Ping/Test、原生图标工具栏与自动只读对象加载已完成；[Windows CI #51945210516](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516) 全部通过，推荐 [02414ce Windows x64 Native AOT 测试包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516/artifacts/17911321562)，内层 ZIP 7,752,226 字节，SHA256 `bcd8f5573690aedf0a64daed1b2b125e1aa4622d88403bebe78d2b3ac06ebb0a`，独立验证完整、无 PDB。非正式 Release，须继续用户桌面验收。
