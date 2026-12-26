@@ -1,6 +1,6 @@
 # Windows x64 首版候选实机验收
 
-下载 [v1.0.0 Windows x64 Native AOT 正式发行包](https://github.com/liu4113231988/InfluxdbManager/releases/tag/v1.0.0) 及同页 SHA256SUMS.txt；核对文件摘要后解压。
+下载 [v1.0.0 Windows x64 Native AOT 正式发行包](https://github.com/liu4113231988/InfluxdbManager/releases/tag/v1.0.0) 及同页 SHA256SUMS.txt；校验值 `9a2339246899226e653f27391eefee395831b834c731319bd693f8490675d733`；核对文件摘要后解压。
 
 本指南用于用户拿到首版 ZIP 后在真实 Windows 环境验收。请在独立测试库和临时连接中验证，勿对生产库做写入或删除测试。建议顺序如下；发现异常时反馈步骤、实际结果、期望结果以及截图，不提供密码或 Token。
 

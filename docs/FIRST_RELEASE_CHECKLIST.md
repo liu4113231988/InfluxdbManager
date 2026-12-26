@@ -32,3 +32,5 @@
 - 最新候选： [336c32c Windows x64 Native AOT](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951719183/artifacts/17913228287)，内层 7,843,097 字节，SHA256 `9fa94a62dc871f4d1b524c3964a0c8b1a1843411e417c17d10a8729dd1022ad8`。Windows CI 两条 job 全通过；DPAPI、菜单七组对齐、LIMIT 20000 完整逻辑结果集、跨页与正常执行回归。旧候选被此包替代，用户真机待验收，非正式 Release。
 
 - 最新候选 [1153836 Windows x64 Native AOT](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51961734716/artifacts/17917112184)，7,949,237 B，SHA256 `10f686e4eecd79af699aa3deb1e45176f3033d0177d22b791b625b765f983d70`。Windows CI 两条 job 全通过，包含 100000 单页虚拟滚动/最后一行/快速拖动/焦点、图标及查询耗时回归；AMD64 EXE 七种 ICO 尺寸独立验证。旧候选已被替代，仍非正式 Release。
+
+- **v1.0.0 已正式发布**（2026-12-26 22:47 北京时间）：[v1.0.0](https://github.com/liu4113231988/InfluxdbManager/releases/tag/v1.0.0)，标签指向主分支代码 0617ffb，Windows CI #51963135063 的 build/Native AOT、GridProbe、publish-release 三个 job 全部通过。正式包 7,972,203 B，SHA256 `9a2339246899226e653f27391eefee395831b834c731319bd693f8490675d733`，独立下载校验、完整许可证及 ICO 七尺寸通过；真实 InfluxDB / MiniInflux 隔离回归通过，仍需真实用户现场验收。

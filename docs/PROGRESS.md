@@ -174,3 +174,5 @@
 - 版本元数据、关于窗口统一 v1.0.0。用户授权正式发布，首版仍明确只读编辑器及功能兼容边界；真实 Windows/生产真实库的 DPI/IME/网络与极大行数据性能仍需现场验收。正式发布 workflow 仅显式 Release v<版本> 提交触发，Windows managed/Native AOT、独立 GridProbe 和候选完整性验证后发布该提交标签与包。
 
 - 修复后重新以锁定还原、Release 0 warning/0 error、全量 Core/App 自检、Windows 风格软件渲染与 100000 行虚拟滚动回归，以及 InfluxDB 1.12.3 / MiniInflux v0.11.0 两套实际隔离 fixture 与独立 GridProbe 并行复验，全部成功（退出码 0）。正式 Release 构建门禁已就绪。
+
+- **正式发布完成（北京时间 2026-12-26 22:47:19）**：[v1.0.0](https://github.com/liu4113231988/InfluxdbManager/releases/tag/v1.0.0) 标签准确指向 main 代码 `0617ffb3047cb0d9bd1c952e25cb1e5146990496`，非草稿、非预发行。[CI #51963135063](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51963135063) 三个 job 全绿（含 Windows managed/Native AOT、真实托管窗口、独立 GridProbe 及发布校验）；日志确认 EXE FileVersion 1.0.0.0，100000 行三列模拟读取到界面 395.5 ms、跨块 33.3 ms、末尾 40.2 ms、随机跳行中位 38.6 ms/最大 57.8 ms、≤25 可见行、仅一条 SQL。正式资产 `InfluxdbManager-v1.0.0-win-x64.zip` 7,972,203 B，SHA256 `9a2339246899226e653f27391eefee395831b834c731319bd693f8490675d733`；从正式 Release 独立下载 ZIP 与 SHA256SUMS，核对 GitHub digest、内层 CRC、12 个文件、17,885,696 B AMD64 PE 和 7 种图标资源尺寸，许可/发布说明齐全，无 PDB，仅 Windows x64 Native AOT。未对用户生产库做破坏性操作，真实现场验收仍需继续。
