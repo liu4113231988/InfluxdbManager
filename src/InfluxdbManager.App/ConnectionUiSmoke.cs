@@ -76,7 +76,7 @@ internal static partial class ConnectionUiSmoke
                 Require(root.RootElement.TextContent.Contains("testdb"), "Database preview missing.");
                 Click(root, "open-query");
                 Click(root, "db-testdb");
-                WaitFor(root, dispatcher, timeout.Token, "测点列表：1 项");
+                WaitFor(root, dispatcher, timeout.Token, "测量列表：1 项");
                 Set(root, "tree-filter", "no-match");
                 Require(FindOrNull(root.RootElement, "measurement-fixture") is null, "Metadata filter did not hide non-match.");
                 Set(root, "tree-filter", "fixture");
@@ -122,7 +122,7 @@ internal static partial class ConnectionUiSmoke
                     Set(root, "password", "second-secret");
                     Click(root, "allow-http-auth");
                     Click(root, "open-query");
-                    WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");
+                    WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
                     var secondSession = SessionIds(root).Single(x => x != firstSession);
                     Require(SessionIds(root).Length == 2, "Two independent sessions were not opened.");
                     Set(root, "query-measurement", "other");
@@ -152,22 +152,21 @@ internal static partial class ConnectionUiSmoke
                     Click(root, "run-sql");
                     Require(root.RootElement.TextContent.Contains("只读校验未通过"), "Unsafe SQL reached connection.");
                     Set(root, "sql-editor", "SELECT value\nFROM fixture GROUP BY site");
-                    Click(root, "run-sql");
+                    Click(root, "preview-stream-all");
                     WaitFor(root, dispatcher, timeout.Token, "正在读取：已收到 1 批 / 1 行");
                     Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-alpha"), "First chunk was not shown before EOF.");
                     releaseSecondChunk.TrySetResult();
                     WaitFor(root, dispatcher, timeout.Token, "流式查询完成：2 批 / 2 行");
-                    Click(root, "stream-page-1");
+                    Click(root, "result-set-next");
                     Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-beta"), "Second series not selectable.");
-                    Require(Find(root.RootElement, "stream-page-1").TextContent.Contains("site=beta"), "Tag context missing.");
+                    Require(Find(root.RootElement, "result-set-label").TextContent.Contains("site=beta"), "Tag context missing.");
                     Click(root, "back");
                     Click(root, "manager-close");
                     Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-beta") &&
                         ((InputElement)Find(root.RootElement,"sql-editor")).Value.Contains("GROUP BY site"), "Stream selection or SQL lost on session switch.");
-                    Click(root, "run-sql");
+                    Click(root, "preview-stream-all");
                     WaitFor(root, dispatcher, timeout.Token, "达到预览上限：保留 16 批 / 16 行");
-                    Require(FindOrNull(root.RootElement,"stream-page-16") is null && FindOrNull(root.RootElement,"stream-page-15") is not null,
-                        "Preview exceeded page cap or missing last retained page.");
+                    Require(root.RootElement.TextContent.Contains("16 行")&&FindOrNull(root.RootElement,"stream-page-0") is null, "Preview exceeded cap or rendered physical chunk tabs.");
 
                     Click(root, "close-session");
                     Require(SessionIds(root).Length == 0, "Session close failed.");
@@ -254,13 +253,13 @@ internal static partial class ConnectionUiSmoke
             Set(root, "address", $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/disk");
             Set(root, "database", "fixture");
             Click(root, "open-query");
-            WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");
+            WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
             Set(root, "sql-editor", "SELECT * FROM m");
             Click(root, "run-disk");
-            WaitFor(root, dispatcher, timeout.Token, "完整磁盘结果：20 批 / 20 行");
+            WaitFor(root, dispatcher, timeout.Token, "查询完成：1 个结果集 / 20 行");
             Set(root, "disk-jump", "20");
             Click(root, "disk-go");
-            WaitFor(root, dispatcher, timeout.Token, "磁盘页 20 / 20");
+            WaitFor(root, dispatcher, timeout.Token, "第 20 / 20 页");
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Last disk page missing.");
             var active = SessionIds(root).Single();
             Click(root, "back");
@@ -272,7 +271,7 @@ internal static partial class ConnectionUiSmoke
                 Require(doc.RootElement.GetProperty("chunks")[19].GetProperty("rows")[0][0].GetString() == "cache19",
                     "Export omitted pages or reran cached query.");
             Click(root, "run-disk");
-            WaitFor(root, dispatcher, timeout.Token, "缓存中：1 批");
+            WaitFor(root, dispatcher, timeout.Token, "缓存中：已读取 1 行");
             Click(root, "cancel-sql");
             release.TrySetResult();
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Cancelled disk read lost old result.");
@@ -364,7 +363,7 @@ internal static partial class ConnectionUiSmoke
             {
                 "configuration-import" or "configuration-export" => "menu-file",
                 "configuration-settings" => "menu-tools",
-                "run-disk" or "run-current-disk" or "cancel-sql" => "query-more-run",
+                "run-disk" or "run-current-disk" or "preview-stream-all" or "preview-stream-current" or "cancel-sql" => "query-more-run",
                 "export-json" or "export-csv" or "export-wide" => "result-export-menu",
                 "editor-format" or "editor-comment" or "editor-undo" or "editor-redo" => "editor-actions",
                 _ when id.StartsWith("tag-") => "metadata-tag-select",

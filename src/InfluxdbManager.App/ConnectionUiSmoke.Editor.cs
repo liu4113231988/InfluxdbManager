@@ -23,7 +23,7 @@ internal static partial class ConnectionUiSmoke
             root.Mount(new MainPage(store,exportPicker:(_,_)=>Task.FromResult<string?>(export)));root.RunUntilIdle();
             Click(root,"new");Set(root,"name","editor fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测点列表：2 项");Click(root,"measurement-m");
+            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：2 项");Click(root,"measurement-m");
             string TextValue()=>((InputElement)Find(root.RootElement,"sql-editor")).Value;
             void Caret(int a,int b){var input=(InputElement)Find(root.RootElement,"sql-editor");Require(input.Focus(),"Editor focus failed.");input.SetSelectionRange(a,b);root.RunUntilIdle();}
             void Key(PhysicalKey key,KeyModifiers modifiers,string logical)
@@ -46,11 +46,11 @@ internal static partial class ConnectionUiSmoke
             Click(root,"editor-suggestion-0");Require(TextValue()=="SELECT * FROM \"pump\"","Completion inserted wrong range.");
             Set(root,"sql-editor","SELECT value FROM m; -- comment\nSELECT count(value) FROM m");
             Caret(0,19);Key(PhysicalKey.Enter,KeyModifiers.Control,"Enter");
-            WaitFor(root,dispatcher,timeout.Token,"流式查询完成：1 批 / 1 行");
+            WaitFor(root,dispatcher,timeout.Token,"查询完成：1 个结果集 / 1 行");
             Require(requests.Count(q=>q.StartsWith("SELECT "))==1,"Current/selected run sent extra queries.");
-            Click(root,"run-sql");WaitFor(root,dispatcher,timeout.Token,"流式查询完成：2 批 / 2 行");
+            Click(root,"run-sql");WaitFor(root,dispatcher,timeout.Token,"查询完成：2 个结果集 / 2 行");
             Require(requests.Count(q=>q.StartsWith("SELECT "))==3,"All document did not execute both statements.");
-            Click(root,"result-row-0");Click(root,"stream-page-1");Click(root,"result-row-0");
+            Click(root,"result-row-0");Click(root,"result-set-next");WaitFor(root,dispatcher,timeout.Token,"结果集 2 / 2");Click(root,"result-row-0");
             Click(root,"result-sort-1");Require(Find(root.RootElement,"result-sort-1").TextContent.Contains("▲"),"Sort action did not update direction.");
             Click(root,"result-0-1");Click(root,"show-full-cell");Require(((InputElement)Find(root.RootElement,"result-full-value")).ReadOnly,"Full value viewer is not read-only.");
             Require(root.RootElement.TextContent.Contains("已选 2 行"),"Multi-batch row selection lost.");

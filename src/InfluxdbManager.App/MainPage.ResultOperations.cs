@@ -78,7 +78,7 @@ internal sealed partial class MainPage
         var items=new List<Node>{
             new Div{Class="work-toolbar",Children=[
                 new Text($"已选 {count} 行"){Class="note"},
-                ActionButton("select-batch-rows","本批全选",SelectBatchRows,!busy&&page?.RowCount>0),
+                ActionButton("select-batch-rows","本页全选",SelectBatchRows,!busy&&page?.RowCount>0),
                 ActionButton("clear-selected-rows","清除",()=>{session.SelectedRows.Clear();_editorRevision.Value++;},!busy&&count>0),
                 Menu("selection-menu","所选行",true,
                     MenuAction("copy-selected-json","复制 JSON",()=>CopySelectedAsync(QueryExportFormat.Json),!busy&&count>0),

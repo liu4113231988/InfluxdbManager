@@ -70,10 +70,10 @@ internal sealed partial class MainPage
             ];
         if(t.Measurement is null)
             return [
-                A(ObjectCommand.Refresh,"刷新测点","refresh",dbAction),
+                A(ObjectCommand.Refresh,"刷新测量","refresh",dbAction),
                 ..(active&&_queryDatabase.Value==t.Database&&s.MeasurementsLoaded&&(_measurementOffset.Value>0||_measurements.Value.Count==200)?
-                    new[]{A(ObjectCommand.PreviousMeasurements,"上一页测点","up",dbAction&&_measurementOffset.Value>0),
-                        A(ObjectCommand.NextMeasurements,"下一页测点","down",dbAction&&_measurements.Value.Count==200&&_measurementOffset.Value<1_000_000)}:[]),
+                    new[]{A(ObjectCommand.PreviousMeasurements,"上一页测量","up",dbAction&&_measurementOffset.Value>0),
+                        A(ObjectCommand.NextMeasurements,"下一页测量","down",dbAction&&_measurements.Value.Count==200&&_measurementOffset.Value<1_000_000)}:[]),
                 A(ObjectCommand.NewQuery,"新建查询","query",dbAction),
                 A(ObjectCommand.Retention,"查看保留策略","retention",dbAction),
                 A(ObjectCommand.ContinuousQueries,"查看连续查询","cq",dbAction&&unscoped),
@@ -87,8 +87,8 @@ internal sealed partial class MainPage
             A(ObjectCommand.TagValues,"查看标签值","tag-values",measurementAction),
             A(ObjectCommand.FieldKeys,"查看字段","measurement",measurementAction),
             A(ObjectCommand.Series,"查看 Series","series",measurementAction),
-            A(ObjectCommand.DropMeasurement,"删除测点…","delete",measurementAction&&actualMeasurement,true),
-            A(ObjectCommand.DropSeries,"删除测点全部 Series…","delete",measurementAction&&actualMeasurement,true)
+            A(ObjectCommand.DropMeasurement,"删除测量…","delete",measurementAction&&actualMeasurement,true),
+            A(ObjectCommand.DropSeries,"删除测量全部 Series…","delete",measurementAction&&actualMeasurement,true)
         ];
     }
 

@@ -24,7 +24,7 @@ internal static partial class ConnectionUiSmoke
             root.Mount(new MainPage(ConnectionStore.ForSmokeTests(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
             Click(root,"new");Set(root,"name","advanced fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/advanced");
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");
+            Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
             Click(root,"measurement-m");Click(root,"manage-objects");Click(root,"manage-advanced");
             Click(root,"series-db");WaitFor(root,dispatcher,timeout.Token,"库级 Series（只读）：1 项");
             Click(root,"series-drop-filtered");Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Database-wide drop enabled.");

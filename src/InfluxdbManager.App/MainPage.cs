@@ -176,9 +176,9 @@ internal sealed partial class MainPage : Component
         if (dropCache) { _active.Value?.ReplaceCache(null); _active.Value?.SelectedRows.Clear(); if(_active.Value is{} reset){reset.SortPage=null;reset.SortOrder=null;} _editorRevision.Value++; }
         _diskChunk.Value = null;
         _diskIndex.Value = 0;
-        _diskJump.Value = "1";
+        _diskJump.Value = "1";_groupJump.Value="1";
         _result.Value = null;
-        _streamPages.Value = Array.Empty<QueryStreamChunk>();
+        _streamPages.Value = Array.Empty<QueryStreamChunk>();_indexedPreview=null;_previewSetIndex=null;
         _streamIndex.Value = 0;
         _rowOffset.Value = _columnOffset.Value = 0;
         _cell.Value = null;
@@ -427,7 +427,7 @@ internal sealed partial class MainPage : Component
             // or network failure is shown without an implicit write or closing other sessions.
             if(profile.Database is not null)LoadMeasurementPage(0);
             else if(!session.DatabasesLoaded)StartQuery(QueryAction.Databases);
-            else _status.Value="已加载数据库，选择数据库以展开测点。";
+            else _status.Value="已加载数据库，选择数据库以展开测量。";
         }
         catch (ArgumentException) { _status.Value = "连接信息无效；HTTP 认证需显式允许。"; }
         catch { _status.Value = "无法打开查询会话。"; }
@@ -451,7 +451,8 @@ internal sealed partial class MainPage : Component
         _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
         CloseEditorTransient();
         _sql.Value = state.Sql; _streamPages.Value = state.StreamPages ?? []; _streamIndex.Value = state.StreamIndex;
-        _diskChunk.Value = state.DiskChunk; _diskIndex.Value = state.DiskIndex; _diskJump.Value = (state.DiskIndex + 1).ToString();
+        _diskChunk.Value = state.DiskChunk; _diskIndex.Value = state.DiskIndex; _diskJump.Value = ((session.Cache is {} cache && state.DiskIndex < cache.PageCount ? cache.ResultSets.Page(state.DiskIndex).PageIndex : state.StreamIndex) + 1).ToString();
+        _groupJump.Value=(ResultPosition.GroupIndex+1).ToString();_diskJump.Value=(ResultPosition.PageIndex+1).ToString();
         _status.Value = state.Status;
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
         dispatcher?.Post(()=>{if(ReferenceEquals(_active.Value,session)&&EditorInput() is{} input)input.SetSelectionRange(Math.Clamp(session.Editor.Start,0,_sql.Value.Length),Math.Clamp(session.Editor.End,0,_sql.Value.Length));});
@@ -511,7 +512,7 @@ internal sealed partial class MainPage : Component
         ClearAdvancedResults();
         DisposeWritePlan();
         _pendingManagement.Value = null;
-        _status.Value = "测点已切换，旧元数据与结果已清除。";
+        _status.Value = "测量已切换，旧元数据与结果已清除。";
     }
 
     private void SetTag(string tag)
@@ -588,7 +589,7 @@ internal sealed partial class MainPage : Component
                     break;
                 case QueryAction.Measurements:
                     names = (await client.ListMeasurementsPageAsync(db, measurementOffset, source.Token).ConfigureAwait(false)).Take(200).ToArray();
-                    status = $"测点列表：{names.Count} 项（偏移 {measurementOffset}，每页最多 200 项）";
+                    status = $"测量列表：{names.Count} 项（偏移 {measurementOffset}，每页最多 200 项）";
                     break;
                 case QueryAction.Retention:
                     page = await client.ListRetentionPoliciesAsync(db, source.Token).ConfigureAwait(false);
@@ -626,11 +627,11 @@ internal sealed partial class MainPage : Component
                 InfluxFailure.Timeout => "查询超时。",
                 InfluxFailure.Network => "网络或 TLS 验证失败。",
                 InfluxFailure.ResponseTooLarge => "响应超出有界容量，请缩小查询范围。",
-                InfluxFailure.ServerError => "服务器拒绝查询，请检查数据库、测点和权限。",
+                InfluxFailure.ServerError => "服务器拒绝查询，请检查数据库、测量和权限。",
                 _ => "查询失败或响应格式不受支持。"
             };
         }
-        catch (ArgumentException) { status = "请检查数据库、测点或标签名称。"; }
+        catch (ArgumentException) { status = "请检查数据库、测量或标签名称。"; }
         catch (InvalidOperationException) { status = "指定数据库不在当前连接的作用域内。"; }
         catch { status = "查询失败。"; }
         finally { source.Dispose(); }
@@ -673,23 +674,26 @@ internal sealed partial class MainPage : Component
 
     private void GenerateSql()
     {
-        if (string.IsNullOrWhiteSpace(_measurement.Value)) { _status.Value = "请先选择或输入测点。"; return; }
+        if (string.IsNullOrWhiteSpace(_measurement.Value)) { _status.Value = "请先选择或输入测量。"; return; }
         var m = _measurement.Value.Replace("\\", "\\\\").Replace("\"", "\\\"");
         SetSql("SELECT * FROM \"" + m + "\" ORDER BY time DESC LIMIT 200");
     }
 
-    private void SelectStreamPage(int index)
+    private void SelectStreamPage(int index, bool last=false)
     {
         var pages = _streamPages.Value;
         if (index < 0 || index >= pages.Count) return;
         _streamIndex.Value = index;
         _result.Value = pages[index].Page;
-        _rowOffset.Value = _columnOffset.Value = 0;
+        _rowOffset.Value = last ? LastRowWindow(pages[index].Page) : 0; _columnOffset.Value = 0;
         _cell.Value = null;
     }
 
-    private void StartStreamQuery()=>StartStreamQuery(false);
-    private void StartStreamQuery(bool current)
+    // Normal execution reads all rows into a bounded disk cache, rather than silently truncating at the preview limit.
+    private void StartStreamQuery()=>StartDiskQuery(false);
+    private void StartStreamQuery(bool current)=>StartDiskQuery(current);
+    private void StartPreviewQuery()=>StartPreviewQuery(false);
+    private void StartPreviewQuery(bool current)
     {
         if(!_busy.Value)CloseMetadataView();
         if (_busy.Value || _active.Value is not { } session) return;
@@ -797,7 +801,7 @@ internal sealed partial class MainPage : Component
         var generation = _generation;
         var db = _queryDatabase.Value;var timeout=FullQueryTimeout;
         _busy.Value = true; _fileOperation.Value = true;
-        _status.Value = "正在完整读取到临时磁盘，未完成前保留原结果…";
+        _status.Value = "正在执行查询（完整读取，临时缓存），未完成前保留原结果…";
         RecordEditorHistory(session,statements);
         _ = Task.Run(() => DiskQueryAsync(session, db, statements, timeout, source, generation, dispatcher));
     }
@@ -818,7 +822,7 @@ internal sealed partial class MainPage : Component
                 await spool.AppendAsync(chunk, source.Token).ConfigureAwait(false);
                 if (spool.PageCount == 1 || progress.ElapsedMilliseconds >= 250)
                 {
-                    var display = $"缓存中：{spool.PageCount} 批 / {spool.RowCount} 行 / {spool.Bytes / 1048576.0:F1} MiB";
+                    var display = $"缓存中：已读取 {spool.RowCount:N0} 行 · {spool.ResultSets.Groups.Count:N0} 个结果集 / {spool.Bytes / 1048576.0:F1} MiB";
                     dispatcher.Post(() => { if (generation == _generation && ReferenceEquals(_active.Value, session)) _status.Value = display; });
                     progress.Restart();
                 }
@@ -827,7 +831,7 @@ internal sealed partial class MainPage : Component
             if (spool.PageCount > 0) first = await spool.ReadPageAsync(0, source.Token).ConfigureAwait(false);
             source.Token.ThrowIfCancellationRequested();
             complete = true;
-            status = $"完整磁盘结果：{spool.PageCount} 批 / {spool.RowCount} 行 / {spool.Bytes / 1048576.0:F1} MiB";
+            status = $"查询完成：{spool.ResultSets.Groups.Count:N0} 个结果集 / {spool.RowCount:N0} 行 · {spool.Bytes / 1048576.0:F1} MiB";
         }
         catch (OperationCanceledException) { status = "已取消磁盘读取，保留原结果。"; }
         catch (InvalidDataException) { status = "达到磁盘缓存容量或格式限制，保留原结果；可直接流式导出。"; }
@@ -857,7 +861,7 @@ internal sealed partial class MainPage : Component
         finally { source.Dispose(); }
     }
 
-    private void StartDiskPage(int index)
+    private void StartDiskPage(int index,bool last=false)
     {
         if (_busy.Value || _active.Value is not { Cache: { } cache } session || index < 0 || index >= cache.PageCount) return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
@@ -869,7 +873,8 @@ internal sealed partial class MainPage : Component
         {
             QueryStreamChunk? page = null;
             string status;
-            try { page = await cache.ReadPageAsync(index, source.Token).ConfigureAwait(false); status = $"磁盘页 {index + 1} / {cache.PageCount} · {cache.RowCount} 行总计"; }
+            try { page = await cache.ReadPageAsync(index, source.Token).ConfigureAwait(false); var pos=cache.ResultSets.Page(index);var group=cache.ResultSets.Groups[pos.GroupIndex];
+                status = $"结果集 {pos.GroupIndex+1} / {cache.ResultSets.Groups.Count} · 第 {pos.PageIndex+1} / {group.Pages.Count} 页 · {group.RowCount:N0} 行"; }
             catch (OperationCanceledException) { status = "已取消读页。"; }
             catch { status = "磁盘页读取失败；原页保持不变。"; }
             try
@@ -880,8 +885,8 @@ internal sealed partial class MainPage : Component
                     _request = null; _busy.Value = false; _fileOperation.Value = false;
                     if (page is not null)
                     {
-                        _diskIndex.Value = index; _diskJump.Value = (index + 1).ToString(); _diskChunk.Value = page;
-                        _result.Value = page.Page; _rowOffset.Value = _columnOffset.Value = 0; _cell.Value = null;
+                        _diskIndex.Value = index; _diskJump.Value = (cache.ResultSets.Page(index).PageIndex + 1).ToString(); _diskChunk.Value = page;
+                        _result.Value = page.Page; _rowOffset.Value = last ? LastRowWindow(page.Page) : 0; _columnOffset.Value = 0; _cell.Value = null;
                     }
                     _status.Value = status;
                 });
@@ -1025,7 +1030,7 @@ internal sealed partial class MainPage : Component
             {
                 int r=DisplayRow(page,position);
                 int rowIndex=r;bool marked=IsRowSelected(r);
-                var mark=ActionButton("result-row-"+r,(marked?"✓ ":"")+(r+1),()=>ToggleResultRow(rowIndex),!busy,marked);mark.Class=marked?"grid-index grid-selected":"grid-index";
+                var mark=ActionButton("result-row-"+r,(marked?"✓ ":"")+(ResultPosition.RowOffset+r+1),()=>ToggleResultRow(rowIndex),!busy,marked);mark.Class=marked?"grid-index grid-selected":"grid-index";
                 var row = new List<Node> { mark };
                 for (int c = cs; c < ce; c++)
                 {
@@ -1042,14 +1047,14 @@ internal sealed partial class MainPage : Component
         else grid.Add(new Text("运行查询后，结果将在此显示。") { Class = "empty-result" });
 
         var details = page is not null && _cell.Value is { } selected
-            ? $"第 {selected.Row + 1} 行 · {page.Columns[selected.Col]}：{page.GetValue(selected.Row, selected.Col).DisplayText(500)}"
+            ?  $"第 {ResultPosition.RowOffset+selected.Row + 1} 行 · {page.Columns[selected.Col]}：{page.GetValue(selected.Row, selected.Col).DisplayText(500)}"
             : "选择单元格后可复制原始值。";
         var editor = new Div { Id = "editor-pane", Class = "editor-pane", Children = [
             new Div { Class = "query-context", Children = [
                 new Text("InfluxQL") { Class = "pane-title" },
                 new Text("数据库"), new TextBoxCtl { Id = "query-db", AriaLabel = "数据库", Text = _queryDatabase.Value,
                     TextChanged = SetQueryDatabase, IsEnabled = !busy && _active.Value?.Profile.Database is null, Style = "width:156px;" },
-                new Text("测点"), new TextBoxCtl { Id = "query-measurement", AriaLabel = "测点名称", Text = _measurement.Value,
+                new Text("Measurement"), new TextBoxCtl { Id = "query-measurement", AriaLabel = "Measurement（测量）名称", Text = _measurement.Value,
                     TextChanged = SetMeasurement, IsEnabled = !busy, Style = "width:190px;" },
                 ActionButton("generate-sql", "生成 SELECT", GenerateSql, !busy),
                 ActionButton("preview-query", "预览 200 行", () => StartQuery(QueryAction.Preview), !busy && !string.IsNullOrWhiteSpace(_measurement.Value))
@@ -1057,7 +1062,9 @@ internal sealed partial class MainPage : Component
             new Div { Class = "work-toolbar", Children = [
                 ActionButton("run-current","▶ 执行 (Ctrl+Enter)",()=>StartStreamQuery(true),!busy,true),
                 ActionButton("run-sql", "执行全部", StartStreamQuery, !busy),
-                Menu("query-more-run", "完整读取", true,
+                Menu("query-more-run", "更多执行", true,
+                    MenuAction("preview-stream-all", "快速预览全部（有上限）", StartPreviewQuery, !busy),
+                    MenuAction("preview-stream-current", "快速预览当前（有上限）", () => StartPreviewQuery(true), !busy),
                     MenuAction("run-disk", "完整读取全部到磁盘", StartDiskQuery, !busy),
                     MenuAction("run-current-disk", "完整读取选中/当前到磁盘", () => StartDiskQuery(true), !busy),
                     MenuAction("cancel-sql", "取消查询", CancelQuery, busy && !_mutating.Value)),
@@ -1070,16 +1077,16 @@ internal sealed partial class MainPage : Component
         Node results = _metadataView.Value is {} view ? BuildMetadataResult(view) : new Div { Id = "result-pane", Class = "result-pane", Children = [
             new Div { Class = "pane-heading", Children = [
                 new Text("查询结果") { Class = "pane-title" },
-                new Text(page is null ? "就绪 · 默认只读" : $"{page.RowCount:N0} 行 · {page.Columns.Count:N0} 列 · 当前批") { Class = "note" },
+                new Text(page is null ? "就绪 · 默认只读" : $"{(CurrentResultGroup?.RowCount??page.RowCount):N0} 行 · {page.Columns.Count:N0} 列") { Class = "note" },
                 Menu("result-export-menu", _active.Value?.Cache is null ? "完整导出（重查）" : "完整导出（缓存）", true,
                     MenuAction("export-json", "JSON", () => StartExport(QueryExportFormat.Json), !busy),
                     MenuAction("export-csv", "CSV 长表", () => StartExport(QueryExportFormat.Csv), !busy),
                     MenuAction("export-wide", "CSV 宽表", () => StartExport(QueryExportFormat.CsvWide), !busy)),
-                ActionButton("prev-rows", "‹ 行", () => _rowOffset.Value = Math.Max(0,_rowOffset.Value - RowWindow), _rowOffset.Value > 0),
-                ActionButton("next-rows", "行 ›", () => _rowOffset.Value += RowWindow, page is not null && _rowOffset.Value + RowWindow < page.RowCount),
+                ActionButton("prev-rows", "‹ 行", () => MoveResultRows(-1), !busy&&page is not null&&(_rowOffset.Value>0||ResultPosition.PageIndex>0)),
+                ActionButton("next-rows", "行 ›", () => MoveResultRows(1), !busy&&page is not null&&(_rowOffset.Value+RowWindow<page.RowCount||ResultPosition.PageIndex+1<(CurrentResultGroup?.Pages.Count??1))),
                 ActionButton("prev-cols", "‹ 列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
                 ActionButton("next-cols", "列 ›", () => _columnOffset.Value += ColumnWindow, page is not null && _columnOffset.Value + ColumnWindow < page.Columns.Count),
-                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {_rowOffset.Value + 1}–{Math.Min(_rowOffset.Value + RowWindow, page.RowCount)} / {page.RowCount}") { Class = "note" },
+                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {ResultPosition.RowOffset+_rowOffset.Value+1:N0}–{ResultPosition.RowOffset+Math.Min(_rowOffset.Value + RowWindow, page.RowCount):N0} / {(CurrentResultGroup?.RowCount??page.RowCount):N0}") { Class = "note" },
                 ActionButton("copy-cell", "复制单元格", () => _ = CopyCellAsync(), _cell.Value is not null)
             ] },
             BuildStreamPageSelector(),
@@ -1093,39 +1100,73 @@ internal sealed partial class MainPage : Component
             Style = "flex:1;min-width:0;min-height:0;", Children = [editor, results] };
     }
 
+    private IReadOnlyList<QueryStreamChunk>? _indexedPreview;
+    private ResultSetIndex? _previewSetIndex;
+    private readonly State<string> _groupJump=new("1");
+    private ResultSetIndex? CurrentResultIndex
+    {
+        get
+        {
+            if(_active.Value?.Cache is {} cache)return cache.ResultSets;
+            var pages=_streamPages.Value;
+            if(pages.Count==0)return null;
+            if(!ReferenceEquals(_indexedPreview,pages)){_indexedPreview=pages;_previewSetIndex=ResultSetIndex.From(pages);}
+            return _previewSetIndex;
+        }
+    }
+    private ResultSetPage ResultPosition=>CurrentResultIndex is {} index&&CurrentBatch<index.PageCount?index.Page(CurrentBatch):default;
+    private ResultSetGroup? CurrentResultGroup=>CurrentResultIndex is {} index&&index.Groups.Count>0?index.Groups[ResultPosition.GroupIndex]:null;
+    private int LastRowWindow(QueryResultPage page)=>Math.Max(0,(page.RowCount-1)/RowWindow*RowWindow);
+    private void JumpResultPage(int page,bool last=false)
+    {
+        if(_busy.Value||CurrentResultGroup is not {} group||(uint)page>=(uint)group.Pages.Count)return;
+        var physical=group.Pages[page];
+        if(_active.Value?.Cache is not null)StartDiskPage(physical,last);
+        else {SelectStreamPage(physical,last);_diskJump.Value=(page+1).ToString();}
+    }
+    private void JumpResultSet(int group)
+    {
+        if(_busy.Value||CurrentResultIndex is not {} index||(uint)group>=(uint)index.Groups.Count)return;
+        var first=index.Groups[group].Pages[0];
+        if(_active.Value?.Cache is not null)StartDiskPage(first);
+        else {SelectStreamPage(first);_diskJump.Value="1";}
+        _groupJump.Value=(group+1).ToString();
+    }
+    private void MoveResultRows(int direction)
+    {
+        if(_busy.Value||_result.Value is not {} page)return;
+        if(direction<0)
+        {
+            if(_rowOffset.Value>0)_rowOffset.Value=Math.Max(0,_rowOffset.Value-RowWindow);
+            else JumpResultPage(ResultPosition.PageIndex-1,true);
+        }
+        else if(_rowOffset.Value+RowWindow<page.RowCount)_rowOffset.Value+=RowWindow;
+        else JumpResultPage(ResultPosition.PageIndex+1);
+        _cell.Value=null;
+    }
     private Node BuildStreamPageSelector()
     {
-        if (_active.Value?.Cache is { } cache)
+        if(CurrentResultIndex is not {} index||CurrentResultGroup is not {} group)return new Div { Style="display:none;" };
+        var pos=ResultPosition;bool idle=!_busy.Value;
+        var items=new List<Node>();
+        if(index.Groups.Count>1)
         {
-            var current = _diskChunk.Value;
-            return new Div { Class = "batch-strip", Children = [
-                new Text($"完整磁盘结果 · {cache.PageCount} 批 / {cache.RowCount} 行 · {cache.Bytes / 1048576.0:F1} MiB"),
-                new Text($"当前批 {_diskIndex.Value + 1} · 语句 {(current?.StatementId??0)+1} · {new ResultValue(ResultValueKind.String, current?.SeriesName ?? "空结果").DisplayText(55)} · " +
-                    string.Join(", ", current?.Tags.Take(6).Select(t => new ResultValue(ResultValueKind.String, t.Key + "=" + t.Value).DisplayText(60)) ?? [])),
-                new Div { Class = "row", Children = [
-                    ActionButton("disk-prev", "上一批", () => StartDiskPage(_diskIndex.Value - 1), !_busy.Value && _diskIndex.Value > 0),
-                    ActionButton("disk-next", "下一批", () => StartDiskPage(_diskIndex.Value + 1), !_busy.Value && _diskIndex.Value + 1 < cache.PageCount),
-                    new TextBoxCtl { Id = "disk-jump", Text = _diskJump.Value, TextChanged = v => _diskJump.Value = v, IsEnabled = !_busy.Value, Style = "width:100px;" },
-                    ActionButton("disk-go", "跳转批次", () => { if (int.TryParse(_diskJump.Value, out int number)) StartDiskPage(number - 1); }, !_busy.Value)
-                ] }
-            ] };
+            items.Add(ActionButton("result-set-prev","‹ 结果集",()=>JumpResultSet(pos.GroupIndex-1),idle&&pos.GroupIndex>0));
+            items.Add(new Text($"结果集 {pos.GroupIndex+1:N0}/{index.Groups.Count:N0}"){Class="note"});
+            items.Add(ActionButton("result-set-next","结果集 ›",()=>JumpResultSet(pos.GroupIndex+1),idle&&pos.GroupIndex+1<index.Groups.Count));
+            items.Add(new TextBoxCtl{Id="result-set-jump",Text=_groupJump.Value,TextChanged=v=>_groupJump.Value=v,IsEnabled=idle,Style="width:65px;"});
+            items.Add(ActionButton("result-set-go","跳转",()=>{if(int.TryParse(_groupJump.Value,out int n))JumpResultSet(n-1);},idle));
         }
-        var pages = _streamPages.Value;
-        if (pages.Count == 0) return new Div { Style = "display:none;" };
-        var items = new List<Node>();
-        for (int i = 0; i < pages.Count; i++)
+        items.Add(new Text($"语句 {group.StatementId+1} · {group.Name}"+(group.Tags.Length>0?$" [{group.Tags}]":"")){Id="result-set-label",Class="note"});
+        if(group.Pages.Count>1)
         {
-            int index = i;
-            var chunk = pages[i];
-            string tagText = string.Join(", ", chunk.Tags.Take(6).Select(t =>
-                new ResultValue(ResultValueKind.String, t.Key).DisplayText(24) + "=" +
-                new ResultValue(ResultValueKind.String, t.Value).DisplayText(36)));
-            string label = $"批 {i + 1} · 语句 {chunk.StatementId+1} · " + new ResultValue(ResultValueKind.String, chunk.SeriesName ?? "空结果").DisplayText(55) +
-                (tagText.Length > 0 ? $" [{tagText}]" : "") + $" · {chunk.Page.RowCount} 行";
-            if (chunk.Partial) label += " · partial";
-            items.Add(ActionButton("stream-page-" + i, label, () => SelectStreamPage(index), true, i == _streamIndex.Value));
+            items.Add(ActionButton("disk-prev","‹ 上一页",()=>JumpResultPage(pos.PageIndex-1),idle&&pos.PageIndex>0));
+            items.Add(new Text($"第 {pos.PageIndex+1:N0}/{group.Pages.Count:N0} 页"){Class="note"});
+            items.Add(ActionButton("disk-next","下一页 ›",()=>JumpResultPage(pos.PageIndex+1),idle&&pos.PageIndex+1<group.Pages.Count));
+            items.Add(new TextBoxCtl{Id="disk-jump",Text=_diskJump.Value,TextChanged=v=>_diskJump.Value=v,IsEnabled=idle,Style="width:72px;"});
+            items.Add(ActionButton("disk-go","跳转页",()=>{if(int.TryParse(_diskJump.Value,out int n))JumpResultPage(n-1);},idle));
         }
-        return new Div { Class = "batch-tabs", Children = [..items] };
+        return new Div{Id="logical-result-navigation",Class="work-toolbar",Children=[..items]};
     }
 
     private static IEnumerable<string> ColumnValues(QueryResultPage? page, string column)
@@ -1187,8 +1228,8 @@ internal sealed partial class MainPage : Component
             },1,!busy,selected),target));
             if(!chosen||session.TreeDatabaseCollapsed)continue;
             if(!session.MeasurementsLoaded)
-                items.Add(TreeText(busy?"正在加载测点…":"右键数据库刷新测点",2));
-            else if(_measurements.Value.Count==0)items.Add(TreeText("无测点",2));
+                items.Add(TreeText(busy?"正在加载测量…":"右键数据库刷新测量",2));
+            else if(_measurements.Value.Count==0)items.Add(TreeText("无测量",2));
             else if(_measurementOffset.Value>0||_measurements.Value.Count==200)
                 items.Add(TreeText($"第 {_measurementOffset.Value/200+1} 页 · {_measurements.Value.Count} 项（右键翻页）",2));
             var visible=_measurements.Value.Where(Matches).ToList();
@@ -1261,9 +1302,6 @@ internal sealed partial class MainPage : Component
         .result-tools { flex-shrink:0; display:flex; flex-direction:column; min-height:0; }
         .result-detail { color:var(--aw-text-muted); font-size:12px; padding:5px 8px; flex-shrink:0; max-height:32px; overflow:hidden; }
         .database-list { min-height:60px; max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:8px; border:1px solid var(--aw-border); border-radius:4px; }
-        .batch-tabs { display:flex; flex-direction:row; flex-shrink:0; overflow-x:auto; overflow-y:hidden; gap:4px; padding:4px 8px; background-color:var(--aw-bg); }
-        .batch-tabs .aw-button { flex-shrink:0; font-size:12px; min-height:26px; padding:3px 7px; }
-        .batch-strip { display:flex; flex-direction:row; align-items:center; flex-wrap:wrap; gap:8px; padding:5px 8px; flex-shrink:0; background-color:var(--aw-bg); font-size:12px; }
         .status-bar { display:flex; flex-direction:row; min-height:26px; flex-shrink:0; align-items:center; gap:12px; padding:4px 9px; border-top:1px solid var(--aw-border); background-color:var(--aw-bg); }
         .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; }
         .aw-dialog-content { width:640px; max-width:calc(100vw - 48px); max-height:calc(100vh - 48px); padding:0; gap:0; border-radius:6px; overflow:auto; }
@@ -1356,7 +1394,7 @@ internal sealed partial class MainPage : Component
                 new Text("连接对象"),
                 new Text("右键操作"){Class="note"}
             ] },
-            _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选数据库/测点", Watermark="筛选数据库 / 测点",
+            _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选数据库/测量", Watermark="筛选数据库 / 测量",
                 Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="width:100%;" }] } : new Div { Style="display:none;" },
             new Div { Class = "tree-scroll", Children = [..tree] }
         ] };

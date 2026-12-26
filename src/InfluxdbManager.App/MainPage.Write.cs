@@ -52,7 +52,7 @@ internal sealed partial class MainPage
             else if(mode==1)text=d.Lines;
         }
         catch(Exception ex) when(ex is ArgumentException or FormatException or OverflowException)
-        {_status.Value="写入参数无效，请核对库、RP、测点、字段类型、Tag 和时间戳。";return;}
+        {_status.Value="写入参数无效，请核对库、RP、测量、字段类型、Tag 和时间戳。";return;}
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
         var provider=Root?.Platform.Files;
         if(mode==2&&_localPicker is null&&provider?.IsSupported!=true){_status.Value="本地文件选择器不可用。";return;}
@@ -138,7 +138,7 @@ internal sealed partial class MainPage
                 ActionButton("write-back","返回对象管理",()=>{if(!_busy.Value){ResetWrite();_writeMode.Value=false;}},enabled),
                 ActionButton("write-stop","停止后续写入",()=>{if(_writing.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}},_writing.Value)
             ]},
-            new Text("写入须验证既有 RP（需要读取元数据）；相同测点/Tag/时间可能覆盖字段。未给时间戳则由服务器决定。"){Class="note"},
+            new Text("写入须验证既有 RP（需要读取元数据）；相同测量/Tag/时间可能覆盖字段。未给时间戳则由服务器决定。"){Class="note"},
             Field("目标保留策略","write-rp",d.Policy,v=>EditWrite(x=>x with{Policy=v}),enabled),
             new Div{Class="row",Children=[..Enum.GetValues<WritePrecision>().Select(p=>(Node)ActionButton("write-precision-"+p,p switch{WritePrecision.Nanoseconds=>"ns 纳秒",WritePrecision.Microseconds=>"μs 微秒",WritePrecision.Milliseconds=>"ms 毫秒",_=>"s 秒"},()=>EditWrite(x=>x with{Precision=p}),enabled,d.Precision==p))]}
         };
@@ -156,7 +156,7 @@ internal sealed partial class MainPage
         }
         items.AddRange([
             new Text("结构化单点"){Class="section"},
-            Field("测点","write-measurement",d.Measurement,v=>EditWrite(x=>x with{Measurement=v}),enabled),
+            Field("测量","write-measurement",d.Measurement,v=>EditWrite(x=>x with{Measurement=v}),enabled),
             Field("Tag 键（可空）","write-tag-key",d.TagKey,v=>EditWrite(x=>x with{TagKey=v}),enabled),
             Field("Tag 值","write-tag-value",d.TagValue,v=>EditWrite(x=>x with{TagValue=v}),enabled),
             Field("Field 键","write-field",d.Field,v=>EditWrite(x=>x with{Field=v}),enabled),

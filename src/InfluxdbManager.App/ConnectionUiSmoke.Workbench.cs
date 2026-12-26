@@ -81,10 +81,10 @@ internal static partial class ConnectionUiSmoke
             Set(root,"name","Layout fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
             Set(root,"database","db");ClickLayout("save");Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Save did not return to manager.");ClickLayout("open-query");
-            WaitLayout("测点列表：2 项");ClickLayout("measurement-m");
+            WaitLayout("测量列表：2 项");ClickLayout("measurement-m");
             ObjectClick(root,"measurement-m","FieldKeys");Frame();WaitLayout("字段：1 项");
             Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("integer"),"Fields did not display in result pane.");ClickLayout("metadata-back");
-            Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("流式查询完成：1 批 / 1 行");
+            Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("查询完成：1 个结果集 / 1 行");
             CheckLayout(1280,800);
             Require(Find(root.RootElement,"result-0-0").TextContent.Contains("2026-12-26T00:00:00.123456789Z"),"Rendered precise time lost.");
             var before=Bounds("object-explorer").Width;var top=Bounds("editor-pane").Height;

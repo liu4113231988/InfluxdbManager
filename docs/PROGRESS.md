@@ -143,4 +143,11 @@
 
 - 主菜单下拉项统一左对齐内容容器，保留快捷键、可用状态和原生菜单交互；新增实际 Headless UIHost 布局回归。
 - 连接配置 v2 兼容读取 v1。保存使用 Windows DPAPI CurrentUser 加密密码/Token，原子写入配置；HTTP 认证仅保留用户对该身份和服务地址的明确许可；归档不含密钥或许可，复制不复制密钥，更换地址/用户名/认证方式清除旧输入。编辑遮蔽，取消恢复旧密码；无法解密需重新输入，不静默覆盖。密码变化关闭旧会话；重启回归使用合成凭据与回环 HTTP。
-- Windows 真机/真实库待用户复测；不正式发版。云端 .NET 10 锁定 restore、Release（0 warning / 0 error）、Core 全量 smoke、应用 --self-test 已通过：七组真实下拉菜单文字位置对齐、保存/取消/更新密码、重启后新密码直接认证、Token/身份绑定/旧 v1 兼容及无密钥导出。非 Windows 使用测试专用 AES-GCM 凭据 fixture，实际 Windows DPAPI 及 Native AOT 由 Windows CI 单独验证，结果待记录。
+- Windows 真机/真实库待用户复测；不正式发版。云端 .NET 10 锁定 restore、Release（0 warning / 0 error）、Core 全量 smoke、应用 --self-test 已通过：七组真实下拉菜单文字位置对齐、保存/取消/更新密码、重启后新密码直接认证、Token/身份绑定/旧 v1 兼容及无密钥导出。非 Windows 使用测试专用 AES-GCM 凭据 fixture，实际 Windows DPAPI 及 Native AOT 已由 [CI #51951003565](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951003565) 的 windows-x64 job 完整通过；独立 grid-probe job 因新依赖传递 lockfile 未更新报 NU1004，下一轮已重新生成该项目锁文件。
+
+
+### 2026-12-26 用户实测反馈：Measurement 术语及 20000 行结果展示
+
+- 查询上下文使用 Measurement，其他菜单、树、状态、管理及补全统一使用“测量”，不将 measurement 误称为单个测点。
+- 普通执行、全部执行和 Ctrl+Enter/Ctrl+Shift+Enter 默认完整流式读取到临时磁盘缓存，显式快速预览仍有上限。以语句编号、Measurement、完整无序 Tag 集合、有序列名（重复列别名按位置保留）为逻辑结果集，传输分块不再各自生成标签；最多 10 万页 / 512 MiB 单结果 / 1 GiB 进程缓存，身份元数据另限 16 Mi 字符。显示结果集总行数，按逻辑组页码跳转、行号连续，跨页行窗口导航不重复查询；缓存导出保持全量原值，选中行按内部物理页及行定位。超限、失败或取消保留旧完整缓存，不宣称部分结果完整。
+- .NET 10 Release 应用构建、Core+UI --self-test 通过，回环服务正常执行 LIMIT 20000，实际读取 100 个 200 行分块，仅呈现 1 个逻辑结果集；第 100 页包含全局第 19801–20000 行，跨页前后翻阅不重查 SQL；多语句/不同 Tag/不同列序身份隔离和跨页选择导出仍通过。锁定 restore（包括独立 GridProbe）与 Release solution 构建 0 warning/0 error，Core smoke、应用 --self-test、独立 GridProbe 百万行有界分页均通过。Windows CI、用户真机和实际数据库性能验收待补。

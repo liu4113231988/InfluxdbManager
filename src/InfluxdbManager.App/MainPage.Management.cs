@@ -36,7 +36,7 @@ internal sealed partial class MainPage
         CloseMetadataView();
         ResetManagement();
         _managementMode.Value = true;
-        _status.Value = "选择明确的数据库、保留策略或测点；先检查命令，再执行。";
+        _status.Value = "选择明确的数据库、保留策略或测量；先检查命令，再执行。";
     }
 
     private void EditManagement(Func<ManagementDraft, ManagementDraft> edit)
@@ -74,7 +74,7 @@ internal sealed partial class MainPage
                 throw new ArgumentException("目标库已变更。");
             _pendingManagement.Value = new(session, command,returnToQuery);
             _status.Value = command.IsBackfill ? "回填会写入目标 RP，相同时间/标签/字段可能覆盖已有值；请核对完整时间范围。" :
-                command.CqOperation==1 ? "连续查询创建后会周期性写入目标测点，相同时间/标签/字段可能覆盖已有值，请核对目标。" :
+                command.CqOperation==1 ? "连续查询创建后会周期性写入目标测量，相同时间/标签/字段可能覆盖已有值，请核对目标。" :
                 command.CqOperation==2 ? "删除 CQ 调度，不删除已生成的目标数据。" :
                 command.Selection is not null ? "将跨 RP 删除所有满足 AND 标签条件的 Series，请核对条件。" :
                 command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
@@ -225,7 +225,7 @@ internal sealed partial class MainPage
                 ActionButton("manage-write","数据写入 / LP 导入",OpenWrite,enabled&&dbSelected),
                 ActionButton("manage-reload-dbs", "刷新数据库", () => StartQuery(QueryAction.Databases), enabled),
                 ActionButton("manage-reload-rps", "刷新保留策略", () => StartQuery(QueryAction.Retention), enabled && dbSelected),
-                ActionButton("manage-reload-measurements", "刷新测点", () => LoadMeasurementPage(0), enabled && dbSelected)
+                ActionButton("manage-reload-measurements", "刷新测量", () => LoadMeasurementPage(0), enabled && dbSelected)
             ] },
             new Div { Class = "status", Children = [new Text(_status.Value)] },
             new Text("数据库") { Class = "section" },
@@ -260,11 +260,11 @@ internal sealed partial class MainPage
                 ActionButton("manage-alter-rp", "修改策略", () => PrepareManagement(() => ManagementCommand.AlterRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && existingPolicy),
                 ActionButton("manage-drop-rp", "删除策略", () => PrepareManagement(() => ManagementCommand.DropRetentionPolicy(db,d.Policy)), enabled && dbSelected && existingPolicy)
             ] },
-            new Text("测点与序列（数据库级、跨保留策略，删除不可撤销）") { Class = "section" },
-            new Text("已选测点：" + (actualMeasurement ? _measurement.Value : "请从左侧测点列表明确选择")) { Class = "note" },
+            new Text("测量与序列（数据库级、跨保留策略，删除不可撤销）") { Class = "section" },
+            new Text("已选测量：" + (actualMeasurement ? _measurement.Value : "请从左侧测量列表明确选择")) { Class = "note" },
             new Div { Class = "row", Children = [
-                ActionButton("manage-drop-measurement", "删除测点", () => PrepareManagement(() => ManagementCommand.DropMeasurement(db,_measurement.Value)), enabled && dbSelected && actualMeasurement),
-                ActionButton("manage-drop-series", "删除该测点全部 Series", () => PrepareManagement(() => ManagementCommand.DropMeasurementSeries(db,_measurement.Value)), enabled && dbSelected && actualMeasurement)
+                ActionButton("manage-drop-measurement", "删除测量", () => PrepareManagement(() => ManagementCommand.DropMeasurement(db,_measurement.Value)), enabled && dbSelected && actualMeasurement),
+                ActionButton("manage-drop-series", "删除该测量全部 Series", () => PrepareManagement(() => ManagementCommand.DropMeasurementSeries(db,_measurement.Value)), enabled && dbSelected && actualMeasurement)
             ] }
         ]);
         return new Div { Class = "panel", Children = [..nodes] };

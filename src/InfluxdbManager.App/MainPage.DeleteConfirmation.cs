@@ -42,10 +42,10 @@ internal sealed partial class MainPage
         {
             var c=p.Command;
             string scope=c.Selection is not null?"跨保留策略删除所有满足条件的 Series，而不是仅删除当前页。":
-                c.Sql.StartsWith("DROP SERIES ",StringComparison.Ordinal)?"删除该测点跨保留策略的全部 Series 及其数据。":
+                c.Sql.StartsWith("DROP SERIES ",StringComparison.Ordinal)?"删除该测量跨保留策略的全部 Series 及其数据。":
                 c.Sql.StartsWith("DROP CONTINUOUS QUERY ",StringComparison.Ordinal)?"删除连续查询调度；已生成的数据不会随调度删除。":
-                c.Sql.StartsWith("DROP DATABASE ",StringComparison.Ordinal)?"永久删除整个数据库，包括其全部保留策略、测点及数据，无法撤销。":
-                c.Sql.StartsWith("DROP MEASUREMENT ",StringComparison.Ordinal)?"删除该测点及跨保留策略的数据，无法撤销。":
+                c.Sql.StartsWith("DROP DATABASE ",StringComparison.Ordinal)?"永久删除整个数据库，包括其全部保留策略、测量及数据，无法撤销。":
+                c.Sql.StartsWith("DROP MEASUREMENT ",StringComparison.Ordinal)?"删除该测量及跨保留策略的数据，无法撤销。":
                 c.Sql.StartsWith("DROP RETENTION POLICY ",StringComparison.Ordinal)?"删除该保留策略及其保存的数据，无法撤销。":
                 "删除对象及其数据（如适用），此操作不能撤销。";
             return ConfirmDeleteDialog("确认删除数据库对象","delete-object-dialog","manage-cancel","manage-confirm",

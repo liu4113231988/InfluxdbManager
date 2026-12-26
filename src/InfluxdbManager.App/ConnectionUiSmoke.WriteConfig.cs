@@ -34,7 +34,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"config-back");Click(root,"new");Set(root,"name","write fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/lp");Click(root,"open-query");
             WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");Click(root,"manage-objects");Click(root,"manage-write");
+            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");Click(root,"manage-objects");Click(root,"manage-write");
             Set(root,"write-measurement","point");Set(root,"write-value","9007199254740993");Click(root,"write-type-Integer");
             Click(root,"write-point-preview");WaitFor(root,dispatcher,timeout.Token,"预览验证通过：1 个点");
             Require(writes.IsEmpty&&root.RootElement.TextContent.Contains("9007199254740993i"),"Preview sent or changed Int64.");

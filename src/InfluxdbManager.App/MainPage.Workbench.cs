@@ -48,7 +48,7 @@ internal sealed partial class MainPage
                 MenuAction("menu-return-query", "查询工作台", () => { if (idle) ResetManagement(); }, idle && _managementMode.Value),
                 MenuAction("menu-run-current", "执行当前 / 选中    Ctrl+Enter", () => StartStreamQuery(true), idle && query),
                 MenuAction("menu-run-all", "执行全部    Ctrl+Shift+Enter", StartStreamQuery, idle && query),
-                MenuAction("menu-complete-query", "完整读取到磁盘", StartDiskQuery, idle && query),
+                MenuAction("menu-complete-query", "快速预览（有上限）", StartPreviewQuery, idle && query),
                 MenuAction("menu-cancel-query", "停止当前查询", CancelQuery, query && _busy.Value && !_mutating.Value)),
             Menu("menu-database", "数据库", active,
                 MenuAction("menu-refresh-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), idle),

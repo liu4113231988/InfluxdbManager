@@ -18,12 +18,12 @@
 
 ## 稳定版本仍需完成
 - SQL 编辑器基础增强已完成：原生内联着色、上下文补全、快捷键、格式化/注释/搜索替换、撤销重做、会话历史、有界只读多语句、选中行原始 CSV/JSON、当前批排序与精确时间显示。仍需复杂语法/任意写 SQL、同步滚动行号栏、持久历史、复杂 CQ、Series 精确完整 key 等边界增强。
-- MiniInflux 450 grouped rows + 第二只读语句完整磁盘/JSON/CSV 导出与选择回归已通过；任务取消及超大文件压力、真实桌面 GPU/DPI/RDP/IME、长期运行与同机旧版性能对比。百万行磁盘分页是合成试验，不是旧版对比的实测。
+- MiniInflux 450 grouped rows + 第二只读语句完整磁盘/JSON/CSV 导出与选择回归已通过；任务取消及超大文件压力、真实桌面 GPU/DPI/RDP/IME、长期运行与同机旧版性能对比。新增普通执行 20000 行/100 个 HTTP 分块仅呈现一个逻辑结果集，末页和跨页连续行号回归；百万行磁盘分页是合成试验，不是旧版对比的实测。
 - 连接密码/Token 使用 Windows 当前用户 DPAPI 加密保存；编辑时遮蔽，重启可直接连接。归档不携带密钥，复制或换 Windows 用户/电脑须重新输入；仍需用户真机验证。不要将生产数据/认证信息带入测试或导出配置。
 
 实际 Windows 用户验收请按 [WINDOWS_TEST_GUIDE](WINDOWS_TEST_GUIDE.md) 执行。上一轮 [e716bd1 功能候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 已通过 Windows CI/原生自检，内层 ZIP 7,597,508 字节，SHA256 `c263369375cf724f8706affb03de49730f90806a9262b8b8aa1f5083d3dc5b30`（历史包）。根据用户真机反馈重构经典数据库工作台，[新布局候选 CI #51933149543](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543) 全绿，推荐下载 [新 Windows x64 Native AOT 候选包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543/artifacts/17905973249)（非正式 Release）。内层 ZIP 7,713,711 字节，SHA256 `a60b60f046ced8b3bcce4eed02af0d9420f5cb884c20f301e49f13a95e8025d4`，校验完整；无 PDB，附 Windows 测试指南。
 
-- 新布局：顶部下拉菜单、左侧可收合连接/数据库/测点、右上查询编辑器和右下结果集、双向可拖分割、底部状态栏。已通过实际框架软件布局、窄窗、浅/深色绘制和拖动回归；待用户真实 Windows/DPI/IME 验收。
+- 新布局：顶部下拉菜单、左侧可收合连接/数据库/测量、右上查询编辑器和右下结果集、双向可拖分割、底部状态栏。已通过实际框架软件布局、窄窗、浅/深色绘制和拖动回归；待用户真实 Windows/DPI/IME 验收。
 
 - 对照旧版实际截图的新连接（管理列表/设置）模态窗口、主机端口 SSL/完整 URL、独立 Ping/Test、原生图标工具栏与自动只读对象加载已完成；[Windows CI #51945210516](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516) 全部通过，推荐 [02414ce Windows x64 Native AOT 测试包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516/artifacts/17911321562)，内层 ZIP 7,752,226 字节，SHA256 `bcd8f5573690aedf0a64daed1b2b125e1aa4622d88403bebe78d2b3ac06ebb0a`，独立验证完整、无 PDB。非正式 Release，须继续用户桌面验收。
 

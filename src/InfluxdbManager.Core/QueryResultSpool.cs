@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace InfluxdbManager.Core;
 
-/// <summary>Two private delete-on-close files, fixed-size on-disk index, no in-memory index proportional to total pages.
+/// <summary>Two private delete-on-close files, fixed-size on-disk data index and bounded logical result metadata; no in-memory rows.
 /// Single producer; sealed results may be read concurrently through a serialized random-access reader.</summary>
 public sealed class QueryResultSpool : IDisposable
 {
@@ -20,6 +20,7 @@ public sealed class QueryResultSpool : IDisposable
     private bool _complete, _faulted;
     private int _disposed;
 
+    public ResultSetIndex ResultSets { get; } = new();
     public int PageCount { get; private set; }
     public long RowCount { get; private set; }
     public long Bytes => _reserved;
@@ -66,6 +67,7 @@ public sealed class QueryResultSpool : IDisposable
             BinaryPrimitives.WriteInt32LittleEndian(index.AsSpan(8), (int)memory.Length);
             BinaryPrimitives.WriteInt32LittleEndian(index.AsSpan(12), chunk.Page.RowCount);
             await _index.WriteAsync(index, token).ConfigureAwait(false);
+            ResultSets.Add(chunk);
             PageCount++;
             RowCount += chunk.Page.RowCount;
         }

@@ -86,7 +86,7 @@ internal sealed partial class MainPage
                 };
             });
         }
-        catch(ArgumentException){_status.Value="请选择测点并填写完整标签键和值；暂仅支持无歧义的字面值等号条件。";}
+        catch(ArgumentException){_status.Value="请选择测量并填写完整标签键和值；暂仅支持无歧义的字面值等号条件。";}
     }
 
     private void LoadDatabaseSeries(int offset)
@@ -193,10 +193,10 @@ internal sealed partial class MainPage
         var f=_filterDraft.Value;var d=_rollupDraft.Value;
         var items=new List<Node>{
             new Text("Series、连续查询与历史回填"){Class="section"},
-            new Text("当前库："+_queryDatabase.Value+" · 当前测点："+_measurement.Value){Class="note"},
+            new Text("当前库："+_queryDatabase.Value+" · 当前测量："+_measurement.Value){Class="note"},
             new Div{Class="row",Children=[
                 ActionButton("advanced-back","返回数据库管理",()=>{if(!_busy.Value)_advancedMode.Value=false;},enabled),
-                ActionButton("advanced-measurements","刷新测点",()=>LoadMeasurementPage(0),enabled&&dbSelected)
+                ActionButton("advanced-measurements","刷新测量",()=>LoadMeasurementPage(0),enabled&&dbSelected)
             ]},
             new Div{Class="status",Children=[new Text(_status.Value)]},
             new Text("Series 分页与标签等号筛选"){Class="section"},
@@ -237,13 +237,13 @@ internal sealed partial class MainPage
         int rollupStart=items.Count;
         items.AddRange([
             new Text("聚合定义（CQ 与回填共用）"){Class="section"},
-            new Text("同库、明确源/目标 RP；保留全部 Tags。目标测点必须与源不同，避免循环写入。"){Class="note"},
+            new Text("同库、明确源/目标 RP；保留全部 Tags。目标测量必须与源不同，避免循环写入。"){Class="note"},
             Field("源保留策略","rollup-source-rp",d.SourceRp,v=>EditRollup(x=>x with{SourceRp=v}),enabled&&dbSelected),
-            Field("源测点","rollup-source",d.Source,v=>EditRollup(x=>x with{Source=v}),enabled&&dbSelected),
-            ActionButton("rollup-use-measurement","采用左侧测点",()=>EditRollup(x=>x with{Source=_measurement.Value}),enabled&&measurement),
+            Field("源测量","rollup-source",d.Source,v=>EditRollup(x=>x with{Source=v}),enabled&&dbSelected),
+            ActionButton("rollup-use-measurement","采用左侧测量",()=>EditRollup(x=>x with{Source=_measurement.Value}),enabled&&measurement),
             Field("源 Field","rollup-field",d.Field,v=>EditRollup(x=>x with{Field=v}),enabled&&dbSelected),
             Field("目标保留策略","rollup-target-rp",d.TargetRp,v=>EditRollup(x=>x with{TargetRp=v}),enabled&&dbSelected),
-            Field("目标测点","rollup-target",d.Target,v=>EditRollup(x=>x with{Target=v}),enabled&&dbSelected),
+            Field("目标测量","rollup-target",d.Target,v=>EditRollup(x=>x with{Target=v}),enabled&&dbSelected),
             Field("目标 Field 名称","rollup-output",d.OutputField,v=>EditRollup(x=>x with{OutputField=v}),enabled&&dbSelected),
             Field("聚合时间桶（秒）","rollup-bucket",d.Bucket,v=>EditRollup(x=>x with{Bucket=v}),enabled&&dbSelected),
             new Div{Class="row",Children=[..Enum.GetValues<RollupAggregate>().Select(a=>(Node)ActionButton("rollup-agg-"+a,a.ToString(),()=>EditRollup(x=>x with{Aggregate=a}),enabled&&dbSelected,d.Aggregate==a))]},

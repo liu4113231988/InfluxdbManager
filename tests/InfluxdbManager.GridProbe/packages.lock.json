@@ -189,8 +189,16 @@
         "resolved": "0.3.24",
         "contentHash": "1o9XDhMkjlGk+lNFZ19oCxZkmDW0KKtiEu4/WYL+8+1EEHsmcDYWq72e42VF12cJUVaCs1fGE8Cx5zrQ454J+w=="
       },
+      "System.Security.Cryptography.ProtectedData": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "OQ//5KAkMYVd4qboo5sUKfYZW+BDprAgx7wzLNBkNXB1+hmh8u0GIglDwakZ2rEDUHpczbIipqlIfNscAPV2tw=="
+      },
       "influxdbmanager.core": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "System.Security.Cryptography.ProtectedData": "[10.0.16, 10.0.16]"
+        }
       }
     }
   }

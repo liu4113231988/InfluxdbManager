@@ -297,7 +297,7 @@ internal sealed partial class MainPage
             ActionButton("server-stats","读取统计",()=>LoadReport(ServerReportKind.Statistics),enabled),
             ActionButton("server-running","刷新运行查询",LoadRunning,enabled)
         ]});
-        nodes.Add(Field("统计模块（如 runtime、database；MiniInflux 可用 indexes/测点）","server-stats-module",_statsModule.Value,v=>_statsModule.Value=v,enabled));
+        nodes.Add(Field("统计模块（如 runtime、database；MiniInflux 可用 indexes/测量）","server-stats-module",_statsModule.Value,v=>_statsModule.Value=v,enabled));
         nodes.Add(ActionButton("server-target-stats","按模块读取统计",LoadTargetStats,enabled));
         var reports=_serverReport.Value;
         if(reports.Count>0&&_reportIndex.Value<reports.Count)

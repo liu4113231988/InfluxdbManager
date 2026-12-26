@@ -182,7 +182,7 @@ public static class InfluxQlEditor
             foreach(var n in names.Take(500))
             {if(string.IsNullOrEmpty(n)||n.Length>256||n.Any(char.IsControl))continue;candidates.Add((n,kind,insert(n)));}
         }
-        if(previous=="FROM") Add(measurements,"测点",n=>InfluxHttpClient.QuoteIdentifier(n));
+        if(previous=="FROM") Add(measurements,"测量",n=>InfluxHttpClient.QuoteIdentifier(n));
         else
         {
             int statementStart=lastSemi>=0?tokens.Where(t=>t.End<=a&&t.Kind==EditorTokenKind.Punctuation&&text[t.Start]==';').Last().End:0;
