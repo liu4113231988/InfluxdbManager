@@ -78,6 +78,10 @@ internal static partial class ConnectionUiSmoke
             Require(form.X>=0&&form.X+form.Width<=920&&save.Y+save.Height<=660,"Connection dialog clipped in narrow window.");
             window.Resize(new Size(1280,800),1);Frame();
             Require(FindOrNull(root.RootElement,"host") is not null&&FindOrNull(root.RootElement,"port") is not null,"Host/port editor missing.");
+            var hostField=Find(root.RootElement,"host");
+            Require(hostField.Focus(),"Text input focus failed.");Frame();
+            var shell=hostField;while(!shell.Classes.Contains("aw-textbox")&&shell.Parent is {} parent)shell=parent;
+            Require(shell.Classes.Contains("aw-textbox")&&shell.ComputedStyle is {} lightStyle&&(lightStyle.OutlineWidth<=1||lightStyle.OutlineStyle==AwAUI.Css.Values.CssLineStyle.None),"Text box still has the bright 2px focus outline: "+shell.ComputedStyle?.OutlineWidth+" "+shell.ComputedStyle?.OutlineStyle);
             Set(root,"name","Layout fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
             Set(root,"database","db");ClickLayout("save");Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Save did not return to manager.");ClickLayout("open-query");
@@ -105,6 +109,9 @@ internal static partial class ConnectionUiSmoke
             ClickLayout(session);Require(FindOrNull(root.RootElement,"db-db") is not null && FindOrNull(root.RootElement,"result-0-1") is not null,"Session expansion lost state.");
             window.Resize(new Size(920,660),1);CheckLayout(920,660);
             FluentTheme.SetVariant(root,FluentThemeVariant.Dark);Frame();CheckLayout(920,660);
+            var darkField=Find(root.RootElement,"tree-filter");Require(darkField.Focus(),"Dark text input focus failed.");Frame();
+            var darkShell=darkField;while(!darkShell.Classes.Contains("aw-textbox")&&darkShell.Parent is {} darkParent)darkShell=darkParent;
+            Require(darkShell.Classes.Contains("aw-textbox")&&darkShell.ComputedStyle is {} darkStyle&&(darkStyle.OutlineWidth<=1||darkStyle.OutlineStyle==AwAUI.Css.Values.CssLineStyle.None),"Dark text box still has a bright focus outline: "+darkShell.ComputedStyle?.OutlineWidth+" "+darkShell.ComputedStyle?.OutlineStyle);
             window.Resize(new Size(1600,900),1);CheckLayout(1600,900);
             // Real menu trigger → semantic menu item → back, without mutating saved query.
             foreach(var menuId in new[]{"menu-file","menu-connection","menu-edit","menu-query","menu-database","menu-tools","menu-help"})

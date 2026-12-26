@@ -7,11 +7,11 @@ internal sealed partial class MainPage
 {
     private readonly State<bool> _showFullValue=new(false);
     private int CurrentBatch=>_active.Value?.Cache is not null?_diskIndex.Value:_streamPages.Value.Count>0?_streamIndex.Value:0;
-    private bool IsRowSelected(int row)=>_active.Value?.SelectedRows.Contains(new(CurrentBatch,row))==true;
-    private void ToggleResultRow(int row)
+    private bool IsRowSelected(int batch,int row)=>_active.Value?.SelectedRows.Contains(new(batch,row))==true;
+    private void ToggleResultRow(int batch,int row)
     {
-        if(_busy.Value||_active.Value is not{} session||_result.Value is not{} page||row<0||row>=page.RowCount)return;
-        var key=new ResultRowRef(CurrentBatch,row);
+        if(_busy.Value||_active.Value is not{} session||GetResultPage(batch) is not{} page||row<0||row>=page.RowCount)return;
+        var key=new ResultRowRef(batch,row);
         if(!session.SelectedRows.Remove(key))
         {
             if(session.SelectedRows.Count>=10000){_status.Value="最多选择 10000 行，完整导出不受此限制。";return;}
@@ -108,7 +108,7 @@ internal sealed partial class MainPage
         };
         if(_showFullValue.Value&&page is not null&&_cell.Value is{} cell)
         {
-            var v=page.GetValue(cell.Row,cell.Col);
+            var v=cell.Value;
             string raw=v.Kind==ResultValueKind.Missing?"(缺失)":v.Kind==ResultValueKind.Null?"NULL":v.Value??"";
             if(raw.Length>128*1024)raw=raw[..(128*1024)]+"…（原值可复制/导出）";
             items.Add(new TextArea{Id="result-full-value",AriaLabel="完整值预览",Value=raw,ReadOnly=true,Style="height:80px;width:100%;flex-shrink:0;"});

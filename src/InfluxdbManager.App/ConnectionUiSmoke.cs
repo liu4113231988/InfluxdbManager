@@ -262,9 +262,12 @@ internal static partial class ConnectionUiSmoke
             WaitFor(root, dispatcher, timeout.Token, "结果集 1 / 1 · 20 行 · 第 1 / 1 页");
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Last disk page missing.");
             var active = SessionIds(root).Single();
+            var duration=Find(root.RootElement,"query-duration").TextContent;
+            Require(duration.Contains("耗时"),"Query elapsed not displayed.");
             Click(root, "back");
             Click(root,"manager-close");
             Require(Find(root.RootElement, "result-0-0").TextContent.Contains("cache19"), "Disk result lost on switch.");
+            Require(Find(root.RootElement,"query-duration").TextContent==duration,"Query elapsed not retained across connection dialog.");
             Click(root, "export-json");
             WaitFor(root, dispatcher, timeout.Token, "导出完成：20 批 / 20 行");
             using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir, "export.json"))))

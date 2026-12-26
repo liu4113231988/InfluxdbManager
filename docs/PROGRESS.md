@@ -157,4 +157,11 @@
 - 原创数据库 + 时序波形图标，SVG 源、16/24/32/48/64/128/256 ICO 与 256px PNG；EXE ApplicationIcon 和 AwAUI WindowOptions.Icon 共用设计，嵌入资源，无额外运行时依赖。
 - 主菜单仅隐藏顶层下拉箭头，右键及普通下拉菜单功能保留；清理对象树“右键操作”、重复提示、连接列表/编辑器冗余文案，保留真实状态、错误、认证安全与数据风险说明。
 - 设置移除“查询结果每组行数”，旧 v1 配置字段兼容读取但不再控制界面。每页记录数改至查询结果区，默认 200，可选 100–100000。逻辑页独立于 200 行 HTTP 传输块；二分查询实际组内偏移，跳页或直接跳行只读相应磁盘缓存。UI 始终最多 25 行×6 列，按需读取；本页全选按逻辑范围且 10000 行上限，排序限定已加载块和逻辑页交集，不越界。保留跨页选择、完整导出、分页连续编号、失败保留原缓存及不重查。
-- 云电脑合成回环 SELECT LIMIT 100000，3 列、500 个传输分块，实际 HeadlessPlatform/SoftwareRenderBackend UIHost（含渲染帧）：两次完整读取约 595.7 / 664.3 ms，10 次随机跳行中位 56.7 / 37.0 ms、最大 107.6 / 53.3 ms，GC 后托管内存增量约 1.19 / 1.15 MB，磁盘缓存约 5.35 MB；始终最多 25 可见行、仅 1 次 SQL。用户真实库宽列/长值、数据库执行、网络、磁盘、Windows DPI/硬件等可能影响速度；不承诺十万行所有场景无卡顿。最窄 920×660 布局通过。Release 构建 0 warning / 0 error 与全量 App --self-test 通过；锁定 restore（含独立 GridProbe）、Release solution 0 warning/0 error、Core smoke、App --self-test、独立 GridProbe 百万行有界页回归均已通过；Windows Native AOT 和包内图标待验证。
+- 云电脑合成回环 SELECT LIMIT 100000，3 列、500 个传输分块，实际 HeadlessPlatform/SoftwareRenderBackend UIHost（含渲染帧）：两次完整读取约 595.7 / 664.3 ms，10 次随机跳行中位 56.7 / 37.0 ms、最大 107.6 / 53.3 ms，GC 后托管内存增量约 1.19 / 1.15 MB，磁盘缓存约 5.35 MB；始终最多 25 可见行、仅 1 次 SQL。用户真实库宽列/长值、数据库执行、网络、磁盘、Windows DPI/硬件等可能影响速度；不承诺十万行所有场景无卡顿。最窄 920×660 布局通过。Release 构建 0 warning / 0 error 与全量 App --self-test 通过；锁定 restore（含独立 GridProbe）、Release solution 0 warning/0 error、Core smoke、App --self-test、独立 GridProbe 百万行有界页回归均已通过；[Windows CI #51960214953](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51960214953) 的代码 812bdf9 两条 job 全通过；独立下载 artifact 核对 SHA256 和 PE 资源，AMD64 EXE 含 7 个 RT_ICON（16 至 256）和 RT_GROUP_ICON。未交付该中间包，下一轮合并虚拟列表、耗时与焦点修复后交用户。
+
+### 2026-12-26 用户追加：查询耗时、真正虚拟列表、柔和文本框焦点
+
+- 查询结果标题旁显示完整查询耗时（从发起到获取/缓存结果可用），绑定该结果/会话；滚动、翻页、切回连接保留，取消/失败的完整读取不覆盖旧缓存的耗时。
+- 原真实滚动仅局限当前行窗口，现采用整个逻辑页虚拟垂直滚动范围、固定列头、真实 AwAUI ScrollController 与按需读磁盘相邻分块。普通屏幕保持最多 25 行 × 6 列；随大屏视口微量扩展，硬限 128 行，解码相邻块限制 8 Mi 字符/15 万单元（单块受 Core 原上限），连续滚轮、原生滚动条定位、快速拖动合并最后目标、跨块选择及原始值复制均不重查 SQL。完整页仍可选 100000 条，不创建 100000 行 UI 控件。
+- 输入框去掉 Fluent 2px 高亮蓝色外轮廓，使用主题中性底边聚焦；浅色和深色的真实聚焦回归检查，无效输入保留错误色，按钮/菜单等键盘焦点保持。
+- 合成回环 100000 行、3 列、500 HTTP 块：实际 SoftwareRenderBackend UIHost，真实滚轮事件和 ScrollController 拖到末尾、快速连续目标、跨 200 行边界同时显示正确行，表头固定，窄窗保持结果区。最近两次：虚拟滚动范围约 2,799,800 px，跨块 42.4 / 39.5 ms、末尾 41.2 / 39.1 ms，完整读取至界面 508.3 / 535.1 ms（标题显示 451 / 483 ms），10 次随机行跳转中位 45.0 / 48.2 ms、最大 68.6 / 75.6 ms，GC 后托管内存增量约 1.28 / 1.14 MB，磁盘缓存 5.35 MB；可见行数 ≤25、只查询一次。合成软件渲染与真实服务器/Windows 显卡/DPI 场景不同，未把测试结论宣传为绝对无卡顿。锁定还原、Release solution 0 warning/0 error、Core smoke、全量 App --self-test、独立 GridProbe 100 万行有界页均通过；Windows CI 待记录。
