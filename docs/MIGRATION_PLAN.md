@@ -26,7 +26,8 @@
   - [x] P1-02a 只读 Ping/SHOW DATABASES 最小客户端；实际回环 HTTP 与模拟协议异常已验证（非真实数据库）；Basic 认证默认仅 HTTPS、HTTP 明确 opt-in、禁止重定向、连接隔离、2 MiB 元数据上限和请求超时/取消。
   - [x] P1-02b1 指定库只读 SHOW MEASUREMENTS LIMIT 1 验证、禁止跨库枚举；真实 InfluxDB 1.12.3 临时库管理员/受限 reader/错误密码通过。
   - [x] P1-02b2a 固定只读 SHOW DATABASES、RP、MEASUREMENT 分页、FIELD KEY/TYPE、TAG KEY/VALUE、SERIES 请求，分库限定、转义、响应有界；真实 InfluxDB 1.12.3 验证通过。
-  - [ ] P1-02b2b 通用查询/POST、状态码细分、受控错误文本、真实 TLS 和 MiniInflux 实例测试。已完成有界只读 GET 查询及 chunked 流式响应，POST 修改语句尚未开放。
+  - [ ] P1-02b2b 通用查询/POST、状态码细分、受控错误文本、真实 TLS 和 MiniInflux 实例测试。已完成有界只读 GET、chunked 及工厂型管理 POST；通用写 SQL 仍未开放。
+  - [x] P1-02b2c 显式 MiniInflux 后端/Bearer Token 配置（仅当前会话密钥，默认 HTTPS）、双后端管理协议及权限拒绝真实回归。
 - [ ] P1-03 旧连接及配置导入/导出（当前新配置已支持版本化 JSON、原子替换、修订号防止覆盖、损坏保留，密码未持久化）：版本识别、中文、重复项、原子保存/损坏恢复、独立凭据保护、密码不随默认导出；禁止覆盖源配置。
 - [ ] P1-04 目标库限定、权限不足友好显示、并发与迟到响应处理；InfluxDB 1.12.3 和 MiniInflux 实例验证。
 
@@ -58,9 +59,11 @@
 - [ ] P3-07 趋势图增强：按 field/tag 选择曲线、时间范围、缩放、降采样、保留极值、空值断点；图表不得全量上 UI。
 
 ## P4 管理功能等价
-- [ ] P4-01 数据库创建、删除、刷新；删除需明确目标确认。
+- [x] P4-01 数据库创建、删除、刷新；独立管理面板，删除要求已选库及完整名称确认；限定库禁止创建/删除。
 - [ ] P4-02 Measurement 查询、删除；Series 列表、过滤、删除；Tag Key/Value、Field Key/类型；标识符和正则转义测试。
-- [ ] P4-03 Retention Policy 查看、创建、修改、删除、默认项，校验 duration/shard duration/replication；修复旧 ALTER 中 db/policy 顺序和错误检查缺陷。
+  - [x] P4-02a 明确测点删除、明确测点全部 Series 删除（两后端、跨 RP）；限制歧义目标，清理旧结果。
+  - [ ] P4-02b 服务器端筛选、Series 精确标签条件/选中删除、完整分页与库级浏览。
+- [x] P4-03 Retention Policy 查看、创建、修改、删除、默认项，校验 duration/shard duration/replication、确认缩短保留周期风险；双后端兼容差异明确限制。
 - [ ] P4-04 Continuous Query 列表、DDL 查看、创建/删除、Backfill 目标/时间窗/预览；验证跨库/重复执行与错误。
 - [ ] P4-05 用户增删、改密、管理员权限、数据库授权/撤销；仅在服务器支持时开放，保护密码和权限目标。
 - [ ] P4-06 Diagnostics、Stats、SHOW QUERIES/KILL QUERY，展示查询身份、运行时及操作确认；发现服务器不支持则明确禁用，不能误报成功。
@@ -69,7 +72,7 @@
 
 ## P5 全量验收、性能与发布准备
 - [ ] P5-01 客户端协议、解析、转义、错误、取消、资源释放、旧配置和导出回归；确定支持矩阵。
-- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux 具体版本真实集成：按教程运行 CRUD、RP/CQ、用户、查询、导出和能力降级，只用临时库及测试账户。
+- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux v0.11.0 实例集成：已有独立带认证 fixture、库/RP/测点/Series 管理、拒绝权限及精确值/时间戳回归；CQ、用户、全量导出和更多能力待补。
 - [ ] P5-03 Windows 真机 UI 测试：空/慢/异常连接、切换、关闭、中文/DPI/RDP、键盘焦点、Tab、网格和编辑器大文本；默认只读与危险操作确认。
 - [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
 - [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
@@ -80,10 +83,10 @@
 | 旧实现 | 新任务 | 当前 |
 |---|---|---|
 | ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置、会话与分层对象浏览已实现；完整树及真机待完成 |
-| CreateDatabaseDialog、数据库右键命令 | P4-01 | 未迁移 |
-| MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 只读元数据已部分迁移；完整筛选/分页和变更命令待完成 |
+| CreateDatabaseDialog、数据库右键命令 | P4-01 | 已迁移独立管理面板数据库创建/删除/刷新；右键整合后续 |
+| MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 只读元数据已部分迁移；测点及其全部 Series 删除已验证，精确筛选/分页待补 |
 | QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 只读查询、分批结果、完整缓存/CSV/JSON 已实现；完整编辑器、通用管理语句、多标签工作区待完成 |
-| RetentionPolicyControl / RetentionPolicyDialog | P4-03 | 只读 RP 列表已实现；创建/编辑/删除待完成 |
+| RetentionPolicyControl / RetentionPolicyDialog | P4-03 | 列表、创建/编辑/删除、默认策略已双后端验证；不支持的参数降级 |
 | ContinuousQueryControl / CreateContinuousQueryDialog / BackFillDialog | P4-04 | 未迁移 |
 | InfluxDbUsersControl / CreateUserDialog / EditUserDialog / UserPasswordDialog / GrantPrivilegeDialog / EditPrivilegeDialog | P4-05 | 未迁移 |
 | DiagnosticsControl / StatsControl / RunningQueriesControl | P4-06 | 未迁移 |

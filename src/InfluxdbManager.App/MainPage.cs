@@ -8,13 +8,13 @@ using CheckBoxCtl = AwAUI.Controls.CheckBox;
 
 namespace InfluxdbManager.App;
 
-internal sealed class MainPage : Component
+internal sealed partial class MainPage : Component
 {
     private sealed record Draft(string Name = "", string Address = "http://localhost:8086",
-        string Database = "", string User = "", string Password = "", bool AllowHttpAuth = false)
+        string Database = "", string User = "", string Password = "", bool AllowHttpAuth = false, bool UseToken = false, bool MiniInflux = false)
     {
         public ConnectionProfile Profile() => new(Name.Trim(), Address.Trim(),
-            string.IsNullOrWhiteSpace(Database) ? null : Database, string.IsNullOrEmpty(User) ? null : User);
+            string.IsNullOrWhiteSpace(Database) ? null : Database, UseToken || string.IsNullOrEmpty(User) ? null : User, UseToken, MiniInflux);
     }
 
     private readonly ConnectionStore _store;
@@ -116,6 +116,8 @@ internal sealed class MainPage : Component
 
     private void InvalidateRequest()
     {
+        _pendingManagement.Value = null;
+        _confirmManagementText.Value = "";
         _generation++;
         var pending = _request;
         _request = null;
@@ -124,6 +126,7 @@ internal sealed class MainPage : Component
 
     private void ClearTest()
     {
+        ResetManagement();
         InvalidateRequest();
         _busy.Value = false;
         _fileOperation.Value = false;
@@ -161,6 +164,7 @@ internal sealed class MainPage : Component
 
     private void New()
     {
+        if (_mutating.Value) return;
         LeaveWorkspace();
         ClearTest();
         _queryMode.Value = false;
@@ -171,12 +175,13 @@ internal sealed class MainPage : Component
 
     private void Select(SavedConnection entry)
     {
+        if (_mutating.Value) return;
         LeaveWorkspace();
         ClearTest();
         _queryMode.Value = false;
         _selected.Value = entry.Id;
         var p = entry.Profile;
-        _draft.Value = new Draft(p.Name, p.Address, p.Database ?? "", p.UserName ?? "");
+        _draft.Value = new Draft(p.Name, p.Address, p.Database ?? "", p.UserName ?? "", UseToken: p.UseToken, MiniInflux: p.MiniInflux);
         _status.Value = "已选择连接。密码仅用于本次测试，不会写入配置。";
     }
 
@@ -378,6 +383,7 @@ internal sealed class MainPage : Component
 
     private void ActivateSession(WorkspaceSession session)
     {
+        if (_mutating.Value) return;
         if (!_sessions.Value.Contains(session) || ReferenceEquals(_active.Value, session)) return;
         LeaveWorkspace();
         ClearTest();
@@ -396,6 +402,7 @@ internal sealed class MainPage : Component
 
     private void CloseSession(WorkspaceSession session)
     {
+        if (_mutating.Value) return;
         if (!_sessions.Value.Contains(session)) return;
         if (ReferenceEquals(_active.Value, session)) LeaveWorkspace();
         _sessions.Value = _sessions.Value.Where(s => !ReferenceEquals(s, session)).ToArray();
@@ -411,6 +418,7 @@ internal sealed class MainPage : Component
 
     private void BackToConnection()
     {
+        if (_mutating.Value) return;
         LeaveWorkspace();
         _status.Value = "返回连接编辑；查询会话仍保持打开。";
     }
@@ -426,6 +434,7 @@ internal sealed class MainPage : Component
         ResetMeasurementObjects();
         ResetResult(dropCache: true);
         _queryDatabase.Value = database;
+        _managementDraft.Value = new();
         _measurement.Value = "";
         _status.Value = "数据库已切换，旧元数据与结果已清除。";
     }
@@ -437,6 +446,7 @@ internal sealed class MainPage : Component
         ResetResult(dropCache: true);
         ResetMeasurementObjects();
         _measurement.Value = measurement;
+        _pendingManagement.Value = null;
         _status.Value = "测点已切换，旧元数据与结果已清除。";
     }
 
@@ -450,6 +460,7 @@ internal sealed class MainPage : Component
 
     private void CancelQuery()
     {
+        if (_mutating.Value) return;
         InvalidateRequest();
         _busy.Value = false;
         _status.Value = _fileOperation.Value ? "已请求取消；未完成缓存或导出不会替换原有结果。" :
@@ -508,8 +519,8 @@ internal sealed class MainPage : Component
                         names = [scope];
                     }
                     else
-                        names = (await client.ListDatabasesAsync(source.Token).ConfigureAwait(false)).Take(200).ToArray();
-                    status = $"数据库列表：{names.Count} 项（预览最多 200 项）";
+                        names = await client.ListDatabasesAsync(source.Token).ConfigureAwait(false);
+                    status = $"数据库列表：{names.Count} 项（显示前 200 个匹配项，可筛选全部）";
                     break;
                 case QueryAction.Measurements:
                     names = (await client.ListMeasurementsPageAsync(db, measurementOffset, source.Token).ConfigureAwait(false)).Take(200).ToArray();
@@ -954,6 +965,7 @@ internal sealed class MainPage : Component
             : "选择单元格后可复制原始值。";
         return new Div { Class = "panel", Children = [
             new Text("InfluxQL 查询（只读）") { Class = "section" },
+            ActionButton("manage-objects", "数据库与对象管理", OpenManagement, !busy),
             new Text("当前会话：" + _active.Value?.Profile.Name) { Class = "note" },
             new Div { Class = "row", Children = [ActionButton("back", "返回连接管理", BackToConnection), ActionButton("close-session", "关闭当前会话", () => { if (_active.Value is { } session) CloseSession(session); })] },
             Field("数据库", "query-db", _queryDatabase.Value, SetQueryDatabase, !busy && _active.Value?.Profile.Database is null),
@@ -1046,13 +1058,16 @@ internal sealed class MainPage : Component
         items.Add(ActionButton("load-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), !busy));
         items.Add(Field("筛选当前列表", "tree-filter", _treeFilter.Value, v => _treeFilter.Value = v, !busy));
         bool Matches(string value) => string.IsNullOrEmpty(_treeFilter.Value) || value.Contains(_treeFilter.Value, StringComparison.OrdinalIgnoreCase);
-        foreach (var db in _databases.Value.Where(Matches))
+        var matchedDatabases = _databases.Value.Where(Matches).Take(201).ToArray();
+        if (matchedDatabases.Length > 200)
+            items.Add(new Text("仅显示前 200 个匹配数据库，请输入筛选条件以定位其余数据库。") { Class = "note" });
+        foreach (var db in matchedDatabases.Take(200))
             items.Add(ActionButton("db-" + db, "数据库 · " + new ResultValue(ResultValueKind.String, db).DisplayText(60),
                 () => SetQueryDatabase(db), !busy, db == _queryDatabase.Value));
         if (!string.IsNullOrWhiteSpace(_queryDatabase.Value))
         {
             items.Add(new Text("已选库 · " + _queryDatabase.Value) { Class = "section" });
-            items.Add(ActionButton("load-rps", "保留策略（只读）", () => StartQuery(QueryAction.Retention), !busy));
+            items.Add(ActionButton("load-rps", "保留策略", () => StartQuery(QueryAction.Retention), !busy));
             foreach (var policy in ColumnValues(_retention.Value, "name"))
                 items.Add(new Text("  RP · " + new ResultValue(ResultValueKind.String, policy).DisplayText(64)) { Class = "note" });
             items.Add(new Text("测点（数据库级列表；预览使用默认 RP）") { Class = "note" });
@@ -1143,10 +1158,10 @@ internal sealed class MainPage : Component
         }
         if (buttons.Count == 0) buttons.Add(new Text("暂无保存的连接") { Class = "note" });
         var sessions = _sessions.Value.Select(session => (Node)ActionButton("session-" + session.Id.ToString("N"),
-            session.Profile.Name + " · " + session.Id.ToString("N")[..4], () => ActivateSession(session), true,
+            session.Profile.Name + " · " + session.Id.ToString("N")[..4], () => ActivateSession(session), !_mutating.Value,
             ReferenceEquals(_active.Value, session))).ToList();
         if (sessions.Count == 0) sessions.Add(new Text("暂无打开的会话") { Class = "note" });
-        var databases = _databases.Value.Select(x => (Node)new Text(x)).ToList();
+        var databases = _databases.Value.Take(200).Select(x => (Node)new Text(x)).ToList();
         if (databases.Count == 0) databases.Add(new Text("测试通过后在此显示数据库。") { Class = "note" });
         return new Div { Class = "page", Children = [
             new Div { Class = "header", Children = [
@@ -1159,7 +1174,7 @@ internal sealed class MainPage : Component
                     new Div { Class = "database-list", Children = [..sessions] },
                     new Text(_queryMode.Value ? "对象浏览" : "我的连接") { Class = "section" },
                     new Div { Class = "row", Children = [
-                        ActionButton("new", "新建", New, accent: true),
+                        ActionButton("new", "新建", New, !_mutating.Value, accent: true),
                         ActionButton("copy", "复制", Copy, selected && !busy && !_queryMode.Value)
                     ] },
                     _queryMode.Value ? BuildObjectTree() : new Div { Class = "scroll", Children = [.. buttons] },
@@ -1169,13 +1184,19 @@ internal sealed class MainPage : Component
                         ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value && !_queryMode.Value)
                     ] }
                 ] },
-                _queryMode.Value ? BuildQueryPanel() : new Div { Class = "panel", Children = [
+                _queryMode.Value ? (_managementMode.Value ? BuildManagementPanel() : BuildQueryPanel()) : new Div { Class = "panel", Children = [
                     new Text(selected ? "编辑连接" : "新建连接") { Class = "section" },
                     Field("连接名称", "name", d.Name, v => Change(x => x with { Name = v }), !busy),
                     Field("服务地址（含端口或反向代理路径）", "address", d.Address, v => Change(x => x with { Address = v, Password = "", AllowHttpAuth = false }), !busy),
                     Field("指定数据库（可留空）", "database", d.Database, v => Change(x => x with { Database = v }), !busy),
-                    Field("用户名（可留空）", "user", d.User, v => Change(x => x with { User = v, Password = "", AllowHttpAuth = false }), !busy),
-                    Field("密码（仅当前连接编辑会话，不保存）", "password", d.Password, v => Change(x => x with { Password = v }), !busy, true),
+                    new CheckBoxCtl { Id = "mini-backend", IsChecked = d.MiniInflux, IsEnabled = !busy,
+                        IsCheckedChanged = v => Change(x => x with { MiniInflux = v == true }),
+                        Children = [new Text("后端为 MiniInflux（使用兼容管理选项）")] },
+                    new CheckBoxCtl { Id = "token-auth", IsChecked = d.UseToken, IsEnabled = !busy,
+                        IsCheckedChanged = v => Change(x => x with { UseToken = v == true, MiniInflux = v == true || x.MiniInflux, User = "", Password = "", AllowHttpAuth = false }),
+                        Children = [new Text("使用 MiniInflux 命名 Token（Bearer）")] },
+                    Field("用户名（可留空）", "user", d.User, v => Change(x => x with { User = v, Password = "", AllowHttpAuth = false }), !busy && !d.UseToken),
+                    Field(d.UseToken ? "Token（不保存）" : "密码（仅当前连接编辑会话，不保存）", "password", d.Password, v => Change(x => x with { Password = v }), !busy, true),
                     new CheckBoxCtl { Id = "allow-http-auth", IsChecked = d.AllowHttpAuth, IsEnabled = !busy,
                         IsCheckedChanged = v => Change(x => x with { AllowHttpAuth = v == true }),
                         Children = [new Text("明确允许通过 HTTP 发送认证信息（不推荐，仅当前编辑会话）")] },
@@ -1190,7 +1211,7 @@ internal sealed class MainPage : Component
                     new Div { Class = "database-list", Children = [.. databases] }
                 ] }
             ] },
-            new Text("Native AOT · 只读连接验证 · 不修改服务器数据") { Class = "note" }
+            new Text("Native AOT · 默认只读查询 · 管理变更需明确确认") { Class = "note" }
         ] };
     }
 }

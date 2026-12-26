@@ -8,20 +8,20 @@
 
 | # | 旧 API | 对应任务 | 当前 |
 |---:|---|---|---|
-| 1 | GetDatabaseNamesAsync | P1/P2 | 部分，非限定库可查看（界面预览 200 项） |
-| 2 | CreateDatabaseAsync | P4-01 | 待迁移 |
-| 3 | DropDatabaseAsync | P4-01 | 待迁移 |
-| 4 | GetRetentionPoliciesAsync | P2/P4-03 | 已验证只读列表；RP 详细编辑入口待补 |
-| 5 | CreateRetentionPolicyAsync | P4-03 | 待迁移 |
-| 6 | AlterRetentionPolicyAsync | P4-03 | 待迁移 |
-| 7 | DropRetentionPolicyAsync | P4-03 | 待迁移 |
+| 1 | GetDatabaseNamesAsync | P1/P2 | 已验证；刷新加载有界完整名单，树仅渲染前 200 个匹配项，可筛选定位其余库 |
+| 2 | CreateDatabaseAsync | P4-01 | 已验证，两后端真实隔离实例创建/刷新；限定库连接禁止 |
+| 3 | DropDatabaseAsync | P4-01 | 已验证，选中数据库、完整目标名二次确认、POST、刷新 |
+| 4 | GetRetentionPoliciesAsync | P2/P4-03 | 已验证列表与详细编辑入口 |
+| 5 | CreateRetentionPolicyAsync | P4-03 | 已验证，时长/默认项；InfluxDB 支持副本/分片参数，MiniInflux 降级 |
+| 6 | AlterRetentionPolicyAsync | P4-03 | 已验证，先展示目标与 SQL，输入策略名确认可能的数据过期风险 |
+| 7 | DropRetentionPolicyAsync | P4-03 | 已验证，明确目标及确认 |
 | 8 | GetMeasurementNamesAsync | P2-02 | 已验证指定库分页；RP 特定列表待补 |
-| 9 | DropMeasurementAsync | P4-02 | 待迁移 |
+| 9 | DropMeasurementAsync | P4-02 | 已验证，明确库与测点，删除后清除旧结果/刷新 |
 | 10 | GetTagKeysAsync | P2-02/P4-02 | 部分，测点级最多 200 |
 | 11 | GetTagValuesAsync | P2-02/P4-02 | 部分，指定 Tag 值最多 200 |
 | 12 | GetFieldKeysAsync | P2-02/P4-02 | 部分，测点字段与类型最多 200 |
 | 13 | GetSeriesNamesAsync | P2-02/P4-02 | 部分，指定测点最多 200，库级全量浏览待补 |
-| 14 | DropSeriesAsync | P4-02 | 待迁移 |
+| 14 | DropSeriesAsync | P4-02 | 部分，已验证指定测点全部 Series（跨 RP）；按 Tag/Series 精确删除及库级全量操作待补 |
 | 15 | GetRunningQueriesAsync | P4-06 | 待迁移 |
 | 16 | KillQueryAsync | P4-06/P3-04 | 待迁移（现有取消关闭本地 HTTP，不等于 KILL） |
 | 17 | QueryAsync | P3 | 部分，单条只读 SELECT/SHOW、chunked、多 Series、磁盘页、完整导出已验证；POST/多语句/epoch 参数待补 |
@@ -50,6 +50,12 @@
 - 连接配置、CRUD、探测、多个连接会话：核心已迁移；旧配置导入、加密凭据、真机交互待补。
 - 主界面树、查询标签、窗口布局：初步左侧对象浏览和独立会话结果；完整多级对象树、右键命令、多查询标签、分割/布局待补。
 - QueryControl/QueryResultsControl：现有只读编辑、流式预览、完整磁盘分页及三种导出；完整 InfluxQL 编辑器、语法安全的多语句/写语句、排序、历史/日志、旧格式兼容待补。
-- 所有数据库、RP、Measurement、Series、CQ、Backfill、用户/权限、诊断/统计/运行查询的管理窗口：按 P4 逐项实现，变更操作必须确认且在真实隔离环境验证。
+- 数据库、RP、测点删除及明确测点全部 Series 删除：独立管理界面、目标/DDL 确认，删除及 ALTER 需输入完整对象名；两后端隔离验证。CQ、Backfill、精确 Series 筛选删除、用户/权限、诊断/统计/运行查询仍按 P4 推进。
 - 设置、旧配置导入导出、关于：待补。
 - 增强功能：完整流式 CSV/JSON、高精度值、磁盘分页、有界内存、趋势图、点写入 UI、AOT 与更好的 UI 响应；保留所有旧功能目标，不以增强替代遗漏模块。
+
+## 后端能力边界（2026-12-26）
+- InfluxDB 1.12.3：Basic 认证；本轮数据库、RP（含 shardGroupDuration 和 replication 参数）、测点/Series 管理真实隔离验证。
+- MiniInflux v0.11.0：显式后端选择及 Bearer 命名 Token（不保存密钥）；数据库、RP 时长与默认项、测点/Series 管理已验证。该版本 RP parser/executor 不支持单独配置分片组时长和副本数，旧写法可能悄悄忽略这些选项及 DEFAULT，故界面禁用，Core 对未知后端先检查只读 RP 结构后才允许高级参数。并非依据 Ping 版本或登录推断权限。
+- MiniInflux 配置管理员及命名 Token（read/write/all）不同于 InfluxDB 的运行时用户 CRUD、改密与按库授权。用户管理需以后按能力区分；不承诺兼容不支持的服务器功能。
+- 为防止不同解析器将引号转义、逗号、正则、WHERE 等歧义目标解释为其他对象，当前管理 API 保守拒绝这些名称，读查询不受此限制。后续精确 Series/复杂名称支持必须以真实双后端测试为前提。

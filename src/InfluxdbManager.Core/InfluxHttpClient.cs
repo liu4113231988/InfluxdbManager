@@ -11,7 +11,7 @@ public sealed record InfluxPingResult(string? Version, TimeSpan Latency);
 
 public enum InfluxFailure
 {
-    HttpStatus, Network, Timeout, ServerError, InvalidResponse, ResponseTooLarge
+    HttpStatus, Network, Timeout, ServerError, InvalidResponse, ResponseTooLarge, Unsupported, TargetMissing, TargetExists
 }
 
 /// <summary>Safe diagnostic: deliberately excludes URLs, credentials and untrusted response text.</summary>
@@ -31,6 +31,7 @@ public sealed class InfluxHttpClient : IDisposable
     private readonly AuthenticationHeaderValue? _authorization;
     private readonly TimeSpan _timeout;
     private readonly string? _database;
+    private readonly bool _miniInflux;
 
     public InfluxHttpClient(ConnectionProfile profile, string? password = null,
         bool allowInsecureHttpAuthentication = false, TimeSpan? timeout = null)
@@ -46,11 +47,20 @@ public sealed class InfluxHttpClient : IDisposable
             // Relative operations must preserve any reverse-proxy directory.
             _baseUri = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + '/', UriKind.Absolute);
             _database = string.IsNullOrWhiteSpace(profile.Database) ? null : profile.Database;
+            _miniInflux = profile.MiniInflux;
             _timeout = timeout ?? TimeSpan.FromSeconds(15);
             if (_timeout <= TimeSpan.Zero || _timeout > TimeSpan.FromMinutes(2))
                 throw new ArgumentOutOfRangeException(nameof(timeout), "Metadata timeout must be > 0 and <= 2 minutes.");
 
-            if (string.IsNullOrEmpty(profile.UserName))
+            if (profile.UseToken)
+            {
+                if (string.IsNullOrEmpty(password) || password.Length > 4096 || password.Any(c => c < 33 || c > 126))
+                    throw new ArgumentException("A valid token is required.");
+                if (endpoint.Scheme != Uri.UriSchemeHttps && !allowInsecureHttpAuthentication)
+                    throw new ArgumentException("Authentication over HTTP requires explicit opt-in. Prefer HTTPS.");
+                _authorization = new AuthenticationHeaderValue("Bearer", password);
+            }
+            else if (string.IsNullOrEmpty(profile.UserName))
             {
                 if (!string.IsNullOrEmpty(password))
                     throw new ArgumentException("A username is required when supplying a password.");
@@ -156,7 +166,7 @@ public sealed class InfluxHttpClient : IDisposable
             (response, _, ct) => ParsePreviewAsync(response, 200, ct), token);
     }
 
-    private static string QuoteIdentifier(string identifier)
+    internal static string QuoteIdentifier(string identifier)
     {
         if (string.IsNullOrWhiteSpace(identifier) || identifier.Length > 256 || identifier.Any(char.IsControl))
             throw new ArgumentException("Invalid identifier.");
@@ -301,11 +311,13 @@ public sealed class InfluxHttpClient : IDisposable
     }
 
     private async Task<T> SendAsync<T>(string path,
-        Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken)
+        Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken,
+        HttpContent? content = null)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
         budget.CancelAfter(_timeout);
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, path));
+        using var request = new HttpRequestMessage(content is null ? HttpMethod.Get : HttpMethod.Post, new Uri(_baseUri, path));
+        request.Content = content;
         request.Headers.Authorization = _authorization;
         var started = Stopwatch.GetTimestamp();
         try
@@ -333,6 +345,72 @@ public sealed class InfluxHttpClient : IDisposable
         {
             throw new InfluxClientException(InfluxFailure.Network, "InfluxDB response stream failed.");
         }
+    }
+
+    /// <summary>Execute one factory-created management command by POST, without retries.
+    /// A transport failure or timeout does not establish whether the server applied the command.</summary>
+    public async Task ExecuteManagementAsync(ManagementCommand command, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        ValidateDatabase(command.Database);
+        if (command.ServerScoped && _database is not null)
+            throw new InvalidOperationException("Database creation/deletion requires an unrestricted profile.");
+        token.ThrowIfCancellationRequested();
+        if (_miniInflux && command.RequiresExtendedRetentionOptions)
+            throw new InfluxClientException(InfluxFailure.Unsupported, "MiniInflux does not support these retention options.");
+        if (command.RequiresExtendedRetentionOptions || command.CreatesRetentionPolicy)
+        {
+            // MiniInflux v0.11 silently ignores replica/shard options and can implicitly create a
+            // missing database during CREATE RP. Inspect without writing before allowing either path.
+            var policies = await ListRetentionPoliciesAsync(command.Database, token).ConfigureAwait(false);
+            if (command.RequiresExtendedRetentionOptions &&
+                !policies.Columns.Contains("shardGroupDuration", StringComparer.Ordinal))
+                throw new InfluxClientException(InfluxFailure.Unsupported, "Server does not expose advanced retention options.");
+            if (command.CreatesRetentionPolicy)
+            {
+                if (policies.RowCount == 0 && (_database is not null ||
+                    !(await ListDatabasesAsync(token).ConfigureAwait(false)).Contains(command.Database, StringComparer.Ordinal)))
+                    throw new InfluxClientException(InfluxFailure.TargetMissing, "Cannot verify the target database exists.");
+                int nameIndex = Array.IndexOf(policies.Columns.ToArray(), "name");
+                if (nameIndex >= 0 && Enumerable.Range(0, policies.RowCount).Any(row =>
+                        policies.GetValue(row, nameIndex).Value == command.Target))
+                    throw new InfluxClientException(InfluxFailure.TargetExists, "The retention policy already exists.");
+            }
+        }
+        var fields = new List<KeyValuePair<string, string>> { new("q", command.Sql) };
+        if (!command.ServerScoped) fields.Add(new("db", command.Database));
+        using var form = new FormUrlEncodedContent(fields);
+        await SendAsync("query", ParseMutationAsync, token, form).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> ParseMutationAsync(HttpResponseMessage response, long _, CancellationToken token)
+    {
+        if (response.Content.Headers.ContentLength > MetadataLimit) throw TooLarge();
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var memory = new MemoryStream();
+        var buffer = new byte[8192];
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+            if (read == 0) break;
+            if (memory.Length + read > MetadataLimit) throw TooLarge();
+            memory.Write(buffer, 0, read);
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(memory.GetBuffer().AsMemory(0, (int)memory.Length));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw Invalid();
+            CheckServerError(root);
+            if (!root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array ||
+                results.GetArrayLength() != 1 || results[0].ValueKind != JsonValueKind.Object) throw Invalid();
+            var result = results[0];
+            CheckServerError(result);
+            if (result.TryGetProperty("statement_id", out var id) &&
+                (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out int number) || number != 0)) throw Invalid();
+            return true;
+        }
+        catch (JsonException) { throw Invalid(); }
     }
 
     private static async Task<IReadOnlyList<string>> ParseDatabasesAsync(

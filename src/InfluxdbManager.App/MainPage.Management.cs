@@ -1,0 +1,243 @@
+using AwAUI.UI;
+using AwAUI.Threading;
+using InfluxdbManager.Core;
+using CheckBoxCtl = AwAUI.Controls.CheckBox;
+
+namespace InfluxdbManager.App;
+
+internal sealed partial class MainPage
+{
+    private sealed record ManagementDraft(string Name = "", string Policy = "", string Duration = "30d",
+        string Replication = "1", string ShardDuration = "", bool Default = false);
+    private sealed record PendingManagement(WorkspaceSession Session, ManagementCommand Command);
+    private readonly State<ManagementDraft> _managementDraft = new(new());
+    private readonly State<PendingManagement?> _pendingManagement = new((PendingManagement?)null);
+    private readonly State<string> _confirmManagementText = new("");
+    private readonly State<bool> _managementMode = new(false);
+    private readonly State<bool> _mutating = new(false);
+
+    private void ResetManagement()
+    {
+        _managementMode.Value = false;
+        _managementDraft.Value = new();
+        _pendingManagement.Value = null;
+        _confirmManagementText.Value = "";
+    }
+
+    private void OpenManagement()
+    {
+        if (_busy.Value || _active.Value is null) return;
+        ResetManagement();
+        _managementMode.Value = true;
+        _status.Value = "选择明确的数据库、保留策略或测点；先检查命令，再执行。";
+    }
+
+    private void EditManagement(Func<ManagementDraft, ManagementDraft> edit)
+    {
+        if (_busy.Value) return;
+        _managementDraft.Value = edit(_managementDraft.Value);
+        _pendingManagement.Value = null;
+        _confirmManagementText.Value = "";
+    }
+
+    private void SelectPolicy(QueryResultPage page, int row)
+    {
+        string Get(string name)
+        {
+            int col = Array.IndexOf(page.Columns.ToArray(), name);
+            return col < 0 ? "" : page.GetValue(row, col).Value ?? "";
+        }
+        EditManagement(d => d with { Policy = Get("name"), Duration = Get("duration"),
+            Replication = Get("replicaN"), ShardDuration = _active.Value?.Profile.MiniInflux == true ? "" : Get("shardGroupDuration"), Default = false });
+    }
+
+    private void PrepareManagement(Func<ManagementCommand> create)
+    {
+        if (_busy.Value || !_managementMode.Value || _active.Value is not { } session) return;
+        _pendingManagement.Value = null;
+        _confirmManagementText.Value = "";
+        try
+        {
+            var command = create();
+            if (command.RequiresExtendedRetentionOptions && session.Profile.MiniInflux)
+                throw new NotSupportedException("MiniInflux 不支持副本数/分片时长设置。");
+            if (command.ServerScoped && session.Profile.Database is not null)
+                throw new ArgumentException("限定库连接不能创建或删除数据库。");
+            if (!command.ServerScoped && command.Database != _queryDatabase.Value)
+                throw new ArgumentException("目标库已变更。");
+            _pendingManagement.Value = new(session, command);
+            _status.Value = command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
+        }
+        catch (NotSupportedException) { _status.Value = "MiniInflux 不支持此副本数或分片组时长设置。"; }
+        catch (ArgumentException) { _status.Value = "参数无效，请核对名称、时长和副本数。时长示例 30d、12h、INF（永久）。"; }
+    }
+
+    private void ConfirmManagement(PendingManagement pending)
+    {
+        if (_busy.Value || !_managementMode.Value || !ReferenceEquals(_pendingManagement.Value, pending) ||
+            !ReferenceEquals(_active.Value, pending.Session)) return;
+        var command = pending.Command;
+        if (!command.ServerScoped && command.Database != _queryDatabase.Value) return;
+        if (command.Destructive && !string.Equals(_confirmManagementText.Value, command.Target, StringComparison.Ordinal)) return;
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        InvalidateRequest();
+        _mutating.Value = true; _busy.Value = true;
+        var source = new CancellationTokenSource();
+        _request = source;
+        _status.Value = "正在执行管理命令；不要关闭程序。";
+        _ = ExecuteManagementAsync(pending, source, _generation, dispatcher);
+    }
+
+    private async Task ExecuteManagementAsync(PendingManagement pending, CancellationTokenSource source, long generation, IDispatcher dispatcher)
+    {
+        var command = pending.Command;
+        string status;
+        bool acknowledged = false;
+        IReadOnlyList<string>? databases = null;
+        IReadOnlyList<string>? measurements = null;
+        QueryResultPage? policies = null;
+        try
+        {
+            await pending.Session.Client.ExecuteManagementAsync(command, source.Token).ConfigureAwait(false);
+            acknowledged = true;
+            status = "服务器已确认命令成功。";
+            try
+            {
+                if (command.ServerScoped)
+                    databases = await pending.Session.Client.ListDatabasesAsync(source.Token).ConfigureAwait(false);
+                else
+                {
+                    policies = await pending.Session.Client.ListRetentionPoliciesAsync(command.Database, source.Token).ConfigureAwait(false);
+                    measurements = await pending.Session.Client.ListMeasurementsPageAsync(command.Database, 0, source.Token).ConfigureAwait(false);
+                }
+            }
+            catch { status += " 元数据刷新失败，请手动刷新。"; }
+        }
+        catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.HttpStatus && (int?)ex.StatusCode is 401 or 403)
+        { status = "认证失败或无管理权限；未获得成功确认。"; }
+        catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.Unsupported)
+        { status = "服务器未提供副本/分片组时长管理能力，未发送变更命令。"; }
+        catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetMissing)
+        { status = "无法确认目标数据库存在，未发送变更命令。请先刷新或创建数据库。"; }
+        catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetExists)
+        { status = "保留策略已存在，未发送创建命令。请刷新并使用修改策略。"; }
+        catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.ServerError)
+        { status = "服务器拒绝命令（可能不支持或参数无效），请刷新确认实际状态。"; }
+        catch
+        { status = "未获得服务器成功确认，执行结果可能未知。请刷新核对，不要直接重试。"; }
+        finally { source.Dispose(); }
+        try
+        {
+            dispatcher.Post(() =>
+            {
+                if (generation != _generation || !ReferenceEquals(_active.Value, pending.Session)) return;
+                _mutating.Value = false; _busy.Value = false; _request = null;
+                // Even an ambiguous outcome invalidates affected object/result snapshots.
+                _measurements.Value = measurements ?? []; _measurementOffset.Value = 0;
+                ResetMeasurementObjects(); ResetResult(dropCache: true);
+                _measurement.Value = ""; _retention.Value = policies;
+                if (command.ServerScoped)
+                {
+                    _databases.Value = databases ?? [];
+                    if (command.Destructive && command.Database == _queryDatabase.Value)
+                        _queryDatabase.Value = "";
+                    if (acknowledged && !command.Destructive && databases?.Contains(command.Database) == true)
+                        _queryDatabase.Value = command.Database;
+                }
+                _managementDraft.Value = new();
+                _status.Value = status;
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private Node BuildManagementPanel()
+    {
+        bool enabled = !_busy.Value;
+        var session = _active.Value!;
+        var db = _queryDatabase.Value;
+        var d = _managementDraft.Value;
+        bool unscoped = session.Profile.Database is null;
+        bool extended = !session.Profile.MiniInflux;
+        bool dbSelected = !string.IsNullOrWhiteSpace(db);
+        bool actualDb = _databases.Value.Contains(db);
+        bool actualMeasurement = _measurements.Value.Contains(_measurement.Value);
+        bool existingPolicy = ColumnValues(_retention.Value, "name").Contains(d.Policy);
+        int Replication() => int.TryParse(d.Replication, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 0;
+        if (_pendingManagement.Value is { } pending)
+        {
+            var command = pending.Command;
+            var confirmNodes = new List<Node> {
+                new Text("确认管理命令") { Class = "section" },
+                new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address),
+                new Div { Class = "status", Children = [new Text(_status.Value)] }
+            };
+            // Full command and connection are shown in the confirmation, never just an ambiguous name.
+            confirmNodes.Add(new Text("待确认：库 " + command.Database + " · 对象 " + command.Target) { Class = "section" });
+            confirmNodes.Add(new Text(command.Sql) { Class = "status" });
+            if (command.Destructive)
+                confirmNodes.Add(Field("输入完整对象名确认不可逆操作", "manage-confirm-name", _confirmManagementText.Value,
+                    v => _confirmManagementText.Value = v, enabled));
+            confirmNodes.Add(new Div { Class = "row", Children = [
+                ActionButton("manage-confirm", "确认执行", () => ConfirmManagement(pending), enabled &&
+                    (!command.Destructive || _confirmManagementText.Value == command.Target), true),
+                ActionButton("manage-cancel", "取消命令", () => { _pendingManagement.Value = null; _confirmManagementText.Value = ""; }, enabled)
+            ] });
+            return new Div { Class = "panel", Children = [..confirmNodes] };
+        }
+        var nodes = new List<Node> {
+            new Text("数据库与对象管理") { Class = "section" },
+            new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
+            new Text("当前库：" + (dbSelected ? db : "未选择")) { Class = "note" },
+            new Div { Class = "row", Children = [
+                ActionButton("back-to-query", "返回只读查询", () => { if (!_busy.Value) ResetManagement(); }, enabled),
+                ActionButton("manage-reload-dbs", "刷新数据库", () => StartQuery(QueryAction.Databases), enabled),
+                ActionButton("manage-reload-rps", "刷新保留策略", () => StartQuery(QueryAction.Retention), enabled && dbSelected),
+                ActionButton("manage-reload-measurements", "刷新测点", () => LoadMeasurementPage(0), enabled && dbSelected)
+            ] },
+            new Div { Class = "status", Children = [new Text(_status.Value)] },
+            new Text("数据库") { Class = "section" },
+            Field("新数据库名称", "manage-db-name", d.Name, v => EditManagement(x => x with { Name = v }), enabled && unscoped),
+            new Div { Class = "row", Children = [
+                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(d.Name)), enabled && unscoped),
+                ActionButton("manage-drop-db", "删除当前数据库", () => PrepareManagement(() => ManagementCommand.DropDatabase(db)), enabled && unscoped && actualDb)
+            ] },
+            new Text(unscoped ? "删除当前数据库前须从左侧已加载列表选择目标。" : "限定库连接不能创建/删除数据库。") { Class = "note" },
+            new Text("保留策略") { Class = "section" }
+        };
+        if (_retention.Value is { } page)
+        {
+            for (int i = 0; i < page.RowCount; i++)
+            {
+                int row = i;
+                string name = ColumnValues(page, "name").ElementAtOrDefault(i) ?? "";
+                string detail = string.Join(" · ", page.Columns.Select((col, index) => col + "=" + page.GetValue(row,index).DisplayText(100)));
+                nodes.Add(ActionButton("manage-rp-" + i, detail, () => SelectPolicy(page,row), enabled, name == d.Policy));
+            }
+        }
+        nodes.AddRange([
+            Field("策略名称", "manage-rp-name", d.Policy, v => EditManagement(x => x with { Policy = v }), enabled && dbSelected),
+            Field("保留时长（如 30d、INF）", "manage-duration", d.Duration, v => EditManagement(x => x with { Duration = v }), enabled && dbSelected),
+            Field("副本数", "manage-replication", d.Replication, v => EditManagement(x => x with { Replication = v }), enabled && dbSelected && extended),
+            Field("分片组时长（留空使用服务器默认/保留现值）", "manage-shard-duration", d.ShardDuration, v => EditManagement(x => x with { ShardDuration = v }), enabled && dbSelected && extended),
+            new Text(extended ? "高级 RP 参数需服务器支持；发送前检查响应结构。" : "MiniInflux：副本固定为 1，不支持单独指定分片组时长。") { Class = "note" },
+            new CheckBoxCtl { Id = "manage-default", IsChecked = d.Default, IsEnabled = enabled && dbSelected,
+                IsCheckedChanged = v => EditManagement(x => x with { Default = v == true }), Children = [new Text("设为默认保留策略")] },
+            new Div { Class = "row", Children = [
+                ActionButton("manage-create-rp", "创建策略", () => PrepareManagement(() => ManagementCommand.CreateRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && !existingPolicy),
+                ActionButton("manage-alter-rp", "修改策略", () => PrepareManagement(() => ManagementCommand.AlterRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && existingPolicy),
+                ActionButton("manage-drop-rp", "删除策略", () => PrepareManagement(() => ManagementCommand.DropRetentionPolicy(db,d.Policy)), enabled && dbSelected && existingPolicy)
+            ] },
+            new Text("测点与序列（数据库级、跨保留策略，删除不可撤销）") { Class = "section" },
+            new Text("已选测点：" + (actualMeasurement ? _measurement.Value : "请从左侧测点列表明确选择")) { Class = "note" },
+            new Div { Class = "row", Children = [
+                ActionButton("manage-drop-measurement", "删除测点", () => PrepareManagement(() => ManagementCommand.DropMeasurement(db,_measurement.Value)), enabled && dbSelected && actualMeasurement),
+                ActionButton("manage-drop-series", "删除该测点全部 Series", () => PrepareManagement(() => ManagementCommand.DropMeasurementSeries(db,_measurement.Value)), enabled && dbSelected && actualMeasurement)
+            ] }
+        ]);
+        return new Div { Class = "panel", Children = [..nodes] };
+    }
+}

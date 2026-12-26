@@ -9,7 +9,7 @@ using InfluxdbManager.Core;
 namespace InfluxdbManager.App;
 
 /// <summary>Exercises mounted AwAUI controls and real commands; no OS window or production database.</summary>
-internal static class ConnectionUiSmoke
+internal static partial class ConnectionUiSmoke
 {
     public static void Verify()
     {

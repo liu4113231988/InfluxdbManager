@@ -68,3 +68,12 @@
 - Release build 0 warning/0 error；Core 回归验证百万行合成数据（5000 批）磁盘随机读取中间与最后一页，重复列/NULL/空串/缺失/Int64、UTF-8 中文和 CSV 引号/换行/公式、异构列拒绝宽表、取消/源中断/无授权覆盖保留原文件、成功覆盖及临时文件释放。实际 AwAUI 控件回环验证 20 批完整磁盘缓存（超出原 16 批预览）、跳至末页、切换恢复、取消第二次缓存保留原结果、缓存 JSON 不重查、修改 SQL 释放旧缓存后直接完整 CSV 重查。文件选择器注入测试，Windows 原生保存对话框真机未验证。
 - 真实 InfluxDB 1.12.3 隔离 fixture：两 Tag 分组 450 行，多批缓存、末批读取、完整缓存 JSON/长表 CSV 与直接流式宽表 CSV 全部通过，JSON 值集合完全一致、宽表 451 行含表头。未操作用户生产数据。Windows [CI #51910161309](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51910161309)（`650e76feb01e2c0152eae2ab1f58b7c64597bd9d`）两条 job 全绿；锁定 restore、Release、Core 百万行磁盘分页及原子导出、AwAUI managed 事件回归、win-x64 Native AOT EXE self-test 全部成功。正式 App 无 IL2026/IL3050；独立 DataGrid 探针保持预期的 8 条第三方 IL2026、无 IL3050。
 - 下一步：补齐旧功能对照表（尤其数据库/RP/Measurement/Series/CQ/Backfill/Users/Privileges/Diagnostics/Stats/Running Queries 管理）、完整编辑器、超时与 KILL、真实 MiniInflux 和 Windows 真机。未发布版本。
+
+## 2026-12-26 · 数据库、RP、测点与 Series 管理及 MiniInflux 兼容（P4-01 / P4-02a / P4-03 / P1-02b2c）
+
+- 工作区新增独立数据库对象管理面板：创建/删除数据库、刷新有界完整库名列表（树只绘制最多 200 个匹配项，可筛选定位剩余库）、创建/修改/删除保留策略及设置默认项、删除选中测点或该测点全部 Series。默认查询编辑器仍为只读，禁止从任意 SQL 入口写入。
+- 管理操作只通过工厂型单语句、明确库/对象、独立 POST form 参数发送；限定库不可创建/删除数据库或跨库，禁止无目标 DROP SERIES、歧义目标名及注入语法、非法或溢出的 duration 与副本数。RP 创建先读元数据校验现有库与重复策略，防止 MiniInflux 隐式建库。确认页显示连接、库、对象及完整 DDL；删除、ALTER 需再次输入完整目标名。切换库/会话/修改表单/取消会作废待确认命令，执行期间不允许切换连接或重复执行；HTTP 200 内部 error 也必须失败。不自动重试，传输失败/超时提示结果可能未知；成功后刷新元数据并清除旧查询结果/缓存。
+- 新增明确 MiniInflux 后端选择及命名 Bearer Token 输入（只存认证方式，不保存秘密，沿用 HTTPS 默认、HTTP 明确许可）。实际发现 MiniInflux v0.11.0 对 RP 的 SHARD DURATION/replication 参数会忽略，CREATE RP 中 SHARD DURATION 还可能导致 DEFAULT 未应用。MiniInflux 预设禁用高级参数；其他连接请求高级参数前检查只读 RP 列结构，不能验证则拒绝，杜绝静默降级。InfluxDB 1.12.3 支持分片组时长设置，单机副本=1 实测；多节点副本能力未验收。用户 CRUD/按库授权与 MiniInflux 命名 token 权限模型不同，后续独立处理。
+- 两个真实可重复隔离 fixture：官方 InfluxDB 1.12.3（SHA256 同前）、MiniInflux v0.11.0 原生 Linux x64 包（固定 SHA256，脚本 `tests/fixtures/miniinflux-0.11.0.sh`）。只使用动态 loopback 端口、全新临时数据目录、合成凭据和测试库。实际验证管理员创建/删除数据库、RP 创建/修改/设置默认/删除、缺失库创建 RP 拒绝、重复 RP 拒绝、跨 RP DROP SERIES、测点删除且其余数据完好、InfluxDB reader / MiniInflux read Token 拒绝 DDL，原有 sentinel 数据不变；两后端真实有界预览与 chunked query 保留纳秒时间戳及大于 2^53 的 Int64。此前 InfluxDB 多 Series 450 行/完整导出回归仍通过。
+- 本地 Release/核心及实际 AwAUI 控件回环验证：目标名不匹配、切库作废确认、取消无请求、执行中阻止切换、HTTP 200 statement error、正确 Bearer 头且 token 不写配置、确认后 POST 和成功刷新。Windows CI 待核查后补记；真机 DPI/IME/菜单交互仍待验收。未发布正式版本。
+- 下一步继续 P4-02b（精确 Series 条件、分页和浏览）及 P4-04（CQ 列表/创建/删除、Backfill），再推进权限、诊断/运行查询及完整编辑器；更新 FEATURE_PARITY、MIGRATION_PLAN、PROGRESS。
