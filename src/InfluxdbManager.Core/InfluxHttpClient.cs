@@ -117,6 +117,93 @@ public sealed class InfluxHttpClient : IDisposable
             "&q=" + Uri.EscapeDataString("SHOW MEASUREMENTS LIMIT 1"), ParseDatabasesAsync, cancellationToken);
     }
 
+    public Task<IReadOnlyList<string>> ListMeasurementsAsync(string database, CancellationToken token = default)
+    {
+        ValidateDatabase(database);
+        return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" +
+            Uri.EscapeDataString("SHOW MEASUREMENTS LIMIT 200"), ParseDatabasesAsync, token);
+    }
+
+    /// <summary>Only generates a fixed read-only query, never accepts raw executable InfluxQL.</summary>
+    public Task<QueryResultPage> ReadMeasurementPreviewAsync(string database, string measurement, int limit = 200,
+        CancellationToken token = default)
+    {
+        ValidateDatabase(database);
+        if (string.IsNullOrWhiteSpace(measurement) || measurement.Length > 256 || measurement.Any(char.IsControl))
+            throw new ArgumentException("Invalid measurement.");
+        if (limit < 1 || limit > QueryResultPage.MaxRows)
+            throw new ArgumentOutOfRangeException(nameof(limit));
+        string identifier = "\"" + measurement.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        string query = "SELECT * FROM " + identifier + " ORDER BY time DESC LIMIT " +
+            limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" + Uri.EscapeDataString(query),
+            (response, _, ct) => ParsePreviewAsync(response, limit, ct), token);
+    }
+
+    private void ValidateDatabase(string database)
+    {
+        if (string.IsNullOrWhiteSpace(database) || database.Length > 256 || database.Any(char.IsControl))
+            throw new ArgumentException("Invalid database.");
+        if (_database is not null && !string.Equals(_database, database, StringComparison.Ordinal))
+            throw new InvalidOperationException("Database is outside this connection's configured scope.");
+    }
+
+    private static async Task<QueryResultPage> ParsePreviewAsync(HttpResponseMessage response, int limit, CancellationToken token)
+    {
+        // Keep the response and the UI page bounded independently; no silent truncation.
+        const int maxBytes = 8 * 1024 * 1024;
+        if (response.Content.Headers.ContentLength > maxBytes) throw TooLarge();
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var memory = new MemoryStream();
+        var buffer = new byte[8192];
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+            if (read == 0) break;
+            if (memory.Length + read > maxBytes) throw TooLarge();
+            memory.Write(buffer, 0, read);
+        }
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            using var json = JsonDocument.Parse(memory.GetBuffer().AsMemory(0, (int)memory.Length));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw Invalid();
+            CheckServerError(root);
+            if (!root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array ||
+                results.GetArrayLength() != 1 || results[0].ValueKind != JsonValueKind.Object) throw Invalid();
+            var result = results[0];
+            CheckServerError(result);
+            if (!result.TryGetProperty("series", out var series)) return new([], []);
+            if (series.ValueKind != JsonValueKind.Array) throw Invalid();
+            if (series.GetArrayLength() == 0) return new([], []);
+            if (series.GetArrayLength() != 1 || series[0].ValueKind != JsonValueKind.Object) throw Invalid();
+            var single = series[0];
+            if (!single.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array ||
+                columns.GetArrayLength() > QueryResultPage.MaxColumns) throw Invalid();
+            var headers = new List<string>(columns.GetArrayLength());
+            foreach (var col in columns.EnumerateArray())
+            {
+                if (col.ValueKind != JsonValueKind.String) throw Invalid();
+                headers.Add(col.GetString()!);
+            }
+            if (!single.TryGetProperty("values", out var values)) return new(headers, []);
+            if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() > limit) throw Invalid();
+            IEnumerable<IReadOnlyList<ResultValue>> ReadRows()
+            {
+                foreach (var row in values.EnumerateArray())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() > headers.Count) throw Invalid();
+                    yield return row.EnumerateArray().Select(ResultValue.FromJson).ToArray();
+                }
+            }
+            return new(headers, ReadRows());
+        }
+        catch (JsonException) { throw Invalid(); }
+        catch (InvalidDataException) { throw TooLarge(); }
+    }
+
     private async Task<T> SendAsync<T>(string path,
         Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken)
     {
@@ -226,7 +313,7 @@ public sealed class InfluxHttpClient : IDisposable
     private static InfluxClientException Invalid() =>
         new(InfluxFailure.InvalidResponse, "InfluxDB metadata response is invalid.");
     private static InfluxClientException TooLarge() =>
-        new(InfluxFailure.ResponseTooLarge, "InfluxDB metadata response exceeds the 2 MiB limit.");
+        new(InfluxFailure.ResponseTooLarge, "InfluxDB response exceeds the configured size limit.");
 
     public void Dispose() => _http.Dispose();
 }

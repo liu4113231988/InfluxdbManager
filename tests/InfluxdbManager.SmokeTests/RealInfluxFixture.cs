@@ -16,13 +16,20 @@ internal static class RealInfluxFixture
         using var reader = new InfluxHttpClient(new("fixture", url, "allowed_db", "fixture_reader"), "fixture_reader_pw", true);
         var measurements = await reader.ProbeConfiguredDatabaseAsync();
         Require(measurements.Contains("fixture_measurement"), "Scoped measurement metadata missing.");
+        var listed = await reader.ListMeasurementsAsync("allowed_db");
+        Require(listed.Contains("fixture_measurement"), "Measurement list missing.");
+        var page = await reader.ReadMeasurementPreviewAsync("allowed_db", "fixture_measurement");
+        int column = Array.IndexOf(page.Columns.ToArray(), "value");
+        Require(page.RowCount == 1 && column >= 0 && page.GetValue(0, column).Value == "1", "Real server preview mismatch.");
+        try { await reader.ReadMeasurementPreviewAsync("forbidden_db", "not_visible"); throw new Exception("Scope violation."); }
+        catch (InvalidOperationException) { }
         using var forbidden = new InfluxHttpClient(new("fixture", url, "forbidden_db", "fixture_reader"), "fixture_reader_pw", true);
         try { await forbidden.ProbeConfiguredDatabaseAsync(); throw new Exception("Forbidden database was accepted."); }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
         using var wrong = new InfluxHttpClient(new("fixture", url, "allowed_db", "fixture_reader"), "incorrect", true);
         try { await wrong.ProbeConfiguredDatabaseAsync(); throw new Exception("Invalid password was accepted."); }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
-        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader metadata, denied database and invalid password.");
+        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader metadata and bounded preview, denied database and invalid password.");
     }
 
     private static void Require(bool condition, string message)

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AwAUI" Version="[0.3.24]" />
+    <PackageReference Include="AwAUI.Controls.DataGrid" Version="[0.3.24]" />
+    <ProjectReference Include="../../src/InfluxdbManager.Core/InfluxdbManager.Core.csproj" />
+  </ItemGroup>
+</Project>

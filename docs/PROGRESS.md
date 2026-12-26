@@ -32,3 +32,13 @@
 - Release build 0 warning/0 error，Core smoke 和应用 --self-test 通过。AwAUI UIRoot 实际挂载控件与输入/点击事件验证中文名称、密码遮盖、CRUD、复制清密、排序、删除确认、重新加载、改变地址清密、真实回环 Ping/SHOW DATABASES、切换后不保留旧结果。未创建 Windows OS 窗口或验证布局、IME/RDP。
 - 从 [InfluxDB 1.12.3 官方发布](https://github.com/influxdata/influxdb/releases/tag/v1.12.3) 获取 Linux AMD64 测试包并核验 SHA256（5649b7d4b6c4ececd98d3438719300dbf9692c3139e201df1f32fe4b03466cd7）；独立临时目录、仅回环、启用认证，验证管理员列表、受限 reader 对 allowed_db 的真实测点元数据、forbidden_db 拒绝和错误密码拒绝。测试结束停止服务器，不访问真实生产数据。可在 Release 构建后用 `bash tests/fixtures/influxdb-1.12.3.sh <官方tar.gz>` 复现。Linux 仅测试数据库，不发布桌面 Linux 版本。
 - Windows CI [#51905087684](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51905087684)（代码提交 `2d9b850558fa5d7bcc93edf2835066c73b2c8131`）全部成功：锁定 restore、Release、Core smoke、managed AwAUI 控件事件 smoke、win-x64 Native AOT 编译与原生 EXE self-test 通过，日志无 IL2026/IL3050。P1-01a/P1-02b1 代码和上述测试通过，其余多会话、旧配置迁移/安全持久化、MiniInflux、DataGrid AOT 与 Windows 真机仍未完成。下一步为 P0-05 数据网格风险门槛、P1-01b/P2 元数据对象树及查询工作区。
+
+## 2026-12-26 · 动态网格风险门槛和只读查询预览（P0-05a / P3-05a）
+
+- 新增独立 `tests/InfluxdbManager.GridProbe`，仅此测试项目引用 AwAUI.Controls.DataGrid 0.3.24，正式 App 不引入存在可选反射路径的包。默认关闭自动列生成（不调用带 RequiresUnreferencedCode 的 setter），通过显式 ValueGetter 按索引取值。隔离 CI job 对应 Windows AOT 编译/运行，不屏蔽第三方警告。
+- 实测云端合成字体 RenderPipeline（真实元素树、布局和绘制指令录制，不是 OS 窗口或 GPU 性能）20 列 10 万行：managed 首次挂载 42.5ms/跳到末尾 32.2ms/20 行 200 单元格，Linux x64 Native AOT 16.4ms/3.6ms/20 行 200 单元格。100 万行原始表存在上游逻辑高度上限，maxY=9,999,500，只能访问第 399,999 行（AOT、managed 一致，AOT 90.6ms 挂载，3.3ms 跳转，约 38.98 MB 额外托管内存，非完整数据的存储成本）。百万行最后一个有界 1000 行窗口可以访问真实逻辑第 1,000,000 行；禁止将全量直接绑定 DataGrid。结果仅为一次合成试验，并非旧 WinForms 与新应用的真实性能比较。
+- 隔离 Linux Native AOT 探针执行成功（仅技术验证、不发布 Linux）：上游 DataGrid 报 IL2104 汇总裁剪警告，无 IL3050；不用自动列/字符串属性反射。此前源码审查确认该包 IsAotCompatible=false。正式 App 使用自身的有界只读网格，直到上游问题处置完成。Windows 新探针 CI 将展开警告，待验证。
+- 新增 `QueryResultPage`：最多 1000 行、256 列、4 Mi UTF-16 字符，按位置保留重名列，数字原始 JSON 字面量（含 Int64 和指数）、NULL 与缺失区分、复制隔离、显示预览换行/长字符串不改原值。正式界面每次渲染 25 行×6 列，可切行组/列组、选择单元格、请求平台剪贴板复制原值。Windows 剪贴板实际写入及完整编辑器仍待真机；暂未支持通用查询、服务端流式、多 series。
+- 查询预览工作区：连接界面进入，只读 SHOW MEASUREMENTS LIMIT 200 和固定转义测点 SELECT * ORDER BY time DESC LIMIT 200（GET、独立 db 参数，8 MiB 响应限制、固定作用域、拒绝跨库、异常脱敏、取消及迟到结果拦截）。无指定库时由用户填写目标库，指定库禁止切换其他库。不是任意 SQL 执行；不会写入数据库。服务器不返回列结构时明确为空，不伪造列。
+- Release 构建 0 warning/0 error；AwAUI 实际组件输入/点击回环测试完成新查询面板、测点加载、30 行×7 列结果翻页、精确 Int64、选择与旧连接清理；真实 InfluxDB 1.12.3 fixture 管理员/受限 reader、测点列表及实际预览值、无权数据库和错误密码均通过。Windows App 与隔离探针新 CI 待验证。
+- 下一步：多连接共享会话及对象树分层加载、通用只读/显式变更查询和分批响应、多结果 series 与完整流式导出；编辑器交互、真实 Windows DPI/IME、MiniInflux 仍待验收。未发布正式版本。

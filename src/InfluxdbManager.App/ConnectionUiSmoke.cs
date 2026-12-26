@@ -62,6 +62,20 @@ internal static class ConnectionUiSmoke
                     Thread.Sleep(5);
                 }
                 Require(root.RootElement.TextContent.Contains("testdb"), "Database preview missing.");
+                Click(root, "open-query");
+                Set(root, "query-db", "testdb");
+                Click(root, "load-measurements");
+                WaitFor(root, dispatcher, timeout.Token, "测点列表：1 项");
+                Click(root, "measurement-fixture");
+                Click(root, "preview-query");
+                WaitFor(root, dispatcher, timeout.Token, "读取完成：30 行 / 7 列");
+                Require(Find(root.RootElement, "result-0-1").TextContent.Contains("9223372036854775807"), "Query lost Int64.");
+                Click(root, "next-rows");
+                Click(root, "next-cols");
+                Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Grid paging lost values.");
+                Click(root, "result-25-6");
+                Require(root.RootElement.TextContent.Contains("第 26 行"), "Cell selection missing.");
+                Click(root, "back");
                 server.GetAwaiter().GetResult();
                 Set(root, "database", "scope");
                 Require(!root.RootElement.TextContent.Contains("testdb"), "Stale database preview retained.");
@@ -91,6 +105,17 @@ internal static class ConnectionUiSmoke
             root.Unmount();
             Reactive.CurrentThreadDispatcher = originalDispatcher;
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    private static void WaitFor(UIRoot root, TestDispatcher dispatcher, CancellationToken token, string text)
+    {
+        while (!root.RootElement.TextContent.Contains(text, StringComparison.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            dispatcher.Drain();
+            root.RunUntilIdle();
+            Thread.Sleep(5);
         }
     }
 
@@ -134,7 +159,7 @@ internal static class ConnectionUiSmoke
 
     private static async Task ServeAsync(TcpListener listener, CancellationToken token)
     {
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < 4; i++)
         {
             using var connection = await listener.AcceptTcpClientAsync(token);
             await using var stream = connection.GetStream();
@@ -143,7 +168,14 @@ internal static class ConnectionUiSmoke
             for (var line = await reader.ReadLineAsync(token); !string.IsNullOrEmpty(line); line = await reader.ReadLineAsync(token)) { }
             Require(first?.StartsWith(i == 0 ? "GET /api/ping " : "GET /api/query?", StringComparison.Ordinal) == true,
                 "UI targeted wrong URL.");
-            const string json = """{"results":[{"series":[{"columns":["name"],"values":[["testdb"]]}]}]}""";
+            string json = i switch
+            {
+                2 => """{"results":[{"series":[{"columns":["name"],"values":[["fixture"]]}]}]}""",
+                3 => """{"results":[{"series":[{"columns":["time","value","nullable","c3","c4","c5","last"],"values":[""" +
+                    string.Join(",", Enumerable.Range(0, 30).Select(n => $"[\"2026-01-01T00:00:00Z\",9223372036854775807,null,3,4,5,\"last{n}\"]")) +
+                    "]}]}]}",
+                _ => """{"results":[{"series":[{"columns":["name"],"values":[["testdb"]]}]}]}"""
+            };
             string response = i == 0
                 ? "HTTP/1.1 204 No Content\r\nX-Influxdb-Version: 1.12.3\r\nConnection: close\r\n\r\n"
                 : $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(json)}\r\nConnection: close\r\n\r\n{json}";

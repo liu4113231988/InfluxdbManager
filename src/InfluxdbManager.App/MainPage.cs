@@ -27,6 +27,15 @@ internal sealed class MainPage : Component
     private readonly State<bool> _confirmDelete = new(false);
     private readonly State<string> _status = new("请选择或新建一个连接。");
     private readonly State<IReadOnlyList<string>> _databases = new(Array.Empty<string>());
+    private readonly State<bool> _queryMode = new(false);
+    private readonly State<string> _queryDatabase = new("");
+    private readonly State<string> _measurement = new("");
+    private readonly State<IReadOnlyList<string>> _measurements = new(Array.Empty<string>());
+    private readonly State<QueryResultPage?> _result = new((QueryResultPage?)null);
+    private readonly State<int> _rowOffset = new(0);
+    private readonly State<int> _columnOffset = new(0);
+    private readonly State<(int Row, int Col)?> _cell = new(((int Row, int Col)?)null);
+    private const int RowWindow = 25, ColumnWindow = 6;
     private string _revision = "";
     private CancellationTokenSource? _request;
     private long _generation;
@@ -62,11 +71,21 @@ internal sealed class MainPage : Component
         _busy.Value = false;
         _databases.Value = Array.Empty<string>();
         _confirmDelete.Value = false;
+        _measurements.Value = Array.Empty<string>();
+        ResetResult();
+    }
+
+    private void ResetResult()
+    {
+        _result.Value = null;
+        _rowOffset.Value = _columnOffset.Value = 0;
+        _cell.Value = null;
     }
 
     private void New()
     {
         ClearTest();
+        _queryMode.Value = false;
         _selected.Value = null;
         _draft.Value = new Draft();
         _status.Value = "填写连接信息后保存或测试。";
@@ -75,6 +94,7 @@ internal sealed class MainPage : Component
     private void Select(SavedConnection entry)
     {
         ClearTest();
+        _queryMode.Value = false;
         _selected.Value = entry.Id;
         var p = entry.Profile;
         _draft.Value = new Draft(p.Name, p.Address, p.Database ?? "", p.UserName ?? "");
@@ -97,6 +117,7 @@ internal sealed class MainPage : Component
         if (_selected.Value is null) return;
         var current = _draft.Value;
         ClearTest();
+        _queryMode.Value = false;
         _selected.Value = null;
         _draft.Value = current with { Name = current.Name + " 副本", Password = "", AllowHttpAuth = false };
         _status.Value = "已复制为未保存的新连接。";
@@ -233,6 +254,197 @@ internal sealed class MainPage : Component
         catch (InvalidOperationException) { }
     }
 
+    private void OpenQuery()
+    {
+        ClearTest();
+        _queryMode.Value = true;
+        _queryDatabase.Value = _draft.Value.Database;
+        _measurement.Value = "";
+        _status.Value = "请选择数据库与测点。当前仅支持只读预览，最多 200 行。";
+    }
+
+    private void BackToConnection()
+    {
+        ClearTest();
+        _queryMode.Value = false;
+        _status.Value = "返回连接编辑。";
+    }
+
+    private void SetQueryDatabase(string database)
+    {
+        if (_busy.Value || database == _queryDatabase.Value) return;
+        ClearTest();
+        _queryDatabase.Value = database;
+        _measurement.Value = "";
+        _status.Value = "数据库已切换，旧结果已清除。";
+    }
+
+    private void SetMeasurement(string measurement)
+    {
+        if (_busy.Value || measurement == _measurement.Value) return;
+        InvalidateRequest();
+        ResetResult();
+        _measurement.Value = measurement;
+        _status.Value = "测点已切换，旧结果已清除。";
+    }
+
+    private void StartQuery(bool listMeasurements)
+    {
+        if (_busy.Value) return;
+        InvalidateRequest();
+        ResetResult();
+        if (listMeasurements) _measurements.Value = Array.Empty<string>();
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        var source = new CancellationTokenSource();
+        _request = source;
+        var generation = _generation;
+        _busy.Value = true;
+        _status.Value = listMeasurements ? "正在加载测点…" : "正在读取最新 200 行…";
+        _ = QueryAsync(_draft.Value, _queryDatabase.Value, _measurement.Value, listMeasurements, source, generation, dispatcher);
+    }
+
+    private async Task QueryAsync(Draft draft, string db, string measurement, bool list,
+        CancellationTokenSource source, long generation, IDispatcher dispatcher)
+    {
+        string status;
+        IReadOnlyList<string>? names = null;
+        QueryResultPage? page = null;
+        try
+        {
+            using var client = new InfluxHttpClient(draft.Profile(), draft.Password, draft.AllowHttpAuth);
+            if (list)
+            {
+                var all = await client.ListMeasurementsAsync(db, source.Token).ConfigureAwait(false);
+                names = all.Take(200).ToArray();
+                status = $"测点列表：{names.Count} 项（最多 200 项，可手工输入其他测点名）";
+            }
+            else
+            {
+                page = await client.ReadMeasurementPreviewAsync(db, measurement, 200, source.Token).ConfigureAwait(false);
+                status = $"读取完成：{page.RowCount} 行 / {page.Columns.Count} 列" +
+                    (page.Columns.Count == 0 ? "（服务器未返回列结构）" : "");
+            }
+        }
+        catch (OperationCanceledException) { status = "查询已取消。"; }
+        catch (InfluxClientException ex)
+        {
+            status = ex.Failure switch
+            {
+                InfluxFailure.HttpStatus when (int?)ex.StatusCode is 401 or 403 => "认证失败或无查询权限。",
+                InfluxFailure.Timeout => "查询超时。",
+                InfluxFailure.Network => "网络或 TLS 验证失败。",
+                InfluxFailure.ResponseTooLarge => "预览响应超出有界容量，请缩小查询范围。",
+                InfluxFailure.ServerError => "服务器拒绝查询，请检查数据库、测点和权限。",
+                _ => "查询失败或响应格式不受支持。"
+            };
+        }
+        catch (ArgumentException) { status = "请检查连接、数据库和测点名称。HTTP 认证需显式允许。"; }
+        catch (InvalidOperationException) { status = "指定数据库不在当前连接的作用域内。"; }
+        catch { status = "查询失败。"; }
+        finally { source.Dispose(); }
+        try
+        {
+            dispatcher.Post(() =>
+            {
+                if (generation != _generation) return;
+                _request = null;
+                _busy.Value = false;
+                _status.Value = status;
+                if (names is not null) _measurements.Value = names;
+                if (page is not null) _result.Value = page;
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private async Task CopyCellAsync()
+    {
+        var page = _result.Value;
+        var selected = _cell.Value;
+        var clipboard = Root?.Platform.Clipboard;
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (page is null || selected is not { } cell || clipboard?.IsSupported != true || dispatcher is null)
+        {
+            _status.Value = "请选择单元格；当前平台须支持剪贴板。";
+            return;
+        }
+        var value = page.GetValue(cell.Row, cell.Col);
+        // Missing has no value to copy, null is explicit NULL, and empty string stays empty.
+        if (value.Kind == ResultValueKind.Missing) { _status.Value = "缺失字段没有原始值。"; return; }
+        string raw = value.Kind == ResultValueKind.Null ? "NULL" : value.Value ?? "";
+        long generation = _generation;
+        bool success = false;
+        try { success = await clipboard.SetTextAsync(raw).ConfigureAwait(false); }
+        catch { }
+        try { dispatcher.Post(() => { if (generation == _generation) _status.Value = success ? "已复制原始值。" : "复制失败。"; }); }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private Node BuildQueryPanel()
+    {
+        bool busy = _busy.Value;
+        var names = _measurements.Value.Select(x => (Node)ActionButton("measurement-" + x, new ResultValue(ResultValueKind.String, x).DisplayText(80),
+            () => SetMeasurement(x), !busy, x == _measurement.Value)).ToList();
+        if (names.Count == 0) names.Add(new Text("加载测点或手动填写名称。") { Class = "note" });
+        var grid = new List<Node>();
+        var page = _result.Value;
+        if (page is not null)
+        {
+            int rs = _rowOffset.Value, cs = _columnOffset.Value;
+            int re = Math.Min(rs + RowWindow, page.RowCount), ce = Math.Min(cs + ColumnWindow, page.Columns.Count);
+            var header = new List<Node> { new Text("#") { Class = "grid-index" } };
+            for (int c = cs; c < ce; c++)
+                header.Add(new Div { Class = "grid-header", Children = [new Text(new ResultValue(ResultValueKind.String, page.Columns[c]).DisplayText(70))] });
+            if (page.Columns.Count > 0) grid.Add(new Div { Class = "grid-line", Children = [.. header] });
+            for (int r = rs; r < re; r++)
+            {
+                var row = new List<Node> { new Text((r + 1).ToString()) { Class = "grid-index" } };
+                for (int c = cs; c < ce; c++)
+                {
+                    int rr = r, cc = c;
+                    var cell = ActionButton($"result-{rr}-{cc}", page.GetValue(rr, cc).DisplayText(70),
+                        () => _cell.Value = (rr, cc), true, _cell.Value == (rr, cc));
+                    cell.Class = "grid-cell";
+                    row.Add(cell);
+                }
+                grid.Add(new Div { Class = "grid-line", Children = [.. row] });
+            }
+            if (page.RowCount == 0) grid.Add(new Text("无数据") { Class = "note" });
+        }
+        else grid.Add(new Text("执行预览后显示结果；默认只读。") { Class = "note" });
+
+        var details = page is not null && _cell.Value is { } selected
+            ? $"第 {selected.Row + 1} 行 · {page.Columns[selected.Col]}：{page.GetValue(selected.Row, selected.Col).DisplayText(500)}"
+            : "选择单元格后可复制原始值。";
+        return new Div { Class = "panel", Children = [
+            new Text("查询预览（只读）") { Class = "section" },
+            new Text("当前连接：" + _draft.Value.Name) { Class = "note" },
+            ActionButton("back", "返回连接管理", BackToConnection),
+            Field("数据库", "query-db", _queryDatabase.Value, SetQueryDatabase, !busy && string.IsNullOrWhiteSpace(_draft.Value.Database)),
+            new Div { Class = "row", Children = [ActionButton("load-measurements", "加载测点", () => StartQuery(true), !busy)] },
+            new Div { Class = "database-list", Children = [..names] },
+            Field("测点名称", "query-measurement", _measurement.Value, SetMeasurement, !busy),
+            new Div { Class = "row", Children = [
+                ActionButton("preview-query", "读取最新 200 行", () => StartQuery(false), !busy, true),
+                ActionButton("cancel-query", "取消", () => { ClearTest(); _status.Value = "已取消。"; }, busy),
+                ActionButton("copy-cell", "复制原始值", () => _ = CopyCellAsync(), _cell.Value is not null)
+            ] },
+            new Div { Class = "status", Children = [new Text(_status.Value)] },
+            new Div { Class = "row", Children = [
+                ActionButton("prev-rows", "上一组行", () => _rowOffset.Value -= RowWindow, _rowOffset.Value > 0),
+                ActionButton("next-rows", "下一组行", () => _rowOffset.Value += RowWindow, page is not null && _rowOffset.Value + RowWindow < page.RowCount),
+                ActionButton("prev-cols", "上一组列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
+                ActionButton("next-cols", "下一组列", () => _columnOffset.Value += ColumnWindow, page is not null && _columnOffset.Value + ColumnWindow < page.Columns.Count),
+                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {_rowOffset.Value + 1}–{Math.Min(_rowOffset.Value + RowWindow, page.RowCount)} / {page.RowCount}")
+            ] },
+            new Div { Class = "grid-window", Children = [..grid] },
+            new Text(details) { Class = "note" }
+        ] };
+    }
+
     protected override string? GlobalStyleSheet => """
         .page { width: 100%; height: 100%; display: flex; flex-direction: column; background-color: var(--aw-bg); color: var(--aw-text); padding: 20px; gap: 14px; }
         .header { display: flex; flex-direction: column; gap: 4px; }
@@ -248,6 +460,11 @@ internal sealed class MainPage : Component
         .input { width: 100%; }
         .status { padding: 10px; border: 1px solid var(--aw-border); border-radius: 6px; }
         .entry { flex-shrink: 0; width: 100%; }
+        .grid-window { min-height: 100px; max-height: 360px; overflow-x: auto; overflow-y: auto; border: 1px solid var(--aw-border); }
+        .grid-line { display: flex; flex-direction: row; align-items: center; gap: 2px; }
+        .grid-index { width: 44px; flex-shrink: 0; font-size: 12px; padding: 4px; }
+        .grid-header { width: 130px; flex-shrink: 0; font-weight: 600; padding: 4px; border-bottom: 1px solid var(--aw-border); }
+        .grid-cell { width: 130px; flex-shrink: 0; height: 28px; overflow: hidden; }
         .database-list { min-height: 80px; max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--aw-border); border-radius: 6px; }
         """;
 
@@ -297,7 +514,7 @@ internal sealed class MainPage : Component
                         ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value)
                     ] }
                 ] },
-                new Div { Class = "panel", Children = [
+                _queryMode.Value ? BuildQueryPanel() : new Div { Class = "panel", Children = [
                     new Text(selected ? "编辑连接" : "新建连接") { Class = "section" },
                     Field("连接名称", "name", d.Name, v => Change(x => x with { Name = v }), !busy),
                     Field("服务地址（含端口或反向代理路径）", "address", d.Address, v => Change(x => x with { Address = v, Password = "", AllowHttpAuth = false }), !busy),
@@ -310,6 +527,7 @@ internal sealed class MainPage : Component
                     new Div { Class = "row", Children = [
                         ActionButton("save", "保存连接", Save, !busy && _canSave.Value, true),
                         ActionButton("test", "测试连接", StartTest, !busy),
+                        ActionButton("open-query", "查询预览", OpenQuery, !busy),
                         ActionButton("cancel", "取消测试", () => { ClearTest(); _status.Value = "已取消。"; }, busy)
                     ] },
                     new Div { Class = "status", Children = [new Text(_status.Value)] },

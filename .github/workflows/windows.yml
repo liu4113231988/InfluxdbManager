@@ -31,3 +31,25 @@ jobs:
         run: |
           $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--self-test" -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Native AOT smoke failed: $($p.ExitCode)" }
+
+
+  # Deliberately isolated: upstream DataGrid has optional reflection paths. It is not shipped in the app.
+  grid-probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet restore tests/InfluxdbManager.GridProbe --locked-mode
+      - run: dotnet build tests/InfluxdbManager.GridProbe -c Release --no-restore
+      - run: dotnet run --project tests/InfluxdbManager.GridProbe -c Release --no-build
+      - name: Publish isolated Windows Native AOT grid probe
+        shell: pwsh
+        run: |
+          dotnet publish tests/InfluxdbManager.GridProbe -c Release -r win-x64 -p:PublishAot=true -p:TrimmerSingleWarn=false -o artifacts/grid-probe 2>&1 | Tee-Object -FilePath grid-aot.log
+          if ($LASTEXITCODE -ne 0) { throw "Grid probe publish failed" }
+          if (Select-String -Path grid-aot.log -Pattern 'warning IL3050') { throw "Unexpected IL3050 in isolated grid probe" }
+      - name: Run native grid virtualization and bounded page probe
+        run: ./artifacts/grid-probe/InfluxdbManager.GridProbe.exe
