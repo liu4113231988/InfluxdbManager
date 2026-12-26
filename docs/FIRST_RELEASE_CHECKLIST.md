@@ -6,7 +6,7 @@
 - 已有真实 InfluxDB 1.12.3 / MiniInflux v0.11.0 隔离回归：连接、认证、数据库/RP、元数据/Series、查询/流式分页/完整导出（InfluxDB）、CQ 实际调度/回填、用户与 Token、诊断/统计与真实 KILL、单点及 LP 文件批量写入。已验证精确 Int64、纳秒、微秒、受限权限拒绝、明确目标确认、失败不重试。
 - 已有新版连接文件导入/导出及设置：严格格式校验、无秘密归档、合并预览、重复跳过、同名重命名、不覆盖现有连接/导出文件；主题/查询与写入超时/行组/批次设置原子保存。
 - 写入限制：确认相同时间/Tag/Field 可能覆盖；无法证明的失败批次可能部分成功，不自动重试；要求读取既有 RP，MiniInflux v0.11.0 字面反斜杠存在后端丢失缺陷，无法验证兼容时预先拦截。不能把受支持范围夸大为任意 LP 或全量事务。
-- Release 构建和本地自动化通过；Windows 候选 CI 待核验（构建、AOT、原生自检、实际桌面启动/关闭、ZIP 和 SHA256）。
+- Release 构建和本地自动化通过；Windows [CI #51928977484](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51928977484) 已全绿：构建、Native AOT、原生自检、托管 Windows 实际主窗口响应与正常关闭、ZIP 和 SHA256。正式 App 无裁剪警告。候选包[下载](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51928977484/artifacts/17904207896)（14 天保留期，非 Release）；独立下载校验 ZIP 完整，内层大小 19,468,445 B，SHA256 `71a4518ed5e505cce31b90ca3888e3785c4bb9aded8ad888b1390ea5aa7e071e`，x64 EXE 16,717,824 B，包含 .NET/AwAUI/InfluxDBStudio 许可声明。测试候选含 PDB 调试符号，正式发布可单独提供符号包。
 - NuGet App 直接及传递依赖漏洞扫描使用官方 nuget.org 源（本轮无已知漏洞），不等于完整安全审计。
 
 ## 发布前必做桌面验收（使用实际 Windows 预期部署环境）
