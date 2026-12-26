@@ -20,6 +20,6 @@
 - GitHub 空仓库已建立：[InfluxdbManager/main](https://github.com/liu4113231988/InfluxdbManager)，初始化提交 `1faf6b2aaa44cc704bfaef124eb77e8d7ad43194`，远端 tree 与本地初始化 tree 完全一致。使用默认主分支普通提交，未发布版本。
 - 首次 Windows x64 CI [#51901186907](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51901186907) 2026-12-26 全部成功：锁定 restore、Release build、managed smoke、win-x64 Native AOT publish、执行原生 EXE --self-test。P0-03 已完成。未验证真实桌面窗口和 DataGrid。
 - 新增 `InfluxHttpClient`：连接专属可复用 HttpClient、严格默认 TLS、Basic 认证仅 HTTPS（明文 HTTP 须显式启用）、拒绝自动重定向、保留代理路径、Ping 版本/耗时、仅非限定库的 SHOW DATABASES、Unicode 和重复项处理、HTTP/JSON 错误分类和脱敏、2 MiB 元数据上限、整体超时和调用方取消。凭据未持久化。P1-02a 完成，P1-01/P1-02b 保持未完成。
-- 验证：.NET 10 Release build 0 warning / 0 error；managed smoke 和应用 --self-test 通过。模拟覆盖 401/302、HTTP 200 内错误、格式异常、空列表、Unicode、超限、超时/取消、凭据脱敏、限定库阻止枚举。专用 IPv4 回环 TCP fixture 真实发起 HTTP Basic、反向代理路径、Ping、数据库查询及禁止重定向，未访问生产库。新增代码 Windows AOT CI 待验证。
-- CI checkout/setup-dotnet 更新为 v5，修复 v4 Node.js 20 弃用提示；新 CI 待运行。未来不同时发布 Linux/macOS。
-- 下一步：验收新 CI，继续 P0-04/05（真实 Windows 与数据表格 AOT），并在 P1 完成受限数据库验证与连接管理 UI；真实 InfluxDB/MiniInflux 兼容性尚未验证。
+- 验证：.NET 10 Release build 0 warning / 0 error；managed smoke 和应用 --self-test 通过。模拟覆盖 401/302、HTTP 200 内错误、格式异常、空列表、Unicode、超限、超时/取消、凭据脱敏、限定库阻止枚举。专用 IPv4 回环 TCP fixture 真实发起 HTTP Basic、反向代理路径、Ping、数据库查询及禁止重定向，未访问生产库。新增代码提交 `ffa5060bdc207f6d65278cf7f42c0ddc625617ad` 的 [Windows CI #51901519380](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51901519380) 全部成功：锁定 restore、Release、managed smoke、win-x64 Native AOT 编译及原生 EXE 自检通过；日志中未出现 IL2026/IL3050。
+- CI checkout/setup-dotnet 更新为 v5，修复 v4 Node.js 20 弃用提示；新版 Actions CI 通过，未出现此前 Node.js 20 弃用警告。未来不同时发布 Linux/macOS。
+- 下一步：继续 P0-04/05（真实 Windows 与数据表格 AOT），并在 P1 完成受限数据库验证与连接管理 UI；真实 InfluxDB/MiniInflux 兼容性尚未验证。
