@@ -262,6 +262,8 @@ public sealed partial class InfluxHttpClient : IDisposable
         ValidateDatabase(database);
         if (limit < 1 || limit > QueryResultPage.MaxRows)
             throw new ArgumentOutOfRangeException(nameof(limit));
+        if (_database is not null && measurement.Any(c=>c is '"' or '\\'))
+            throw new ArgumentException("Ambiguous escaped measurement is disabled for scoped profiles.");
         string identifier = QuoteIdentifier(measurement);
         string query = "SELECT * FROM " + identifier + " ORDER BY time DESC LIMIT " +
             limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -301,7 +303,7 @@ public sealed partial class InfluxHttpClient : IDisposable
         while (await QueryIoAsync(() => envelopes.MoveNextAsync().AsTask(), cancellationToken).ConfigureAwait(false))
         {
             lastPartial = false;
-            using var pages = InfluxQueryStream.Parse(envelopes.Current, budget.Token).GetEnumerator();
+            using var pages = InfluxQueryStream.Parse(envelopes.Current, budget.Token, allowUnnamedSeries:query.TrimStart().StartsWith("SHOW ",StringComparison.OrdinalIgnoreCase)).GetEnumerator();
             while (MoveQueryPage(pages, cancellationToken))
             {
                 var chunk = pages.Current;

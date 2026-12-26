@@ -16,11 +16,11 @@ internal sealed partial class MainPage
     private readonly State<bool> _configurationMode=new(false);
     private readonly State<ConnectionMergePlan?> _importPlan=new((ConnectionMergePlan?)null);
     private string _settingsRevision="";
-    private sealed record SettingsDraft(UiTheme Theme=UiTheme.System,string Metadata="15",string Full="10",string Rows="25",string Batch="1000",string Write="60")
+    private sealed record SettingsDraft(UiTheme Theme=UiTheme.System,string Metadata="15",string Full="10",string Rows="25",string Batch="1000",string Write="60",ResultTimeMode TimeMode=ResultTimeMode.Raw)
     {
-        internal static SettingsDraft From(ManagerSettings s)=>new(s.Theme,s.MetadataTimeoutSeconds.ToString(),s.FullQueryMinutes.ToString(),s.ResultRows.ToString(),s.WriteBatchPoints.ToString(),s.WriteTimeoutSeconds.ToString());
+        internal static SettingsDraft From(ManagerSettings s)=>new(s.Theme,s.MetadataTimeoutSeconds.ToString(),s.FullQueryMinutes.ToString(),s.ResultRows.ToString(),s.WriteBatchPoints.ToString(),s.WriteTimeoutSeconds.ToString(),s.TimeMode);
         internal ManagerSettings Value()=>new(Theme,int.Parse(Metadata,NumberStyles.None,CultureInfo.InvariantCulture),int.Parse(Full,NumberStyles.None,CultureInfo.InvariantCulture),
-            int.Parse(Rows,NumberStyles.None,CultureInfo.InvariantCulture),int.Parse(Batch,NumberStyles.None,CultureInfo.InvariantCulture),int.Parse(Write,NumberStyles.None,CultureInfo.InvariantCulture));
+            int.Parse(Rows,NumberStyles.None,CultureInfo.InvariantCulture),int.Parse(Batch,NumberStyles.None,CultureInfo.InvariantCulture),int.Parse(Write,NumberStyles.None,CultureInfo.InvariantCulture),TimeMode);
     }
     private readonly State<SettingsDraft> _settingsDraft=new(new());
     private void LoadSettings()
@@ -134,6 +134,8 @@ internal sealed partial class MainPage
             new Div{Class="row",Children=[..Enum.GetValues<UiTheme>().Select(theme=>(Node)ActionButton("settings-theme-"+theme,theme==UiTheme.Light?"浅色":theme==UiTheme.Dark?"深色":"跟随系统",()=>_settingsDraft.Value=d with{Theme=theme},enabled,d.Theme==theme))]},
             Field("元数据与普通查询超时（5–120 秒）","settings-metadata",d.Metadata,v=>_settingsDraft.Value=_settingsDraft.Value with{Metadata=v},enabled),
             Field("完整查询/导出超时（1–30 分钟）","settings-full",d.Full,v=>_settingsDraft.Value=_settingsDraft.Value with{Full=v},enabled),
+            new Text("时间列默认显示（原始值复制/导出不改变）"){Class="note"},
+            new Div{Class="row",Children=[..Enum.GetValues<ResultTimeMode>().Select(mode=>(Node)ActionButton("settings-time-"+mode,TimeModeLabel(mode),()=>_settingsDraft.Value=_settingsDraft.Value with{TimeMode=mode},enabled,d.TimeMode==mode))]},
             Field("查询结果每组行数（10–100）","settings-rows",d.Rows,v=>_settingsDraft.Value=_settingsDraft.Value with{Rows=v},enabled),
             Field("导入每批最大点数（1–5000）","settings-batch",d.Batch,v=>_settingsDraft.Value=_settingsDraft.Value with{Batch=v},enabled),
             Field("单批写入请求超时（5–120 秒）","settings-write",d.Write,v=>_settingsDraft.Value=_settingsDraft.Value with{Write=v},enabled),

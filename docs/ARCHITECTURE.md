@@ -5,7 +5,7 @@
 - .NET 10 LTS（net10.0），Windows x64 Native AOT；不回退至 WPF/WinForms/WebView，也不引入额外运行时。
 - AwAUI 0.3.24 固定版本，Fluent/CSS，纯 C# UI。原因：该版本 AwAUI.Markup 生成器引用 Roslyn 5.12，.NET 10 SDK 10.0.405/Roslyn 5.9 不兼容。暂不添加 .awaui / 反射依赖；升级必须有明确收益和 AOT 回归。
 - 数据表格采用显式列、强类型取值委托及虚拟化；AwAUI DataGrid 0.3.24 自身声明 IsAotCompatible=false，自动列及字符串绑定路径依赖反射。接入前逐路径验证，记录上游警告；不得全局屏蔽 IL2026/IL3050。
-- InfluxQL 编辑器是独立模块：先可用基本编辑控件，再实现词法高亮、IME、选择剪贴板、撤销重做、快捷键、格式化及上下文补全；大型/多语句 SQL 必须真实测试。
+- InfluxQL 编辑器独立词法模块，原生 TextArea.HighlightSpans 内联语法着色、按需上下文补全、快捷键、选择、历史和撤销；IME 组合期间不处理编辑快捷键。文档/单语句/语句数有界，全批次先校验、去除确认为注释的文本、统一外部空白，各语句 GET 且结果带 statement_id。对 MiniInflux 解析器有歧义的 INTO 和限定库标识符转义 fail closed，不开放任意写 SQL。
 
 ## 分层与目标目录
 
@@ -38,3 +38,5 @@ Core 不依赖 UI；UI 将 I/O 和解析交给 Core，主线程只发布批次�
 参考： [AwAUI v0.3.24](https://github.com/AwAUI/AwAUI/releases/tag/v0.3.24)、[Native AOT](https://awaui.com/docs/native-aot)、[InfluxDB 1.x HTTP API](https://docs.influxdata.com/influxdb/v1/tools/api/)。
 
 - Line Protocol：结构化点或 UTF-8 文件/文本先完全校验并固定临时磁盘计划，字节/点数/行长有界，逐批 POST 固定数据库与 RP。只接受 /write 的 HTTP 204，失败批次可能部分成功或未知；不重试、不伪称新增唯一点数。MiniInflux 0.11.0 字面反斜杠会被错误丢弃，无法验证兼容时预先拒绝含该字符的计划。
+
+- 所选行以固定批次及物理行号标识，跨批次选择/导出原值，当前批排序和时区/Epoch 展示仅改显示、不改原始值及导出顺序。剪贴板有点数/字符/字节限额，大结果走磁盘导出。

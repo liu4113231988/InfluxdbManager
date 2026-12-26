@@ -42,17 +42,19 @@
 ## P3 InfluxQL 与结果（核心纵向闭环）
 - [ ] P3-01 InfluxQL 查询执行（全篇/选中/当前语句）、取消、耗时、历史、命令日志；保留真实服务器错误、部分成功、多 statement/series。
   - [x] P3-01a 固定只读测点最新 200 行预览与单语句自由输入 SELECT（不限库连接支持只读 SHOW），GET + 严格词法校验阻止 INTO、变更关键字和多语句；限定库只允许无库/RP 限定符的 SELECT。支持取消、显示耗时、部分错误保留已收到数据。
-  - [ ] P3-01b 完整多语句、选中/当前语句执行、显式写操作确认、历史、服务器受控错误文本与命令日志。
-- [ ] P3-02 高亮、行号、搜索替换、撤销重做、复制、快捷键（Ctrl+Enter/Ctrl+Space/Ctrl+/）、格式化；保留引号、正则、注释语义，验证中文 IME。已实现独立会话多行输入、生成 SELECT 和执行/取消按钮；注释当前保守拒绝，完整编辑器待实现。
-- [ ] P3-03 上下文补全：数据库/RP/Measurement/Tag/Field、关键字、时间范围、WHERE、GROUP BY、函数；有界异步元数据、避免跨环境提示。
+  - [x] P3-01b1 有界多条只读语句、选中/当前语句、全部先校验再逐条独立 GET、按 statement_id 区分结果及本会话历史；双后端真实测试。
+  - [ ] P3-01b2 任意写 SQL 与完整语法、持久化可选历史、服务器受控错误文本与命令日志；写入/管理仍独立入口。
+- [ ] P3-02 高亮、行号、搜索替换、撤销重做、复制、快捷键（Ctrl+Enter/Ctrl+Space/Ctrl+/）、格式化；保留引号、正则、注释语义，验证中文 IME。已实现原生 TextAreaHighlightSpans 内联颜色、行列位置、搜索替换、格式化、注释/取消、独立有界撤销/重做和快捷键；复杂语法、同步滚动行号栏及实际 Windows IME 仍待用户验收。
+- [ ] P3-03 上下文补全：数据库/RP/Measurement/Tag/Field、关键字、时间范围、WHERE、GROUP BY、函数；有界异步元数据、避免跨环境提示。已实现 Ctrl+Space 的关键字/函数、当前库测点、匹配测点字段/Tag、已选 Tag 值；未缓存元数据按需读取；更复杂的限定符/子查询/函数签名后续增强。
 - [ ] P3-04 流式查询：ResponseHeadersRead、chunked，多 JSON 对象解析、类型保真、有界批次、服务器取消能力探测，建立假 HTTP 服务测试。
   - [x] P3-04a 核心异步流枚举与逐 JSON 对象解析（8 MiB 单 envelope、最多 200 行/页、有界深度/字符；跨网络片段、多 series/标签、部分标志、异常/截断和取消）；真实 InfluxDB 1.12.3 两个 Tag 分组共 450 行无重复/遗漏。
   - [x] P3-04b1 完整流式导出及磁盘分页：双文件固定长度索引、随机访问、有界空间（每结果 512 MiB / 10 万页、进程总 1 GiB）、会话关闭释放，完成后切换结果；取消失败保留旧结果。默认有界预览仍保留，可主动选择完整磁盘读取或直接导出。
-  - [ ] P3-04b2 可配置请求超时、服务器取消能力探测和多语句结果。完整读取/导出当前 10 分钟总预算，容量/超时明确失败。
+  - [ ] P3-04b2 可配置请求超时、服务器取消能力探测和多语句结果。已支持可配置总预算和多只读 statement 结果，服务器 KILL 专用入口已验证；通用查询任务与服务器查询 ID 的自动映射待补。
 - [ ] P3-05 结果网格默认只读、动态列/空结果保留字段、类型/NULL/时区显示、复制选中行或单元格、排序、分页/虚拟化、完整长文本查看。
   - [x] P3-05a 有界结果页、按列位置存储（重名列保真），整数/指数形式/NULL/缺失与原始字符串，25 行×6 列窗口化展示及选择；不将上游反射 DataGrid 作为正式 App 依赖。
   - [x] P3-05b 多批次/Series/Tag 选择，首批先于 HTTP EOF 显示，会话间保留 SQL 和所选批次；有界结果不静默截断。
   - [x] P3-05c 完整磁盘缓存上一批/下一批/指定批次随机访问，百万行合成数据及真实查询测试通过。
+  - [x] P3-05d 跨批次选择行、原始 CSV/JSON 复制与导出、当前批稳定精确数值排序、长值只读预览、UTC/本地/Epoch ns/ms 显示（纳秒与原值保真）。真实 Windows 剪贴板仍待验收。
 - [ ] P3-06 CSV/JSON 流式导出、UTF-8、转义逗号/引号/换行、取消保留旧文件、多个 series/tag 保真；真实 InfluxDB 1.12.3 和 MiniInflux 验证。
   - [x] P3-06a 完整查询直接流式导出或导出完整缓存：JSON（chunk/series/tag、原始值和缺失索引）；保真长表 CSV（固定 schema + cell 记录，JSON 字面值）与同列结构宽表 CSV（Excel 可读、公式风险文本显式前缀保护）。导出采用同目录临时文件及成功后原子移动/替换，取消、异常、结构不一致保留原文件。真实 InfluxDB 1.12.3 450 行验证。
   - [ ] P3-06b Windows 真机保存对话框与 MiniInflux 回归，以及进一步优化大数据导出吞吐。
@@ -78,7 +80,7 @@
 
 ## P5 全量验收、性能与发布准备
 - [ ] P5-01 客户端协议、解析、转义、错误、取消、资源释放、新版连接导入导出及设置回归；确定支持矩阵。
-- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux v0.11.0 实例集成：已有独立带认证 fixture、库/RP/测点/Series 管理、拒绝权限及精确值/时间戳回归；CQ 基本调度执行/删除、回填与 reader 拒绝已验证；真实 InfluxDB 用户/授权、MiniInflux Token、双后端诊断/统计与运行查询终止亦已验证；类型化单点及 LP 文件写入、时间戳与权限拒绝亦已验证；复杂 CQ、MiniInflux 全量导出及更多能力待补。
+- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux v0.11.0 实例集成：已有独立带认证 fixture、库/RP/测点/Series 管理、拒绝权限及精确值/时间戳回归；CQ 基本调度执行/删除、回填与 reader 拒绝已验证；真实 InfluxDB 用户/授权、MiniInflux Token、双后端诊断/统计与运行查询终止亦已验证；类型化单点及 LP 文件写入、时间戳与权限拒绝亦已验证；新增两真实后端 450 grouped rows + 第二语句、磁盘分页及完整 JSON/长表 CSV、跨批选择导出回归；复杂 CQ 等更多能力待补。
 - [ ] P5-03 Windows 真机 UI 测试：空/慢/异常连接、切换、关闭、中文/DPI/RDP、键盘焦点、Tab、网格和编辑器大文本；默认只读与危险操作确认。
 - [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
 - [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
@@ -93,7 +95,7 @@
 | ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置、会话与分层对象浏览已实现；完整树及真机待完成 |
 | CreateDatabaseDialog、数据库右键命令 | P4-01 | 已迁移独立管理面板数据库创建/删除/刷新；右键整合后续 |
 | MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 只读元数据已部分迁移；测点及其全部 Series 删除、标签等号筛选删除、库级及测点级分页已验证，复杂标签/完整 key 待补 |
-| QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 只读查询、分批结果、完整缓存/CSV/JSON 已实现；完整编辑器、通用管理语句、多标签工作区待完成 |
+| QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 只读多语句、原生语法着色/补全、快捷键、历史、分批结果、选中/全量 CSV/JSON、磁盘、时间显示和当前批排序已实现；完整语法、通用写管理语句、多标签工作区待完善 |
 | RetentionPolicyControl / RetentionPolicyDialog | P4-03 | 列表、创建/编辑/删除、默认策略已双后端验证；不支持的参数降级 |
 | ContinuousQueryControl / CreateContinuousQueryDialog / BackFillDialog | P4-04 | 双后端基础 CQ/实际调度/回填已验证；任意/复杂定义待补 |
 | InfluxDbUsersControl / CreateUserDialog / EditUserDialog / UserPasswordDialog / GrantPrivilegeDialog / EditPrivilegeDialog | P4-05 | 已迁移 InfluxDB 账户/权限及 MiniInflux 原生 Token 管理 |

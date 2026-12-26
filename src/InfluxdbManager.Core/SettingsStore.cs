@@ -6,11 +6,11 @@ namespace InfluxdbManager.Core;
 
 public enum UiTheme { System,Light,Dark }
 public sealed record ManagerSettings(UiTheme Theme=UiTheme.System,int MetadataTimeoutSeconds=15,int FullQueryMinutes=10,
-    int ResultRows=25,int WriteBatchPoints=1000,int WriteTimeoutSeconds=60)
+    int ResultRows=25,int WriteBatchPoints=1000,int WriteTimeoutSeconds=60,ResultTimeMode TimeMode=ResultTimeMode.Raw)
 {
     public void Validate()
     {
-        if(!Enum.IsDefined(Theme)||MetadataTimeoutSeconds is<5 or>120||FullQueryMinutes is<1 or>30||
+        if(!Enum.IsDefined(Theme)||!Enum.IsDefined(TimeMode)||MetadataTimeoutSeconds is<5 or>120||FullQueryMinutes is<1 or>30||
             ResultRows is<10 or>100||WriteBatchPoints is<1 or>5000||WriteTimeoutSeconds is<5 or>120)
             throw new ArgumentException("Invalid settings range.");
     }

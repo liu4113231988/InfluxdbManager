@@ -70,10 +70,15 @@ jobs:
             else { Write-Warning "Missing .NET notice at SDK path: $name; verify before formal release" }
           }
           New-Item -ItemType Directory -Force artifacts/candidate | Out-Null
-          Compress-Archive -Path "$dir/*" -DestinationPath artifacts/candidate/InfluxdbManager-win-x64-aot-candidate.zip -Force
+          $stage = "artifacts/candidate-stage"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "$dir/*" -Destination $stage -Recurse -Force
+          # Debug symbols are not needed for execution; keep the actual app package lean.
+          Get-ChildItem $stage -Recurse -File -Filter "*.pdb" | Remove-Item -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath artifacts/candidate/InfluxdbManager-win-x64-aot-candidate.zip -Force
           $hash = Get-FileHash artifacts/candidate/InfluxdbManager-win-x64-aot-candidate.zip -Algorithm SHA256
           "$($hash.Hash.ToLowerInvariant())  InfluxdbManager-win-x64-aot-candidate.zip" | Set-Content artifacts/candidate/SHA256SUMS.txt
-          Get-ChildItem $dir -File -Recurse | Select-Object FullName,Length | Out-File artifacts/candidate/PackageFiles.txt
+          Get-ChildItem $stage -File -Recurse | Select-Object FullName,Length | Out-File artifacts/candidate/PackageFiles.txt
       - name: Upload non-release candidate
         uses: actions/upload-artifact@v4
         with:

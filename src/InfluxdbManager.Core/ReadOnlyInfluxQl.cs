@@ -15,6 +15,10 @@ public static class ReadOnlyInfluxQl
             throw new ArgumentException("Query must contain 1–8192 characters.");
         if (query.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
             throw Unsafe();
+        // MiniInflux v0.11 scans the SELECT field portion for " INTO " without quote awareness.
+        // Even a quoted alias/literal could be interpreted as a write. Fail closed across presets.
+        if(query.Contains(" INTO ",StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("INTO-like syntax inside quoted text is unsafe across supported backends.");
         string? first = null;
         string previous = "";
         bool ended = false;
@@ -32,7 +36,10 @@ public static class ReadOnlyInfluxQl
             if (c is '\'' or '"')
             {
                 if (first is null) throw Unsafe();
+                int quotedStart=i;
                 ReadQuoted(query, ref i, c, regex: false);
+                if(databaseScoped && c=='"' && query.AsSpan(quotedStart,i-quotedStart).Contains('\\'))
+                    throw new ArgumentException("Escaped identifier is ambiguous for scoped MiniInflux-compatible queries.");
                 previous = "VALUE";
                 continue;
             }

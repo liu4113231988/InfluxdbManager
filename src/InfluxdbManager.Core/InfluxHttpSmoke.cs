@@ -59,13 +59,15 @@ internal static class InfluxHttpSmoke
                    new FakeHandler((request, _) =>
                    {
                        Require(Uri.UnescapeDataString(request.RequestUri!.Query) ==
-                           "?db=db&q=SELECT * FROM \"a\\\";DROP DATABASE db\" ORDER BY time DESC LIMIT 2", "Generated preview query is not safely quoted.");
+                           "?db=db&q=SELECT * FROM \"a;DROP DATABASE db\" ORDER BY time DESC LIMIT 2", "Generated preview query is not safely quoted.");
                        return Task.FromResult(JsonResponse("""{"results":[{"series":[{"columns":["time","value","null","missing"],"values":[["2026-01-01T00:00:00Z",9223372036854775807,null]]}]}]}"""));
                    })))
         {
-            var page = await preview.ReadMeasurementPreviewAsync("db", "a\";DROP DATABASE db", 2);
+            var page = await preview.ReadMeasurementPreviewAsync("db", "a;DROP DATABASE db", 2);
             Require(page.RowCount == 1 && page.GetValue(0, 1).Value == "9223372036854775807" &&
                 page.GetValue(0, 2).Kind == ResultValueKind.Null && page.GetValue(0, 3).Kind == ResultValueKind.Missing, "Typed result preview");
+            try { await preview.ReadMeasurementPreviewAsync("db", "a\".other"); throw new Exception("Ambiguous scoped identifier allowed."); }
+            catch (ArgumentException) { }
             try { await preview.ReadMeasurementPreviewAsync("other", "x"); throw new Exception("Cross-database preview allowed."); }
             catch (InvalidOperationException) { }
         }
