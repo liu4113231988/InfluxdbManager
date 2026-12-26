@@ -145,6 +145,7 @@ internal sealed partial class MainPage : Component
 
     private void ClearTest()
     {
+        CloseMetadataView();_treeSelection.Value=null;
         ResetConfiguration();
         ResetManagement();
         InvalidateRequest();
@@ -266,13 +267,13 @@ internal sealed partial class MainPage : Component
 
     private void Remove()
     {
-        if (_selected.Value is not Guid id || !_canSave.Value || _busy.Value || _queryMode.Value) return;
-        if (!_confirmDelete.Value)
-        {
-            _confirmDelete.Value = true;
-            _status.Value = "再次点击确认删除，仅删除本地连接配置，不会删除数据库。";
-            return;
-        }
+        if (_selected.Value is not Guid id || !_items.Value.Any(x=>x.Id==id) || !_canSave.Value || _busy.Value || _queryMode.Value) return;
+        _confirmDelete.Value=true;
+        _status.Value="请在二次确认弹窗核对本地连接。";
+    }
+    private void ConfirmRemove(Guid id)
+    {
+        if(!_confirmDelete.Value||_selected.Value!=id||!_canSave.Value||_busy.Value||_queryMode.Value||!_items.Value.Any(x=>x.Id==id))return;
         ClearTest();
         if (!Persist(_items.Value.Where(x => x.Id != id))) return;
         CloseSavedSessions(id, null);
@@ -426,6 +427,7 @@ internal sealed partial class MainPage : Component
         _queryMode.Value = true;
         var state = session.Snapshot!;
         _queryDatabase.Value = state.Database; _measurement.Value = state.Measurement; _tagKey.Value = state.Tag;
+        SelectTreeTarget(string.IsNullOrEmpty(state.Database)?new(session):new(session,state.Database,string.IsNullOrEmpty(state.Measurement)?null:state.Measurement));
         _treeFilter.Value = state.Filter; _measurementOffset.Value = state.MeasurementOffset;
         _databases.Value = state.Databases; _measurements.Value = state.Measurements;
         _retention.Value = state.Retention; _fields.Value = state.Fields; _tags.Value = state.Tags; _tagValues.Value = state.Values; _series.Value = state.Series;
@@ -445,6 +447,8 @@ internal sealed partial class MainPage : Component
         if (ReferenceEquals(_active.Value, session)) LeaveWorkspace();
         _sessions.Value = _sessions.Value.Where(s => !ReferenceEquals(s, session)).ToArray();
         session.Dispose();
+        if(_treeSelection.Value?.Session==session)
+            _treeSelection.Value=_active.Value is{} current?new(current,string.IsNullOrEmpty(_queryDatabase.Value)?null:_queryDatabase.Value,string.IsNullOrEmpty(_measurement.Value)?null:_measurement.Value):null;
         if (!_queryMode.Value) _status.Value = "查询会话已关闭。";
     }
 
@@ -467,6 +471,7 @@ internal sealed partial class MainPage : Component
         ResetMeasurementObjects();
         ResetResult(dropCache: true);
         _queryDatabase.Value = database;
+        CloseMetadataView();SelectTreeTarget(string.IsNullOrWhiteSpace(database)?new(session):new(session,database));
         session.TreeDatabaseCollapsed = false; session.TreeMeasurementCollapsed = false;session.MeasurementsLoaded=false;
         CloseEditorTransient();
         _managementDraft.Value = new();
@@ -483,7 +488,8 @@ internal sealed partial class MainPage : Component
         ResetResult(dropCache: true);
         ResetMeasurementObjects();
         _measurement.Value = measurement;
-        if(_active.Value is {} currentSession)currentSession.TreeMeasurementCollapsed=false;
+        CloseMetadataView();
+        if(_active.Value is {} currentSession){currentSession.TreeMeasurementCollapsed=false;SelectTreeTarget(string.IsNullOrEmpty(_queryDatabase.Value)?new(currentSession):new(currentSession,_queryDatabase.Value,string.IsNullOrEmpty(measurement)?null:measurement));}
         CloseEditorTransient();
         ClearAdvancedResults();
         DisposeWritePlan();
@@ -530,7 +536,7 @@ internal sealed partial class MainPage : Component
             case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = ""; break;
             case QueryAction.Values: _tagValues.Value = null; break;
             case QueryAction.Series: _series.Value = null; break;
-            case QueryAction.Preview: ResetResult(dropCache: true); break;
+            case QueryAction.Preview: CloseMetadataView();ResetResult(dropCache: true); break;
         }
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
@@ -668,6 +674,7 @@ internal sealed partial class MainPage : Component
     private void StartStreamQuery()=>StartStreamQuery(false);
     private void StartStreamQuery(bool current)
     {
+        if(!_busy.Value)CloseMetadataView();
         if (_busy.Value || _active.Value is not { } session) return;
         var statements=PrepareEditorStatements(session,current);if(statements is null)return;
         InvalidateRequest();
@@ -762,6 +769,7 @@ internal sealed partial class MainPage : Component
     private void StartDiskQuery()=>StartDiskQuery(false);
     private void StartDiskQuery(bool current)
     {
+        if(!_busy.Value)CloseMetadataView();
         if (_busy.Value || _active.Value is not { } session) return;
         var statements=PrepareEditorStatements(session,current);if(statements is null)return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
@@ -1042,7 +1050,7 @@ internal sealed partial class MainPage : Component
             ] },
             BuildSqlEditor(busy)
         ] };
-        var results = new Div { Id = "result-pane", Class = "result-pane", Children = [
+        Node results = _metadataView.Value is {} view ? BuildMetadataResult(view) : new Div { Id = "result-pane", Class = "result-pane", Children = [
             new Div { Class = "pane-heading", Children = [
                 new Text("查询结果") { Class = "pane-title" },
                 new Text(page is null ? "就绪 · 默认只读" : $"{page.RowCount:N0} 行 · {page.Columns.Count:N0} 列 · 当前批") { Class = "note" },
@@ -1120,8 +1128,8 @@ internal sealed partial class MainPage : Component
         button.Style = $"padding-left:{6 + 16 * level}px;";
         string icon=id.StartsWith("session-",StringComparison.Ordinal)?"server":id.StartsWith("db-",StringComparison.Ordinal)?"database":
             id.StartsWith("measurement-",StringComparison.Ordinal)?"measurement":"folder";
-        string marker=label.StartsWith("▾",StringComparison.Ordinal)?"▾":label.StartsWith("▸",StringComparison.Ordinal)?"▸":" ";
-        string title=label.TrimStart('▾','▸',' ');
+        string marker=id.StartsWith("measurement-",StringComparison.Ordinal)?" ":label.StartsWith("▾",StringComparison.Ordinal)?"▾":label.StartsWith("▸",StringComparison.Ordinal)?"▸":" ";
+        string title=marker!=" "&&label.Length>=3?label[3..]:label;
         if(id.StartsWith("db-",StringComparison.Ordinal)&&title.StartsWith("数据库 · ",StringComparison.Ordinal))title=title["数据库 · ".Length..];
         button.Children=[new Text(marker){Class="tree-disclosure"},WorkbenchGlyph(icon),new Text(title){Class="tree-node-label"}];
         return button;
@@ -1132,86 +1140,50 @@ internal sealed partial class MainPage : Component
     private Node BuildObjectTree()
     {
         bool busy = _busy.Value;
-        var items = new List<Node>();
-        bool Matches(string value) => string.IsNullOrEmpty(_treeFilter.Value) || value.Contains(_treeFilter.Value, StringComparison.OrdinalIgnoreCase);
-        var all = _databases.Value.Where(Matches).Take(201).ToList();
-        string selectedDb = _queryDatabase.Value;
+        var items=new List<Node>();
+        bool Matches(string value)=>string.IsNullOrEmpty(_treeFilter.Value)||value.Contains(_treeFilter.Value,StringComparison.OrdinalIgnoreCase);
+        var all=_databases.Value.Where(Matches).Take(201).ToList();
+        string selectedDb=_queryDatabase.Value;
         var session=_active.Value!;
-        if (!string.IsNullOrEmpty(selectedDb) && !all.Contains(selectedDb)) all.Insert(0, selectedDb);
-        if (all.Count > 200) items.Add(TreeText("显示前 200 项，输入名称筛选", 1));
-        if (all.Count == 0) items.Add(TreeText("点击刷新以加载数据库", 1));
-        foreach (var db in all.Take(200))
+        if(!string.IsNullOrEmpty(selectedDb)&&!all.Contains(selectedDb))all.Insert(0,selectedDb);
+        if(all.Count>200)items.Add(TreeText("显示前 200 项，可筛选其他库",1));
+        if(all.Count==0)items.Add(TreeText("右键连接刷新数据库",1));
+        foreach(var db in all.Take(200))
         {
-            bool chosen = db == selectedDb;
-            items.Add(TreeRow("db-" + db, (chosen && !session.TreeDatabaseCollapsed ? "▾  " : "▸  ") + "数据库 · " + new ResultValue(ResultValueKind.String, db).DisplayText(60)+(!_databases.Value.Contains(db)?"（未验证）":""),
-                () => {
-                    if(db!=_queryDatabase.Value)
-                    {
-                        SetQueryDatabase(db);
-                        if(!_managementMode.Value)LoadMeasurementPage(0);
-                    }
-                    else if(!session.MeasurementsLoaded&&!_managementMode.Value)
-                    {
-                        session.TreeDatabaseCollapsed=false;LoadMeasurementPage(0);
-                    }
-                    else{session.TreeDatabaseCollapsed=!session.TreeDatabaseCollapsed;_treeRevision.Value++;}
-                }, 1, !busy, chosen));
-            if (!chosen || session.TreeDatabaseCollapsed) continue;
-            items.Add(TreeRow("load-rps", "▸  保留策略 · 刷新", () => StartQuery(QueryAction.Retention), 2, !busy));
-            foreach (var policy in ColumnValues(_retention.Value, "name"))
-                items.Add(TreeText("RP · " + new ResultValue(ResultValueKind.String, policy).DisplayText(64), 3));
-            if (!session.MeasurementsLoaded)
-                items.Add(TreeRow("load-measurements", "▸  加载测点…",()=>LoadMeasurementPage(0),2,!busy));
-            else
-            {
-                items.Add(new Div{Class="tree-pager",Children=[
-                    ToolbarAction("load-measurements","刷新测点","refresh",()=>LoadMeasurementPage(0),!busy),
-                    new Text(_measurements.Value.Count.ToString()+" 项"){Class="note"}
-                ]});
-                if(_measurementOffset.Value>0||_measurements.Value.Count==200)
-                    items.Add(new Div { Class = "tree-pager", Children = [
-                        ActionButton("prev-measurements", "‹", () => LoadMeasurementPage(_measurementOffset.Value - 200), !busy && _measurementOffset.Value > 0),
-                        new Text($"第 {_measurementOffset.Value / 200 + 1} 页") { Class = "note" },
-                        ActionButton("next-measurements", "›", () => LoadMeasurementPage(_measurementOffset.Value + 200), !busy && _measurements.Value.Count == 200 && _measurementOffset.Value < 1_000_000)
-                    ] });
-                if(_measurements.Value.Count==0)items.Add(TreeText("无测点",2));
-            }
-            var visible = _measurements.Value.Where(Matches).ToList();
-            if (!string.IsNullOrEmpty(_measurement.Value) && Matches(_measurement.Value) && !visible.Contains(_measurement.Value)) visible.Insert(0, _measurement.Value);
-            foreach (var x in visible)
-            {
-                bool active = x == _measurement.Value;
-                items.Add(TreeRow("measurement-" + x, (active && !session.TreeMeasurementCollapsed ? "▾  " : "▸  ") + new ResultValue(ResultValueKind.String, x).DisplayText(80),
-                    () => { if(x==_measurement.Value){session.TreeMeasurementCollapsed=!session.TreeMeasurementCollapsed;_treeRevision.Value++;}else SetMeasurement(x); }, 2, !busy, active));
-                if (!active || session.TreeMeasurementCollapsed) continue;
-                items.Add(TreeRow("load-fields", "▸  字段 · 加载", () => StartQuery(QueryAction.Fields), 4, !busy));
-                if (_fields.Value is { } fieldPage)
+            bool chosen=db==selectedDb;
+            var target=new ObjectTarget(session,db);
+            bool selected=Equals(_treeSelection.Value,target);
+            string marker=chosen&&!session.TreeDatabaseCollapsed?"▾  ":"▸  ";
+            string title=marker+"数据库 · "+new ResultValue(ResultValueKind.String,db).DisplayText(60)+(!_databases.Value.Contains(db)?"（未验证）":"");
+            items.Add(ContextTreeRow(TreeRow("db-"+db,title,()=>{
+                SelectTreeTarget(target);
+                if(db!=_queryDatabase.Value)
                 {
-                    int keyIndex = Array.IndexOf(fieldPage.Columns.ToArray(), "fieldKey");
-                    int typeIndex = Array.IndexOf(fieldPage.Columns.ToArray(), "fieldType");
-                    if (keyIndex >= 0 && typeIndex >= 0)
-                        for (int r = 0; r < fieldPage.RowCount; r++)
-                            items.Add(TreeText(fieldPage.GetValue(r, keyIndex).DisplayText(60) + " · " +
-                                fieldPage.GetValue(r, typeIndex).DisplayText(30), 5));
+                    SetQueryDatabase(db);
+                    if(!_managementMode.Value)LoadMeasurementPage(0);
                 }
-                items.Add(TreeRow("load-series", "▸  序列 · 加载", () => StartQuery(QueryAction.Series), 4, !busy));
-                foreach (var key in ColumnValues(_series.Value, "key"))
-                    items.Add(TreeText(new ResultValue(ResultValueKind.String, key).DisplayText(100), 5));
-                items.Add(TreeRow("load-tags", "▸  标签 · 加载", () => StartQuery(QueryAction.Tags), 4, !busy));
-                foreach (var key in ColumnValues(_tags.Value, "tagKey"))
+                else if(!session.MeasurementsLoaded&&!_managementMode.Value)
                 {
-                    items.Add(TreeRow("tag-" + key, "标签 · " + new ResultValue(ResultValueKind.String, key).DisplayText(60),
-                        () => SetTag(key), 5, !busy, key == _tagKey.Value));
-                    if (key != _tagKey.Value) continue;
-                    items.Add(TreeRow("refresh-tag-values", "刷新标签值", () => StartQuery(QueryAction.Values), 5, !busy));
-                    foreach (var value in ColumnValues(_tagValues.Value, "value"))
-                        items.Add(TreeText(new ResultValue(ResultValueKind.String, value).DisplayText(80), 6));
+                    session.TreeDatabaseCollapsed=false;LoadMeasurementPage(0);
                 }
+                else{session.TreeDatabaseCollapsed=!session.TreeDatabaseCollapsed;_treeRevision.Value++;}
+            },1,!busy,selected),target));
+            if(!chosen||session.TreeDatabaseCollapsed)continue;
+            if(!session.MeasurementsLoaded)
+                items.Add(TreeText(busy?"正在加载测点…":"右键数据库刷新测点",2));
+            else if(_measurements.Value.Count==0)items.Add(TreeText("无测点",2));
+            else if(_measurementOffset.Value>0||_measurements.Value.Count==200)
+                items.Add(TreeText($"第 {_measurementOffset.Value/200+1} 页 · {_measurements.Value.Count} 项（右键翻页）",2));
+            var visible=_measurements.Value.Where(Matches).ToList();
+            if(!string.IsNullOrEmpty(_measurement.Value)&&Matches(_measurement.Value)&&!visible.Contains(_measurement.Value))visible.Insert(0,_measurement.Value);
+            foreach(var x in visible)
+            {
+                var m=new ObjectTarget(session,db,x);
+                string name=new ResultValue(ResultValueKind.String,x).DisplayText(80);
+                items.Add(ContextTreeRow(TreeRow("measurement-"+x,name,()=>{SetMeasurement(x);SelectTreeTarget(m);},2,!busy,Equals(_treeSelection.Value,m)),m));
             }
         }
-        // A manually typed measurement need not be in the loaded page: its metadata is still reachable
-        // via the query context and subsequent refresh, without silently changing the current target.
-        return new Div { Class = "tree-branch", Children = [..items] };
+        return new Div{Class="tree-branch",Children=[..items]};
     }
 
     protected override string? GlobalStyleSheet => """
@@ -1305,11 +1277,24 @@ internal sealed partial class MainPage : Component
         .workspace-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background-color:var(--aw-surface); color:var(--aw-text-muted); }
         .icon-action { display:flex; flex-direction:row; align-items:center; gap:5px; padding:3px 8px; font-size:12px; min-height:28px; }
         .icon-action .workbench-glyph { flex-shrink:0; }
+        .tree-context-target { flex-shrink:0; width:100%; min-width:0; }
+        .object-menu-header { display:flex; flex-direction:row; align-items:center; gap:9px; font-size:13px; min-width:150px; }
+        .object-menu-danger { color:var(--aw-danger); }
+        .object-menu-item,.object-menu-danger { min-height:29px; }
+        .metadata-cell { white-space:nowrap; overflow:hidden; padding:5px 8px; }
+        .toolbar-icon { width:32px; min-width:32px; height:29px; min-height:29px; padding:3px; border-color:transparent; background-color:transparent; border-radius:3px; justify-content:center; align-items:center; }
+        .toolbar-icon:hover { border-color:var(--aw-border); background-color:var(--aw-control-hover); }
+        .toolbar-tip-target { flex-shrink:0; display:flex; }
         .tree-row { gap:5px; min-height:24px; padding-top:2px; padding-bottom:2px; }
         .tree-disclosure { width:11px; flex-shrink:0; text-align:center; font-size:12px; }
         .tree-node-label { flex:1; min-width:0; overflow:hidden; }
         .toolbar-separator { width:1px; min-height:20px; background-color:var(--aw-border); flex-shrink:0; margin:0 2px; }
-        .workbench-toolbar { gap:4px; padding:3px 6px; }
+        .workbench-toolbar { gap:2px; padding:3px 6px; overflow-x:auto; overflow-y:hidden; }
+        .delete-target { padding:10px; display:flex; flex-direction:column; gap:7px; background-color:var(--aw-bg); border:1px solid var(--aw-border); max-height:240px; overflow-y:auto; }
+        .delete-warning { color:var(--aw-danger); font-weight:600; padding:8px; }
+        .danger-confirm { color:var(--aw-danger); border-color:var(--aw-danger); font-weight:600; }
+        .toolbar-context { max-width:260px; overflow:hidden; flex-shrink:1; min-width:0; white-space:nowrap; }
+        @media (max-width: 1024px) { .toolbar-context { display:none; } }
         .workbench-toolbar .icon-action,.dialog-toolbar .icon-action { border-color:transparent; background-color:transparent; }
         .workbench-toolbar .icon-action:hover,.dialog-toolbar .icon-action:hover{ border-color:var(--aw-border); background-color:var(--aw-control-hover); }
         """;
@@ -1333,7 +1318,8 @@ internal sealed partial class MainPage : Component
         {
             bool active = ReferenceEquals(_active.Value, session);
             string label=session.Profile.Name+(_sessions.Value.Count(x=>x.Profile.Name==session.Profile.Name)>1?" · "+session.Id.ToString("N")[..4]:"");
-            tree.Add(TreeRow("session-" + session.Id.ToString("N"), (active && !session.TreeSessionCollapsed ? "▾  " : "▸  ") + label,
+            var target=new ObjectTarget(session);
+            tree.Add(ContextTreeRow(TreeRow("session-" + session.Id.ToString("N"), (active && !session.TreeSessionCollapsed ? "▾  " : "▸  ") + label,
                 () => {
                     if(ReferenceEquals(_active.Value,session))
                     {
@@ -1341,20 +1327,21 @@ internal sealed partial class MainPage : Component
                         else{session.TreeSessionCollapsed=!session.TreeSessionCollapsed;_treeRevision.Value++;}
                     }
                     else ActivateSession(session);
-                }, 0, !_mutating.Value, active));
+                    SelectTreeTarget(target);
+                }, 0, !_mutating.Value, Equals(_treeSelection.Value,target)),target));
             if (active && !session.TreeSessionCollapsed) tree.Add(BuildObjectTree());
         }
         if (_sessions.Value.Count == 0) tree.Add(TreeText("打开连接后显示数据库", 0));
         var side = new Div { Id = "object-explorer", Class = "side", Children = [
             new Div { Class = "side-heading", Children = [
                 new Text("连接对象"),
-                ToolbarAction("load-databases","刷新","refresh",()=>StartQuery(QueryAction.Databases),!busy&&_queryMode.Value)
+                new Text("右键操作"){Class="note"}
             ] },
             _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选数据库/测点", Watermark="筛选数据库 / 测点",
                 Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="width:100%;" }] } : new Div { Style="display:none;" },
             new Div { Class = "tree-scroll", Children = [..tree] }
         ] };
-        Node content = _queryMode.Value ? (_managementMode.Value ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() :
+        Node content = _queryMode.Value ? (_managementMode.Value && !(_pendingManagement.Value is{} deletion&&deletion.ReturnToQuery&&IsDeletion(deletion.Command)) ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() :
             new Div{Class="workspace-empty",Children=[
                 WorkbenchGlyph("server",42),new Text("没有打开的查询工作台"){Class="section"},
                 new Text("从连接管理选择已保存的连接，或新建一个连接。"){Class="note"},
@@ -1372,7 +1359,7 @@ internal sealed partial class MainPage : Component
                 new Text(_status.Value) { Class = "status-message" },
                 new Text("Native AOT · 只读查询") { Class = "note" }
             ] },
-            BuildConnectionDialog()
+            BuildConnectionDialog(),BuildDeleteConfirmation()
         ] };
     }
 }

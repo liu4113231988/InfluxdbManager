@@ -39,18 +39,18 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"db-a") is null,"Large database list rendered unbounded.");
             Set(root,"tree-filter","a");
             Click(root,"db-a");
-            Click(root,"manage-drop-db");
-            Require(FindOrNull(root.RootElement,"manage-confirm-name") is not null,"Delete lacked typed confirmation.");
-            Set(root,"manage-confirm-name","b");
-            Click(root,"manage-confirm"); // Wrong confirmation name must not send.
-            Require(!received.Task.IsCompleted,"Wrong name triggered mutation.");
+            ObjectClick(root,"db-a","DropDatabase");
+            Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null&&FindOrNull(root.RootElement,"manage-confirm-name") is null&&
+                root.RootElement.TextContent.Contains("DROP DATABASE \"a\""),"Delete lacked modal or showed wrong target.");
+            Require(!received.Task.IsCompleted,"Opening deletion modal triggered mutation.");
+            Click(root,"manage-cancel");
             Set(root,"tree-filter","b");
             Click(root,"db-b");
             Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Database switch retained old confirmation.");
             Set(root,"tree-filter","a");
             Click(root,"db-a");
             Click(root,"manage-drop-db");
-            Set(root,"manage-confirm-name","a");
+            Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null,"Management delete didn't open confirmation dialog.");
             Click(root,"manage-cancel");
             Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Cancel retained pending mutation.");
             Click(root,"manage-reload-rps");

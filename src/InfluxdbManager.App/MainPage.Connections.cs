@@ -138,7 +138,7 @@ internal sealed partial class MainPage
                 ToolbarAction("manager-new","新建","new",New,!_mutating.Value),
                 ToolbarAction("manager-edit","编辑","edit",EditSelectedConnection,idle&&selected),
                 ToolbarAction("copy","复制","copy",Copy,idle&&selected),
-                ToolbarAction("delete",_confirmDelete.Value?"确认删除":"删除","delete",Remove,idle&&selected&&_canSave.Value),
+                ToolbarAction("delete","删除","delete",Remove,idle&&selected&&_canSave.Value),
                 ToolbarAction("up","上移","up",()=>Move(-1),idle&&at>0&&_canSave.Value),
                 ToolbarAction("down","下移","down",()=>Move(1),idle&&at>=0&&at+1<_items.Value.Count&&_canSave.Value)
             ]},

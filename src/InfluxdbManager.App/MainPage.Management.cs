@@ -9,7 +9,7 @@ internal sealed partial class MainPage
 {
     private sealed record ManagementDraft(string Name = "", string Policy = "", string Duration = "30d",
         string Replication = "1", string ShardDuration = "", bool Default = false);
-    private sealed record PendingManagement(WorkspaceSession Session, ManagementCommand Command);
+    private sealed record PendingManagement(WorkspaceSession Session, ManagementCommand Command,bool ReturnToQuery=false);
     private readonly State<ManagementDraft> _managementDraft = new(new());
     private readonly State<PendingManagement?> _pendingManagement = new((PendingManagement?)null);
     private readonly State<string> _confirmManagementText = new("");
@@ -33,6 +33,7 @@ internal sealed partial class MainPage
     private void OpenManagement()
     {
         if (_busy.Value || _active.Value is null) return;
+        CloseMetadataView();
         ResetManagement();
         _managementMode.Value = true;
         _status.Value = "选择明确的数据库、保留策略或测点；先检查命令，再执行。";
@@ -57,7 +58,7 @@ internal sealed partial class MainPage
             Replication = Get("replicaN"), ShardDuration = _active.Value?.Profile.MiniInflux == true ? "" : Get("shardGroupDuration"), Default = false });
     }
 
-    private void PrepareManagement(Func<ManagementCommand> create)
+    private void PrepareManagement(Func<ManagementCommand> create,bool returnToQuery=false)
     {
         if (_busy.Value || !_managementMode.Value || _active.Value is not { } session) return;
         _pendingManagement.Value = null;
@@ -71,7 +72,7 @@ internal sealed partial class MainPage
                 throw new ArgumentException("限定库连接不能执行此服务器级管理命令。");
             if (!command.ServerScoped && command.Database != _queryDatabase.Value)
                 throw new ArgumentException("目标库已变更。");
-            _pendingManagement.Value = new(session, command);
+            _pendingManagement.Value = new(session, command,returnToQuery);
             _status.Value = command.IsBackfill ? "回填会写入目标 RP，相同时间/标签/字段可能覆盖已有值；请核对完整时间范围。" :
                 command.CqOperation==1 ? "连续查询创建后会周期性写入目标测点，相同时间/标签/字段可能覆盖已有值，请核对目标。" :
                 command.CqOperation==2 ? "删除 CQ 调度，不删除已生成的目标数据。" :
@@ -88,6 +89,8 @@ internal sealed partial class MainPage
             !ReferenceEquals(_active.Value, pending.Session)) return;
         var command = pending.Command;
         if (!command.ServerScoped && command.Database != _queryDatabase.Value) return;
+        if(IsDeletion(command)&&command.ServerScoped&&
+            (pending.Session.Profile.Database is not null||command.Database!=_queryDatabase.Value||!_databases.Value.Contains(command.Database)))return;
         if (NeedsTypedConfirmation(command) && !string.Equals(_confirmManagementText.Value, command.Target, StringComparison.Ordinal)) return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
@@ -148,19 +151,22 @@ internal sealed partial class MainPage
                 _mutating.Value = false; _busy.Value = false; _request = null;
                 // Even an ambiguous outcome invalidates affected object/result snapshots.
                 _measurements.Value = measurements ?? []; _measurementOffset.Value = 0;
+                pending.Session.MeasurementsLoaded=measurements is not null;
                 ResetMeasurementObjects(); ResetResult(dropCache: true);
                 _measurement.Value = ""; _retention.Value = policies;
                 if (command.ServerScoped)
                 {
-                    _databases.Value = databases ?? [];
+                    _databases.Value = databases ?? [];pending.Session.DatabasesLoaded=databases is not null;
                     if (command.Destructive && command.Database == _queryDatabase.Value)
                         _queryDatabase.Value = "";
                     if (acknowledged && !command.Destructive && databases?.Contains(command.Database) == true)
                         _queryDatabase.Value = command.Database;
                 }
+                SelectTreeTarget(string.IsNullOrEmpty(_queryDatabase.Value)?new(pending.Session):new(pending.Session,_queryDatabase.Value));
                 _managementDraft.Value = new();
                 ClearAdvancedResults();
                 if(cqs is not null) _continuousQueries.Value=cqs;
+                if(pending.ReturnToQuery)ResetManagement();
                 _status.Value = status;
             });
         }
@@ -168,7 +174,7 @@ internal sealed partial class MainPage
         catch (InvalidOperationException) { }
     }
 
-    private static bool NeedsTypedConfirmation(ManagementCommand command) => command.Destructive || command.CqOperation==1;
+    private static bool NeedsTypedConfirmation(ManagementCommand command) => !IsDeletion(command)&&(command.Destructive || command.CqOperation==1);
 
     private Node BuildManagementPanel()
     {
@@ -184,7 +190,7 @@ internal sealed partial class MainPage
         bool existingPolicy = ColumnValues(_retention.Value, "name").Contains(d.Policy);
         int Replication() => int.TryParse(d.Replication, System.Globalization.NumberStyles.None,
             System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 0;
-        if (_pendingManagement.Value is { } pending)
+        if (_pendingManagement.Value is { } pending&&!IsDeletion(pending.Command))
         {
             var command = pending.Command;
             var confirmNodes = new List<Node> {

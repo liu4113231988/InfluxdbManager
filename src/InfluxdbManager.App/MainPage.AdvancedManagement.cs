@@ -13,6 +13,8 @@ internal sealed partial class MainPage
         RollupAggregate Aggregate=RollupAggregate.Mean,string Name="",string Every="",string For="",
         string Start="",string End="");
     private sealed record PreparedBackfill(ManagementCommand Command,IReadOnlyList<QueryStreamChunk> Preview);
+    private enum AdvancedFocus { All,Cq,Backfill }
+    private readonly State<AdvancedFocus> _advancedFocus=new(AdvancedFocus.All);
     private readonly State<bool> _advancedMode=new(false);
     private readonly State<FilterDraft> _filterDraft=new(new());
     private readonly State<RollupDraft> _rollupDraft=new(new());
@@ -32,7 +34,7 @@ internal sealed partial class MainPage
     }
     private void ResetAdvanced()
     {
-        ClearAdvancedResults();_filterDraft.Value=new();_rollupDraft.Value=new();
+        ClearAdvancedResults();_filterDraft.Value=new();_rollupDraft.Value=new();_advancedFocus.Value=AdvancedFocus.All;
     }
     private void EditFilter(Func<FilterDraft,FilterDraft> edit)
     {
@@ -214,6 +216,7 @@ internal sealed partial class MainPage
         };
         if(_filteredSeries.Value is{} page)
             items.Add(new Div{Class="database-list",Children=[..ColumnValues(page,"key").Select(k=>(Node)new Text(new ResultValue(ResultValueKind.String,k).DisplayText(256)))]});
+        int cqStart=items.Count;
         items.AddRange([
             new Text("连续查询（CQ）"){Class="section"},
             new Text(cqAllowed?"当前库 CQ；查看定义预览，可复制完整原文。":"限定库连接不读取全服务器 CQ 列表，请使用非限定连接管理 CQ。"){Class="note"},
@@ -231,6 +234,7 @@ internal sealed partial class MainPage
             items.Add(new Text($"Every={selected.Every??"服务器默认"} · For={selected.For??"服务器默认"} · Last={selected.LastRun??"未提供"}"){Class="note"});
             items.Add(ActionButton("cq-drop","删除所选 CQ",()=>PrepareManagement(()=>ManagementCommand.DropContinuousQuery(selected.Database,selected.Name)),enabled&&cqAllowed));
         }
+        int rollupStart=items.Count;
         items.AddRange([
             new Text("聚合定义（CQ 与回填共用）"){Class="section"},
             new Text("同库、明确源/目标 RP；保留全部 Tags。目标测点必须与源不同，避免循环写入。"){Class="note"},
@@ -243,10 +247,16 @@ internal sealed partial class MainPage
             Field("目标 Field 名称","rollup-output",d.OutputField,v=>EditRollup(x=>x with{OutputField=v}),enabled&&dbSelected),
             Field("聚合时间桶（秒）","rollup-bucket",d.Bucket,v=>EditRollup(x=>x with{Bucket=v}),enabled&&dbSelected),
             new Div{Class="row",Children=[..Enum.GetValues<RollupAggregate>().Select(a=>(Node)ActionButton("rollup-agg-"+a,a.ToString(),()=>EditRollup(x=>x with{Aggregate=a}),enabled&&dbSelected,d.Aggregate==a))]},
+        ]);
+        int cqFormStart=items.Count;
+        items.AddRange([
             Field("CQ 名称","cq-name",d.Name,v=>EditRollup(x=>x with{Name=v}),enabled&&cqAllowed),
             Field("RESAMPLE EVERY 秒（可空）","cq-every",d.Every,v=>EditRollup(x=>x with{Every=v}),enabled&&cqAllowed),
             Field("RESAMPLE FOR 秒（可空）","cq-for",d.For,v=>EditRollup(x=>x with{For=v}),enabled&&cqAllowed),
             ActionButton("cq-create","创建连续查询",()=>PrepareManagement(()=>ManagementCommand.CreateContinuousQuery(d.Name,BuildRollup(),OptionalSeconds(d.Every),OptionalSeconds(d.For))),enabled&&cqAllowed),
+        ]);
+        int backfillStart=items.Count;
+        items.AddRange([
             new Text("历史回填"){Class="section"},
             new Text("UTC 开始含、截止不含；只允许完整对齐桶，最多 31 天 / 10000 桶，写入前必须预览。目标相同时间/Tag/Field 可能覆盖。"){Class="note"},
             Field("开始 UTC（例如 2026-12-01T00:00:00Z）","backfill-start",d.Start,v=>EditRollup(x=>x with{Start=v}),enabled&&dbSelected),
@@ -266,6 +276,11 @@ internal sealed partial class MainPage
                     items.Add(new Text(string.Join(" | ",chunk.Page.Columns.Select((c,i)=>c+"="+chunk.Page.GetValue(r,i).DisplayText(70)))){Class="note"});
             }
         }
+        var focus=_advancedFocus.Value;
+        if(focus==AdvancedFocus.Cq)
+            return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(cqStart).Take(backfillStart-cqStart)]};
+        if(focus==AdvancedFocus.Backfill)
+            return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(rollupStart).Take(cqFormStart-rollupStart),..items.Skip(backfillStart)]};
         return new Div{Class="panel",Children=[..items]};
     }
 }

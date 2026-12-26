@@ -35,9 +35,9 @@ internal static partial class ConnectionUiSmoke
             Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
             Click(root,"series-drop-filtered");
             Require(root.RootElement.TextContent.Contains("WHERE \"site\" = 'beta'"),"Filtered delete confirmation stale.");
-            Set(root,"manage-confirm-name","wrong");Click(root,"manage-confirm");
-            Require(posts.IsEmpty,"Wrong name submitted a mutation.");
-            Set(root,"manage-confirm-name","m");Click(root,"manage-confirm");
+            Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null&&FindOrNull(root.RootElement,"manage-confirm-name") is null,"Filtered delete lacked click-to-confirm modal.");
+            Click(root,"manage-cancel");Require(posts.IsEmpty,"Cancelling delete submitted a mutation.");
+            Click(root,"series-drop-filtered");Click(root,"manage-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
             Require(posts.Count==1&&posts.First().Contains("WHERE \"site\" = 'beta'"),"Wrong filtered POST.");
 

@@ -22,10 +22,12 @@ internal static partial class ConnectionUiSmoke
             root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
             string address=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server";
             Click(root,"new");Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"manage-objects");Click(root,"manage-server");
-            Click(root,"server-refresh-accounts");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
+            ObjectClick(root,SessionIds(root).Single(),"Users");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
             Click(root,"server-user-reader");Click(root,"server-load-grants");WaitFor(root,dispatcher,timeout.Token,"reader 的数据库权限：1 项");
             Require(root.RootElement.TextContent.Contains("db · READ"),"Grant target not shown.");
+            Click(root,"server-drop-user");
+            Require(FindOrNull(root.RootElement,"delete-server-dialog") is not null&&FindOrNull(root.RootElement,"server-confirm-name") is null,"User deletion lacked safe modal.");
+            Click(root,"server-cancel");Require(mutations.IsEmpty,"Cancelled user deletion was submitted.");
             Set(root,"server-name","newuser");Click(root,"server-create-user");
             Set(root,"server-confirm-name","newuser");Set(root,"server-password","fixture-secret");
             Require(((InputElement)Find(root.RootElement,"server-password")).IsPassword,"Password field not masked.");
@@ -39,9 +41,9 @@ internal static partial class ConnectionUiSmoke
             Set(root,"server-password","cancel-secret");Set(root,"server-password-repeat","cancel-secret");Click(root,"server-cancel");
             Require(mutations.Count==1&&FindOrNull(root.RootElement,"server-password") is null,"Cancelled password mutation posted or retained.");
 
-            Click(root,"server-reports");Click(root,"server-diagnostics");WaitFor(root,dispatcher,timeout.Token,"读取 Diagnostics：2 个结果批次");
+            ObjectClick(root,SessionIds(root).Single(),"Diagnostics");WaitFor(root,dispatcher,timeout.Token,"读取 Diagnostics：2 个结果批次");
             Require(root.RootElement.TextContent.Contains("[已隐藏]")&&!root.RootElement.TextContent.Contains("diag-secret"),"Diagnostics credential not redacted.");
-            Click(root,"server-running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            ObjectClick(root,SessionIds(root).Single(),"Running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
             Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"目标状态已变化");
             Require(mutations.Count==1,"Reused query identity killed.");
@@ -61,7 +63,7 @@ internal static partial class ConnectionUiSmoke
             Require(!root.RootElement.TextContent.Contains("created-secret-token"),"New token unmasked by default.");
             Click(root,"server-reveal-token");Require(root.RootElement.TextContent.Contains("created-secret-token"),"Token reveal missing.");
             Click(root,"server-clear-token");Require(!root.RootElement.TextContent.Contains("created-secret-token"),"Token not cleared.");
-            Click(root,"server-token-id2");Click(root,"server-revoke-token");Set(root,"server-confirm-name","newtoken");Click(root,"server-confirm");
+            Click(root,"server-token-id2");Click(root,"server-revoke-token");Require(FindOrNull(root.RootElement,"delete-server-dialog") is not null&&FindOrNull(root.RootElement,"server-confirm-name") is null,"Token revoke not modal.");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认管理命令成功");
             Require(mutations.Count==4&&mutations.Last()=="revoke-token","Wrong token revoke.");
             Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");

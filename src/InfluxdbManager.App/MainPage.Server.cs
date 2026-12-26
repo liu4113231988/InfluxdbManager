@@ -89,7 +89,7 @@ internal sealed partial class MainPage
     {
         if(_busy.Value||!ReferenceEquals(_active.Value,pending.Session)||pending.Session.Profile.Database is not null)return;
         ClearServerConfirmation();_pendingServer.Value=pending;
-        _status.Value="请核对连接及目标，输入完整目标名称确认。";
+        _status.Value=IsServerDeletion(pending)?"请在弹窗中核对连接及删除目标。":"请核对连接及目标，输入完整目标名称确认。";
     }
     private void PrepareTokenCreate()
     {
@@ -101,7 +101,7 @@ internal sealed partial class MainPage
     private void ConfirmServer(ServerPending p)
     {
         if(_busy.Value||!ReferenceEquals(_pendingServer.Value,p)||!ReferenceEquals(_active.Value,p.Session)||
-            _serverConfirm.Value!=p.Target||string.IsNullOrWhiteSpace(p.Target))return;
+            (!IsServerDeletion(p)&&_serverConfirm.Value!=p.Target)||string.IsNullOrWhiteSpace(p.Target))return;
         string? password=p.User?.NeedsPassword==true?_serverPassword.Value:null;
         if(p.User?.NeedsPassword==true&&(string.IsNullOrEmpty(password)||password!=_serverPasswordRepeat.Value))return;
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
@@ -199,7 +199,7 @@ internal sealed partial class MainPage
     private Node BuildServerPanel()
     {
         var s=_active.Value!;bool enabled=!_busy.Value;bool eligible=s.Profile.Database is null;var d=_serverDraft.Value;
-        if(_pendingServer.Value is{} p)
+        if(_pendingServer.Value is{} p&&!IsServerDeletion(p))
         {
             bool needs=p.User?.NeedsPassword==true;
             var items=new List<Node>{

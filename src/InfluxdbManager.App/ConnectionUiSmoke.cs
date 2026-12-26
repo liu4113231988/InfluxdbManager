@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AwAUI.Threading;
+using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using InfluxdbManager.Core;
 
@@ -38,8 +40,8 @@ internal static partial class ConnectionUiSmoke
             Click(root, "up");
             Require(store.Load().Items[0].Profile.Name == "中文连接 副本", "Reorder did not persist.");
             Click(root, "delete");
-            Require(store.Load().Items.Count == 2, "Delete lacked confirmation.");
-            Click(root, "delete");
+            Require(store.Load().Items.Count == 2&&FindOrNull(root.RootElement,"delete-connection-dialog") is not null,"Delete lacked modal confirmation.");
+            Click(root,"delete-local-confirm");
             Require(store.Load().Items.Count == 1, "Delete did not persist.");
             Click(root, "profile-" + entry.Id.ToString("N"));
             Click(root,"manager-edit");
@@ -83,20 +85,23 @@ internal static partial class ConnectionUiSmoke
                 Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Grid paging lost values.");
                 Click(root, "result-25-6");
                 Require(root.RootElement.TextContent.Contains("第 26 行"), "Cell selection missing.");
-                Click(root, "load-rps");
+                ObjectClick(root,"db-testdb","Retention");
                 WaitFor(root, dispatcher, timeout.Token, "保留策略：1 项");
-                Require(root.RootElement.TextContent.Contains("RP · autogen"), "Retention policy tree missing.");
-                Click(root, "load-fields");
+                Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("autogen"),"Retention policy result missing.");
+                ObjectClick(root,"measurement-fixture","FieldKeys");
                 WaitFor(root, dispatcher, timeout.Token, "字段：1 项");
-                Require(root.RootElement.TextContent.Contains("value · integer"), "Field tree missing.");
-                Click(root, "load-series");
+                Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("value")&&Find(root.RootElement,"metadata-grid").TextContent.Contains("integer"),"Field result missing.");
+                ObjectClick(root,"measurement-fixture","Series");
                 WaitFor(root, dispatcher, timeout.Token, "序列：1 项");
                 Require(root.RootElement.TextContent.Contains("fixture,site=alpha"), "Series tree missing.");
-                Click(root, "load-tags");
+                ObjectClick(root,"measurement-fixture","TagKeys");
                 WaitFor(root, dispatcher, timeout.Token, "标签键：1 项");
-                Click(root, "tag-site");
+                ObjectClick(root,"measurement-fixture","TagValues");
+                Click(root,"tag-site");
                 WaitFor(root, dispatcher, timeout.Token, "标签值：1 项");
                 Require(root.RootElement.TextContent.Contains("alpha"), "Tag values tree missing.");
+                Click(root,"metadata-back");
+                Require(Find(root.RootElement,"result-25-6").TextContent.Contains("last25"),"Metadata view replaced the query result.");
                 var firstSession = SessionIds(root).Single();
                 Click(root, "back");
                 Click(root, "manager-new");
@@ -125,16 +130,18 @@ internal static partial class ConnectionUiSmoke
                     Click(root, "preview-query");
                     Click(root, firstSession);
                     Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "First result / paging was not restored.");
-                    Require(root.RootElement.TextContent.Contains("alpha") && !root.RootElement.TextContent.Contains("second-only"), "Session metadata leaked.");
-                    Click(root, "refresh-tag-values");
+                    Require(!root.RootElement.TextContent.Contains("second-only"),"Session metadata leaked.");
+                    ObjectClick(root,"measurement-fixture","TagValues");
+                    Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("alpha"),"Cached metadata not restored.");
+                    Click(root,"metadata-refresh");
                     WaitFor(root, dispatcher, timeout.Token, "标签值：1 项");
-                    Require(root.RootElement.TextContent.Contains("alpha") && Find(root.RootElement, "result-25-6").TextContent.Contains("last25"),
+                    Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("alpha"),"Tag values refresh missing.");
+                    Click(root,"metadata-back");
+                    Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"),
                         "First session reused wrong connection or lost result.");
-                    Click(root, secondSession);
-                    Click(root, "close-session");
+                    ObjectClick(root,secondSession,"Disconnect");
                     Require(SessionIds(root).SequenceEqual(new[]{firstSession}), "Close affected other sessions.");
-                    Click(root, firstSession);
-                    Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Closing other session deleted result.");
+                    Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Right-click disconnect of inactive session destroyed active result.");
                     Click(root, "generate-sql");
                     Require(((InputElement)Find(root.RootElement, "sql-editor")).Value.StartsWith("SELECT * FROM"), "Generated SQL missing.");
                     Set(root, "sql-editor", "DROP DATABASE testdb");
@@ -207,7 +214,7 @@ internal static partial class ConnectionUiSmoke
             Require(SessionIds(root).Length == 8 && root.RootElement.TextContent.Contains("最多同时打开 8 个"),
                 "Session cap not enforced.");
             Click(root, "delete");
-            Click(root, "delete");
+            Click(root,"delete-local-confirm");
             Require(store.Load().Items.Count == 0 && SessionIds(root).Length == 0, "Deleting saved connection retained sessions.");
 
         }
@@ -356,6 +363,7 @@ internal static partial class ConnectionUiSmoke
                 "run-disk" or "run-current-disk" or "cancel-sql" => "query-more-run",
                 "export-json" or "export-csv" or "export-wide" => "result-export-menu",
                 "editor-format" or "editor-comment" or "editor-undo" or "editor-redo" => "editor-actions",
+                _ when id.StartsWith("tag-") => "metadata-tag-select",
                 _ when id.StartsWith("time-mode-") => "time-menu",
                 _ when id.StartsWith("copy-selected-") || id.StartsWith("export-selected-") => "selection-menu",
                 _ => null
@@ -369,6 +377,30 @@ internal static partial class ConnectionUiSmoke
         }
         root.Input.Click(Find(root.RootElement, id));
         root.RunUntilIdle();
+    }
+
+    private static void OpenObjectMenu(UIRoot root,string node)
+    {
+        var e=Find(root.RootElement,node);
+        var b=e.GetBoundingClientRect();var at=new Point(b.X+b.Width/2,b.Y+b.Height/2);
+        var down=new RawPointerEvent(RawPointerEventType.Down,PointerType.Mouse,1,at,PointerButtons.Right,PointerButtons.Right,KeyModifiers.None,TimeSpan.Zero,0,0,0,true);
+        var up=new RawPointerEvent(RawPointerEventType.Up,PointerType.Mouse,1,at,PointerButtons.Right,PointerButtons.None,KeyModifiers.None,TimeSpan.Zero,0,0,0,true);
+        root.Input.DispatchPointer(down,e);root.RunUntilIdle();
+        root.Input.DispatchPointer(up,Find(root.RootElement,node));root.RunUntilIdle();
+        Require(Walk(root.RootElement).Any(n=>n.ClassName=="aw-menu-content"),"Right-click did not open a native menu: "+node);
+    }
+    private static Element ObjectMenuItem(UIRoot root,string command)
+    {
+        var item=Find(root.RootElement,"object-action-"+command);
+        while(item.Parent is{} parent&&!item.Classes.Contains("aw-menu-item"))item=parent;
+        Require(item.Classes.Contains("aw-menu-item"),"Context header isn't a menu item.");
+        return item;
+    }
+    private static void ObjectClick(UIRoot root,string node,string command)
+    {
+        OpenObjectMenu(root,node);
+        var item=ObjectMenuItem(root,command);
+        root.Input.Click(item);root.RunUntilIdle();
     }
 
     private static Element Find(Element start, string id)
