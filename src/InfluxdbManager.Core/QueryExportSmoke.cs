@@ -45,11 +45,16 @@ internal static class QueryExportSmoke
                 string wp = Path.Combine(path, "wide.csv");
                 await QueryExport.WriteAsync(Only(chunk), wp, QueryExportFormat.CsvWide);
                 string wide = await File.ReadAllTextAsync(wp);
-                Require(wide.Contains("9223372036854775807") && wide.Contains("'=1+2,\r\n中文\"\"") &&
+                Require(wide.Contains("\"__statement_id\"")&&wide.Contains("9223372036854775807") && wide.Contains("'=1+2,\r\n中文\"\"") &&
                     wide.Contains("\"同名\",\"同名\""), "wide CSV escaping or formula protection");
                 try { await QueryExport.WriteAsync(spool.ReadAllAsync(), wp, QueryExportFormat.CsvWide, true); throw new Exception("Mixed schema silently accepted."); }
                 catch (InvalidDataException) { }
                 Require(await File.ReadAllTextAsync(wp) == wide, "Schema mismatch replaced old file.");
+                string statements=Path.Combine(path,"statements.csv");
+                var textChunk=new QueryStreamChunk(0,"m",[],false,new QueryResultPage(["value"],[[new(ResultValueKind.String,"\uFEFF=1+2")]]));
+                await QueryExport.WriteAsync(Two(textChunk,textChunk with{StatementId=1}),statements,QueryExportFormat.CsvWide);
+                string multi=await File.ReadAllTextAsync(statements);
+                Require(multi.Contains("\"__statement_id\"")&&multi.Contains("\"1\",\"'\uFEFF=1+2\"")&&multi.Contains("\"0\",\"'\uFEFF=1+2\""),"Wide CSV lost statement identity or escaped invisible-prefixed formula.");
                 using var cancel = new CancellationTokenSource();
                 try
                 {
@@ -103,6 +108,9 @@ internal static class QueryExportSmoke
         }
         finally { Directory.Delete(path, recursive: true); }
     }
+
+    private static async IAsyncEnumerable<QueryStreamChunk> Two(QueryStreamChunk first,QueryStreamChunk second)
+    {yield return first;yield return second;await Task.CompletedTask;}
 
     private static async IAsyncEnumerable<QueryStreamChunk> Only(QueryStreamChunk c)
     { yield return c; await Task.CompletedTask; }

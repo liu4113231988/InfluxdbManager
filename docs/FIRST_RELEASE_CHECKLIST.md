@@ -1,6 +1,6 @@
 # 首版发布候选门槛
 
-用户确认不迁移 InfluxDBStudio 旧连接配置，仅支持 InfluxdbManager 新版连接归档导入/导出。建议首版定位为 Windows x64 Native AOT **功能预览/试用版（例如 v0.1.0-preview.1）**；不宣称与旧版完全等价、不承诺生产级性能或全场景兼容。版本号、正式 GitHub Release 需用户明确要求，本阶段仅 CI 候选包。
+用户确认不迁移 InfluxDBStudio 旧连接配置，仅支持 InfluxdbManager 新版连接归档导入/导出。用户已明确授权 v1.0.0 首次正式 GitHub Release，定位 Windows x64 Native AOT 核心管理工具；不宣称与旧版完全等价、不承诺生产级性能或全场景兼容。自动化与独立数据库全面复验通过方可发布；真实用户环境仍需按下列指引验收。历史候选仅作开发证据。
 
 ## 功能与安全
 - 已有真实 InfluxDB 1.12.3 / MiniInflux v0.11.0 隔离回归：连接、认证、数据库/RP、元数据/Series、查询/流式分页/完整导出（InfluxDB）、CQ 实际调度/回填、用户与 Token、诊断/统计与真实 KILL、单点及 LP 文件批量写入。已验证精确 Int64、纳秒、微秒、受限权限拒绝、明确目标确认、失败不重试。

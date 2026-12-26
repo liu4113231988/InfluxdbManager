@@ -22,6 +22,7 @@ internal static class Program
 
 public sealed class ManagerApplication : Application
 {
+    internal static string VersionLabel=>"v"+(typeof(ManagerApplication).Assembly.GetName().Version?.ToString(3)??"未知");
     internal static AwAUI.Graphics.Bitmap LoadIcon()
     {
         using var stream=typeof(ManagerApplication).Assembly.GetManifestResourceStream("InfluxdbManager.AppIcon.png")

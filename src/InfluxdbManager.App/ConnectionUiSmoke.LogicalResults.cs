@@ -45,6 +45,7 @@ internal static partial class ConnectionUiSmoke
         using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
         int queries=0;
         var server=Serve();
+        var pendingExport=new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task Serve()
         {
             for(int k=0;k<2;k++)
@@ -71,7 +72,7 @@ internal static partial class ConnectionUiSmoke
         }
         try
         {
-            host.Mount(new MainPage(store,()=>new QueryResultSpool(Path.Combine(dir,"cache"))));Frame();
+            host.Mount(new MainPage(store,()=>new QueryResultSpool(Path.Combine(dir,"cache")),(_,ct)=>pendingExport.Task.WaitAsync(ct)));Frame();
             ClickFrame("new");Set(root,"name","Large result fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");Set(root,"database","db");
             ClickFrame("open-query");WaitLayout("测量列表：1 项");
             long memoryBefore=GC.GetTotalMemory(true);
@@ -137,6 +138,10 @@ internal static partial class ConnectionUiSmoke
             ClickFrame("select-batch-rows");
             Require(root.RootElement.TextContent.Contains("本页超过 10000 行选择上限")&&root.RootElement.TextContent.Contains("已选 0 行"),"100k page selection exceeded safety bound.");
             Require(queries==1,"Paging re-executed the query.");
+            // While a file picker holds a busy operation, user scrolling should
+            // return to the old viewport without an after-layout feedback loop.
+            ClickFrame("export-json");scroll.JumpTo(0,0);Frame();pendingExport.TrySetResult(null);WaitLayout("已取消导出。");
+            Require(queries==1,"Cancelled export unexpectedly queried the server.");
             var nav=Find(root.RootElement,"logical-result-navigation").GetBoundingClientRect();
             var grid=Find(root.RootElement,"result-grid").GetBoundingClientRect();
             Require(nav.Height>0&&grid.Height>=59,"Result pagination collapsed the grid.");

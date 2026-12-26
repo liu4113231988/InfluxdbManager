@@ -925,12 +925,18 @@ internal sealed partial class MainPage : Component
         });
     }
 
-    private void StartExport(QueryExportFormat format)
+    private void StartExport(QueryExportFormat format,bool requery=false)
     {
         if (_busy.Value || _active.Value is not { } session) return;
-        var cache = session.Cache;
+        var cache = requery?null:session.Cache;
+        // Export what is on screen by default. A bounded preview can represent a
+        // selected statement, a measurement preview, or partial data. It must
+        // not implicitly re-execute other SQL from the editor.
+        IReadOnlyList<QueryStreamChunk>? preview=null;
+        if(cache is null&&!requery&&_result.Value is {} displayed)
+            preview=_streamPages.Value.Count>0?_streamPages.Value.ToArray():[new QueryStreamChunk(0,_measurement.Value,[],false,displayed)];
         IReadOnlyList<EditorStatement>? statements=null;
-        if(cache is null){statements=PrepareEditorStatements(session,false);if(statements is null)return;}
+        if(cache is null&&preview is null){statements=PrepareEditorStatements(session,false);if(statements is null)return;}
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         var provider = Root?.Platform.Files;
         if (dispatcher is null || _exportPicker is null && provider?.IsSupported != true)
@@ -939,11 +945,17 @@ internal sealed partial class MainPage : Component
         var source = new CancellationTokenSource(); _request = source; var generation = _generation;
         _busy.Value = true; _fileOperation.Value = true;
         _status.Value = "请选择导出文件的保存位置…";
-        _ = ExportUiAsync(session, cache, _queryDatabase.Value, statements, FullQueryTimeout, format, provider, source, generation, dispatcher);
+        _ = ExportUiAsync(session, cache, _queryDatabase.Value, statements, FullQueryTimeout, format, provider, source, generation, dispatcher,preview:preview);
+    }
+
+    private static async IAsyncEnumerable<QueryStreamChunk> PreviewExport(IReadOnlyList<QueryStreamChunk> chunks,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        foreach(var chunk in chunks){token.ThrowIfCancellationRequested();yield return chunk;}
+        await Task.CompletedTask;
     }
 
     private async Task ExportUiAsync(WorkspaceSession session, QueryResultSpool? cache, string db, IReadOnlyList<EditorStatement>? statements, TimeSpan timeout,
-        QueryExportFormat format, StorageProvider? provider, CancellationTokenSource source, long generation, IDispatcher dispatcher, SelectionSource? selection=null)
+        QueryExportFormat format, StorageProvider? provider, CancellationTokenSource source, long generation, IDispatcher dispatcher, SelectionSource? selection=null,IReadOnlyList<QueryStreamChunk>? preview=null)
     {
         string status;
         try
@@ -955,7 +967,7 @@ internal sealed partial class MainPage : Component
                 string ext = format == QueryExportFormat.Json ? "json" : "csv";
                 var options = new FilePickerOptions
                 {
-                    Title = selection is not null ? "导出所选行" : cache is null ? "重新查询并完整导出" : "导出完整磁盘缓存",
+                    Title = selection is not null ? "导出所选行" : preview is not null ? "导出已读取预览（非完整查询）" : cache is null ? "重新查询编辑器全部 SQL 并完整导出" : "导出完整磁盘缓存",
                     DefaultExtension = ext, SuggestedFileName = (selection is null?"InfluxdbManager-":"InfluxdbManager-selected-") + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "." + ext
                 };
                 var type = new FilePickerFileType(ext.ToUpperInvariant());
@@ -976,7 +988,7 @@ internal sealed partial class MainPage : Component
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     throw new IOException("Application configuration/cache is not an export destination.");
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Task.Run(() => QueryExport.WriteAsync(selection is not null ? selection.ReadAsync(false,source.Token) : cache is not null ? cache.ReadAllAsync(source.Token) :
+                var result = await Task.Run(() => QueryExport.WriteAsync(selection is not null ? selection.ReadAsync(false,source.Token) : cache is not null ? cache.ReadAllAsync(source.Token) : preview is not null ? PreviewExport(preview,source.Token) :
                     EditorExecution.ExecuteAsync(session.Client,db,statements!,session.Profile.Database is not null,timeout,source.Token), path, format,
                     overwrite: File.Exists(path), progress: stats =>
                     {
@@ -988,7 +1000,7 @@ internal sealed partial class MainPage : Component
                                 _status.Value = $"导出中：{stats.Pages} 批 / {stats.Rows} 行";
                         });
                     }, token: source.Token), source.Token).ConfigureAwait(false);
-                status = $"{(selection is not null?"所选行":"")}导出完成：{result.Pages} 批 / {result.Rows} 行（{Path.GetFileName(path)}）";
+                status = $"{(selection is not null?"所选行":preview is not null?"预览":"")}导出完成：{result.Pages} 批 / {result.Rows} 行（{Path.GetFileName(path)}）";
             }
         }
         catch (OperationCanceledException) { status = "已取消导出，原文件未被未完成结果替换。"; }
@@ -1110,10 +1122,7 @@ internal sealed partial class MainPage : Component
                 new Text("查询结果") { Class = "pane-title" },
                 new Text(page is null ? "" : $"{(CurrentResultGroup?.RowCount??page.RowCount):N0} 行 · {page.Columns.Count:N0} 列") { Class = "note" },
                 new Text(_resultElapsedMs.Value is {} ms?$"耗时 {(ms<1000?$"{ms} ms":$"{ms/1000.0:F2} s")}":""){Id="query-duration",Class="note"},
-                Menu("result-export-menu", _active.Value?.Cache is null ? "完整导出（重查）" : "完整导出（缓存）", true,
-                    MenuAction("export-json", "JSON", () => StartExport(QueryExportFormat.Json), !busy),
-                    MenuAction("export-csv", "CSV 长表", () => StartExport(QueryExportFormat.Csv), !busy),
-                    MenuAction("export-wide", "CSV 宽表", () => StartExport(QueryExportFormat.CsvWide), !busy)),
+                BuildResultExportMenu(busy),
                 ActionButton("prev-rows", "‹ 行", () => MoveResultRows(-1), !busy&&page is not null&&DisplayedRowStart>0),
                 ActionButton("next-rows", "行 ›", () => MoveResultRows(1), !busy&&page is not null&&DisplayedRowEnd<TotalResultRows),
                 ActionButton("prev-cols", "‹ 列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
@@ -1130,6 +1139,24 @@ internal sealed partial class MainPage : Component
             Orientation = AwAUI.Controls.Primitives.Orientation.Vertical, SplitPosition = _editorSplit.Value, SplitPositionChanged=v=>_editorSplit.Value=Math.Clamp(v,0.32,0.68),
             SplitterSize = 6, MinSize = 185, SplitterAriaLabel = "调整查询编辑器和结果集高度",
             Style = "flex:1;min-width:0;min-height:0;", Children = [editor, results] };
+    }
+
+    private Node BuildResultExportMenu(bool busy)
+    {
+        bool cache=_active.Value?.Cache is not null, preview=!cache&&_result.Value is not null;
+        var label=cache?"完整导出（缓存）":preview?"导出当前预览":"直接查询并导出";
+        var options=new List<Node>{
+            MenuAction("export-json","JSON",()=>StartExport(QueryExportFormat.Json),!busy),
+            MenuAction("export-csv","CSV 长表",()=>StartExport(QueryExportFormat.Csv),!busy),
+            MenuAction("export-wide","CSV 宽表",()=>StartExport(QueryExportFormat.CsvWide),!busy)
+        };
+        if(preview)
+        {
+            options.Add(MenuAction("export-requery-json","重查全部编辑器 SQL 并导出 JSON",()=>StartExport(QueryExportFormat.Json,true),!busy));
+            options.Add(MenuAction("export-requery-csv","重查全部编辑器 SQL 并导出 CSV 长表",()=>StartExport(QueryExportFormat.Csv,true),!busy));
+            options.Add(MenuAction("export-requery-wide","重查全部编辑器 SQL 并导出 CSV 宽表",()=>StartExport(QueryExportFormat.CsvWide,true),!busy));
+        }
+        return Menu("result-export-menu",label,true,options.ToArray());
     }
 
     private IReadOnlyList<QueryStreamChunk>? _indexedPreview;

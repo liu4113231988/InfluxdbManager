@@ -64,6 +64,15 @@ internal static partial class ConnectionUiSmoke
                     chunks[1].GetProperty("rows")[0][0].GetString()=="2026-12-26T00:00:00.123456789Z","Selected export lost identity/raw time.");
             }
             Require(requests.Count(q=>q.StartsWith("SELECT "))==3,"Selected export reran query.");
+            // A current-statement preview must export captured rows, not the
+            // other statement still present in the editor.
+            Caret(0,19);Click(root,"preview-stream-current");
+            WaitFor(root,dispatcher,timeout.Token,"流式查询完成：1 批 / 1 行");
+            Require(requests.Count(q=>q.StartsWith("SELECT "))==4,"Preview current executed wrong number of queries.");
+            Click(root,"export-json");WaitFor(root,dispatcher,timeout.Token,"预览导出完成：1 批 / 1 行");
+            using(var captured=JsonDocument.Parse(File.ReadAllBytes(export)))
+                Require(captured.RootElement.GetProperty("chunks").GetArrayLength()==1&&captured.RootElement.GetProperty("chunks")[0].GetProperty("columns")[1].GetString()=="value","Preview export included other statements.");
+            Require(requests.Count(q=>q.StartsWith("SELECT "))==4,"Preview export re-executed SQL.");
             Click(root,"editor-history");Require(FindOrNull(root.RootElement,"editor-history-0") is not null,"History not recorded.");
             Click(root,"editor-search");Set(root,"editor-find","count");Click(root,"editor-find-next");
             Require(((InputElement)Find(root.RootElement,"sql-editor")).SelectedText=="count","Find selection failed.");

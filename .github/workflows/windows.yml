@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
-      - run: dotnet restore InfluxdbManager.slnx --locked-mode
+      - run: dotnet restore InfluxdbManager.slnx --locked-mode -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1903%3BNU1904
       - run: dotnet build InfluxdbManager.slnx -c Release --no-restore
       - run: dotnet run --project tests/InfluxdbManager.SmokeTests -c Release --no-build
       - name: Managed connection UI smoke
@@ -40,6 +40,12 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path ./artifacts/win-x64-aot/InfluxdbManager.exe).Path
+          $ver = [Version](([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version)
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+          if ($info.FileMajorPart -ne $ver.Major -or $info.FileMinorPart -ne $ver.Minor -or $info.FileBuildPart -ne $ver.Build) {
+            throw "Native executable version mismatch: $($info.FileVersion)"
+          }
+          Write-Host "Native executable version $($info.FileVersion)"
           $p = Start-Process $exe -PassThru
           try {
             $ready = $false
@@ -62,6 +68,10 @@ jobs:
           $dir = "artifacts/win-x64-aot"
           Copy-Item THIRD-PARTY -Destination "$dir/THIRD-PARTY" -Recurse -Force
           Copy-Item README.md,docs/FIRST_RELEASE_CHECKLIST.md,docs/WINDOWS_TEST_GUIDE.md -Destination $dir
+          $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+          if (Test-Path "docs/releases/v$version.md") {
+            Copy-Item "docs/releases/v$version.md" -Destination "$dir/RELEASE_NOTES.md"
+          }
           # Include Microsoft SDK/runtime notices bundled in the installed .NET distribution.
           $dotnet = Split-Path (Get-Command dotnet).Source -Parent
           foreach ($name in @("LICENSE.txt","ThirdPartyNotices.txt")) {
@@ -109,3 +119,84 @@ jobs:
           if (Select-String -Path grid-aot.log -Pattern 'warning IL3050') { throw "Unexpected IL3050 in isolated grid probe" }
       - name: Run native grid virtualization and bounded page probe
         run: ./artifacts/grid-probe/InfluxdbManager.GridProbe.exe
+
+
+  # Publication is opt-in, never triggered by an ordinary main-branch push.
+  publish-release:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v') }}
+    needs: [windows-x64, grid-probe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: InfluxdbManager-win-x64-aot-candidate
+          path: artifacts/verified-candidate
+      - name: Validate exact candidate, version and license inventory
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib, pathlib, re, struct, subprocess, zipfile, os, shutil, xml.etree.ElementTree as ET
+          version = ET.parse('Directory.Build.props').findtext('.//Version')
+          assert version and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version), 'Invalid release version'
+          tag='v'+version
+          assert subprocess.check_output(['git','log','-1','--format=%s'],text=True).strip()=='Release '+tag, 'Release marker/version mismatch'
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA'], 'Commit mismatch'
+          notes=pathlib.Path('docs/releases')/(tag+'.md')
+          assert notes.is_file(), 'Release notes missing'
+          root=pathlib.Path('artifacts/verified-candidate')
+          src=root/'InfluxdbManager-win-x64-aot-candidate.zip'
+          digest=hashlib.sha256(src.read_bytes()).hexdigest()
+          assert digest==(root/'SHA256SUMS.txt').read_text(encoding='utf-8-sig').split()[0], 'Candidate hash mismatch'
+          with zipfile.ZipFile(src) as z:
+              assert z.testzip() is None, 'Invalid candidate ZIP'
+              names=set(z.namelist())
+              required={'InfluxdbManager.exe','README.md','WINDOWS_TEST_GUIDE.md','FIRST_RELEASE_CHECKLIST.md','RELEASE_NOTES.md',
+                        'THIRD-PARTY/AwAUI-LICENSE.txt','THIRD-PARTY/AwAUI-Unicode-LICENSE.txt','THIRD-PARTY/InfluxDBStudio-LICENSE.txt',
+                        'THIRD-PARTY/DotNet-LICENSE.txt','THIRD-PARTY/DotNet-ThirdPartyNotices.txt','THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt'}
+              assert required<=names, f'Missing files: {required-names}'
+              assert not any(x.lower().endswith('.pdb') for x in names), 'Unexpected debug symbols'
+              exe=z.read('InfluxdbManager.exe')
+              pe=struct.unpack_from('<I',exe,0x3c)[0]
+              assert exe[:2]==b'MZ' and exe[pe:pe+4]==b'PE\x00\x00' and struct.unpack_from('<H',exe,pe+4)[0]==0x8664, 'Not AMD64 Windows PE'
+          out=pathlib.Path('artifacts/release');out.mkdir(parents=True,exist_ok=True)
+          name=f'InfluxdbManager-{tag}-win-x64.zip'
+          shutil.copyfile(src,out/name)
+          (out/'SHA256SUMS.txt').write_text(f'{digest}  {name}\n',encoding='ascii')
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
+              f.write(f'tag={tag}\nname={name}\nnotes={notes}\n')
+          print('Verified release candidate',tag,name,digest)
+          PYTHON
+      - name: Publish exact tested commit and verified assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.verify.outputs.tag }}
+          ASSET: ${{ steps.verify.outputs.name }}
+          NOTES: ${{ steps.verify.outputs.notes }}
+        run: |
+          set -euo pipefail
+          # Create an immutable, new tag only; do not overwrite a pre-existing tag or release.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists" >&2; exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create "$TAG" "artifacts/release/$ASSET" artifacts/release/SHA256SUMS.txt --verify-tag --draft --title "InfluxdbManager $TAG" --notes-file "$NOTES"
+          gh release view "$TAG" --json isDraft,tagName,assets > artifacts/release/receipt.json
+          python3 - <<'PYTHON'
+          import json,os,pathlib
+          receipt=json.loads(pathlib.Path('artifacts/release/receipt.json').read_text())
+          expected={os.environ['ASSET'], 'SHA256SUMS.txt'}
+          assert receipt['isDraft'] and receipt['tagName']==os.environ['TAG']
+          assert {a['name'] for a in receipt['assets']}==expected
+          for a in receipt['assets']:
+              assert a['size']==(pathlib.Path('artifacts/release')/a['name']).stat().st_size
+          PYTHON
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url,tagName,isDraft,assets

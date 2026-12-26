@@ -6,7 +6,7 @@
 
 目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测量预览（最多 200 行）及多语句只读 InfluxQL 编辑器（语法着色/补全/快捷键/历史）、默认完整读取、按真正结果集分页（结果区可设每页 100–100000 条、跳页/跳行，虚拟列表连续滚动、查询耗时与按屏幕大小受限的可见窗口，包含显式有界快速预览）、跨批次选行、原值 CSV/JSON 流式导出、当前批排序及多种时间显示，以及数据库、保留策略、测量和明确测量全部 Series 的管理面板，以及库级/测量级 Series 分页与标签筛选删除、CQ 定义管理与历史聚合回填、用户/权限、MiniInflux 命名 Token、诊断、统计和运行查询终止、结构化点写入、Line Protocol 批量文件导入、新版连接导入导出和持久化设置。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
 
-这是独立的新工程，[InfluxDBStudio](https://github.com/liu4113231988/InfluxDBStudio) 保持原样；当前不是可替换旧应用的正式版本。
+这是独立的新工程，[InfluxDBStudio](https://github.com/liu4113231988/InfluxDBStudio) 保持原样。首个正式版本 [v1.0.0](https://github.com/liu4113231988/InfluxdbManager/releases/tag/v1.0.0) 仅提供 Windows x64 Native AOT 单 EXE ZIP；已覆盖核心管理工作流，但不宣称所有旧版及服务端语法完全等价。
 
 - [完整迁移计划与功能对应表](docs/MIGRATION_PLAN.md)
 - [开发进度与验证记录](docs/PROGRESS.md)
@@ -27,7 +27,7 @@ $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--
 if ($p.ExitCode -ne 0) { throw "Native smoke test failed: $($p.ExitCode)" }
 ```
 
-CI 验证 Windows 原生构建、自检、实际启动/关闭和候选 ZIP；不会自动发布正式 Release。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
+CI 验证 Windows 原生构建、自检、实际启动/关闭、独立 GridProbe 和候选 ZIP。仅明确以 Release v<版本> 提交且两个验证 job 都成功时发布对应标签及已核验 ZIP；普通推送不会发版。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
 
 ## 真实数据库回归（Linux 隔离测试环境，非 Linux 发布）
 

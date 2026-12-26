@@ -57,7 +57,7 @@ public static class QueryExport
                         if (columns is null)
                         {
                             columns = chunk.Page.Columns.ToArray();
-                            await CsvRecord(writer, ["__series", "__tags_json", "__batch", "__row",
+                            await CsvRecord(writer, ["__series", "__tags_json", "__batch", "__row", "__statement_id",
                                 ..columns.Select(SafeSpreadsheetText)], token).ConfigureAwait(false);
                         }
                         else if (!columns.SequenceEqual(chunk.Page.Columns, StringComparer.Ordinal))
@@ -72,15 +72,16 @@ public static class QueryExport
                         for (int row = 0; row < chunk.Page.RowCount; row++)
                         {
                             token.ThrowIfCancellationRequested();
-                            var fields = new string[4 + columns.Length];
+                            var fields = new string[5 + columns.Length];
                             fields[0] = SafeSpreadsheetText(chunk.SeriesName ?? "");
                             fields[1] = tags;
                             fields[2] = batch;
                             fields[3] = (row + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                            fields[4] = chunk.StatementId.ToString(System.Globalization.CultureInfo.InvariantCulture);
                             for (int c = 0; c < columns.Length; c++)
                             {
                                 var v = chunk.Page.GetValue(row, c);
-                                fields[c + 4] = v.Kind switch
+                                fields[c + 5] = v.Kind switch
                                 {
                                     ResultValueKind.Null => "NULL",
                                     ResultValueKind.Missing => "",
@@ -93,7 +94,7 @@ public static class QueryExport
                         await writer.FlushAsync(token).ConfigureAwait(false);
                         rows += chunk.Page.RowCount; progress?.Invoke(new(pages, rows));
                     }
-                    if (columns is null) await CsvRecord(writer, ["__series", "__tags_json", "__batch", "__row"], token).ConfigureAwait(false);
+                    if (columns is null) await CsvRecord(writer, ["__series", "__tags_json", "__batch", "__row", "__statement_id"], token).ConfigureAwait(false);
                     await writer.FlushAsync(token).ConfigureAwait(false);
                 }
                 else
@@ -180,8 +181,14 @@ public static class QueryExport
 
     private static string SafeSpreadsheetText(string text)
     {
-        var stripped = text.AsSpan().TrimStart();
-        return !stripped.IsEmpty && stripped[0] is '=' or '+' or '-' or '@' ? "'" + text : text;
+        if(text.Length==0)return text;
+        // Spreadsheet programs may ignore leading whitespace, BOM or invisible
+        // formatting characters before recognizing formula operators.
+        if(text[0] is '\t' or '\r' or '\n')return "'"+text;
+        int start=0;
+        while(start<text.Length&&(char.IsWhiteSpace(text[start])||
+            char.GetUnicodeCategory(text[start])==System.Globalization.UnicodeCategory.Format))start++;
+        return start<text.Length&&text[start] is '=' or '+' or '-' or '@'?"'"+text:text;
     }
 
     private static Task CsvRecord(StreamWriter writer, string[] fields, CancellationToken token)

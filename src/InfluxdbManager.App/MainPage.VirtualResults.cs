@@ -94,7 +94,7 @@ internal sealed partial class MainPage
                     _resultScroll.JumpTo(_resultScroll.OffsetX,(start-pageStart)*ResultRowHeight);
             }
             finally{_syncingScroll=false;}
-            if(_resultScroll.ViewportSize.Height>0&&_resultScroll.MaxOffset.Y>0)
+            if(!_busy.Value&&_resultScroll.ViewportSize.Height>0&&_resultScroll.MaxOffset.Y>0)
                 HandleResultScroll(_resultScroll.OffsetY);
         });
     }

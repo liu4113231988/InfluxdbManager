@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>InfluxdbManager</AssemblyName>
+    <Product>InfluxdbManager</Product>
+    <Description>InfluxDB 1.x and MiniInflux desktop manager</Description>
     <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
     <AwAUIUseDesktop>true</AwAUIUseDesktop>
     <AwAUIUseMarkup>false</AwAUIUseMarkup>
