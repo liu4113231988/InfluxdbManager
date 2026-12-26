@@ -49,12 +49,11 @@ internal sealed partial class MainPage : Component
         QueryStreamChunk? DiskChunk = null, int DiskIndex = 0, long? ElapsedMs = null,
         int FieldOffset=0,int TagOffset=0,int ValueOffset=0,int SeriesOffset=0);
 
-    private sealed class WorkspaceSession(Guid? savedId, ConnectionProfile profile, InfluxHttpClient client) : IDisposable
+    // Each document owns its editor history, immutable result snapshot and spool.
+    // A connection owns the HTTP client and a bounded set of documents.
+    private sealed class QueryTab(int number) : IDisposable
     {
-        public Guid Id { get; } = Guid.NewGuid();
-        public Guid? SavedId { get; } = savedId;
-        public ConnectionProfile Profile { get; } = profile;
-        public InfluxHttpClient Client { get; } = client;
+        public int Number { get; }=number;
         public WorkspaceSnapshot? Snapshot { get; set; }
         public QueryResultSpool? Cache { get; private set; }
         public IReadOnlyDictionary<int,QueryStreamChunk> Decoded { get; set; }=new Dictionary<int,QueryStreamChunk>();
@@ -70,12 +69,40 @@ internal sealed partial class MainPage : Component
         public int SortColumn {get;set;}=-1;
         public bool SortDescending {get;set;}
         public int[]? SortOrder {get;set;}
+        public int PageSize {get;set;}=200;
         public void ReplaceCache(QueryResultSpool? next)
         {
             if (ReferenceEquals(Cache, next)) return;
             var previous = Cache; Cache = next; Decoded=new Dictionary<int,QueryStreamChunk>(); previous?.Dispose();
         }
-        public void Dispose() { Snapshot = null; ReplaceCache(null); Client.Dispose(); }
+        public void Dispose() { Snapshot = null; ReplaceCache(null); }
+    }
+    private sealed class WorkspaceSession(Guid? savedId, ConnectionProfile profile, InfluxHttpClient client) : IDisposable
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public Guid? SavedId { get; } = savedId;
+        public ConnectionProfile Profile { get; } = profile;
+        public InfluxHttpClient Client { get; } = client;
+        public QueryTab Tab { get; set; }=new(1);
+        public List<QueryTab> Tabs {get;}=[];
+        public int NextTabNumber {get;set;}=2;
+        public WorkspaceSnapshot? Snapshot {get=>Tab.Snapshot;set=>Tab.Snapshot=value;}
+        public QueryResultSpool? Cache=>Tab.Cache;
+        public IReadOnlyDictionary<int,QueryStreamChunk> Decoded {get=>Tab.Decoded;set=>Tab.Decoded=value;}
+        public bool TreeSessionCollapsed {get=>Tab.TreeSessionCollapsed;set=>Tab.TreeSessionCollapsed=value;}
+        public bool TreeDatabaseCollapsed {get=>Tab.TreeDatabaseCollapsed;set=>Tab.TreeDatabaseCollapsed=value;}
+        public bool TreeMeasurementCollapsed {get=>Tab.TreeMeasurementCollapsed;set=>Tab.TreeMeasurementCollapsed=value;}
+        public bool DatabasesLoaded {get=>Tab.DatabasesLoaded;set=>Tab.DatabasesLoaded=value;}
+        public bool MeasurementsLoaded {get=>Tab.MeasurementsLoaded;set=>Tab.MeasurementsLoaded=value;}
+        public EditorSession Editor=>Tab.Editor;
+        public HashSet<ResultRowRef> SelectedRows=>Tab.SelectedRows;
+        public ResultTimeMode? TimeMode {get=>Tab.TimeMode;set=>Tab.TimeMode=value;}
+        public QueryResultPage? SortPage {get=>Tab.SortPage;set=>Tab.SortPage=value;}
+        public int SortColumn {get=>Tab.SortColumn;set=>Tab.SortColumn=value;}
+        public bool SortDescending {get=>Tab.SortDescending;set=>Tab.SortDescending=value;}
+        public int[]? SortOrder {get=>Tab.SortOrder;set=>Tab.SortOrder=value;}
+        public void ReplaceCache(QueryResultSpool? next)=>Tab.ReplaceCache(next);
+        public void Dispose(){foreach(var tab in Tabs)tab.Dispose();Client.Dispose();}
     }
 
     private enum QueryAction { Databases, Measurements, Retention, Fields, Tags, Values, Series, Preview }
@@ -398,6 +425,7 @@ internal sealed partial class MainPage : Component
     private void SaveWorkspace()
     {
         if (_active.Value is not { } session) return;
+        session.Tab.PageSize=_resultPageSize.Value;
         session.Snapshot = new(_queryDatabase.Value, _measurement.Value, _tagKey.Value, _treeFilter.Value, _measurementOffset.Value, _databases.Value, _measurements.Value,
             _retention.Value, _fields.Value, _tags.Value, _tagValues.Value, _series.Value, _result.Value,
             _rowOffset.Value, _columnOffset.Value, _cell.Value,
@@ -419,13 +447,14 @@ internal sealed partial class MainPage : Component
     private void OpenQuery()
     {
         if (_busy.Value || _queryMode.Value) return;
-        if (_sessions.Value.Count >= 8) { _status.Value = "最多同时打开 8 个查询会话，请先关闭一个。"; return; }
+        if (_sessions.Value.Count >= 8 || _sessions.Value.Sum(s=>s.Tabs.Count)>=MaxTabsTotal) { _status.Value = "最多同时打开 8 个连接、16 个查询标签页，请先关闭一个。"; return; }
         var draft = _draft.Value;
         try
         {
             var profile = draft.Profile();
             var client = new InfluxHttpClient(profile, draft.Password, draft.AllowHttpAuth, TimeSpan.FromSeconds(_settings.Value.MetadataTimeoutSeconds));
             var session = new WorkspaceSession(_selected.Value, profile, client){DatabasesLoaded=profile.Database is not null||_databases.Value.Count>0};
+            session.Tabs.Add(session.Tab);
             session.Snapshot = new(profile.Database ?? "", "", "", "", 0,
                 profile.Database is not null ? [profile.Database] : _databases.Value,
                 [], null, null, null, null, null, null, 0, 0, null,
@@ -453,7 +482,13 @@ internal sealed partial class MainPage : Component
         _connectionDialog.Value=ConnectionDialog.None;_returnSession=null;
         _active.Value = session;
         _queryMode.Value = true;
+        RestoreTab(session);
+    }
+
+    private void RestoreTab(WorkspaceSession session)
+    {
         var state = session.Snapshot!;
+        _resultPageSize.Value=session.Tab.PageSize;
         _queryDatabase.Value = state.Database; _measurement.Value = state.Measurement; _tagKey.Value = state.Tag;
         SelectTreeTarget(string.IsNullOrEmpty(state.Database)?new(session):new(session,state.Database,string.IsNullOrEmpty(state.Measurement)?null:state.Measurement));
         _treeFilter.Value = state.Filter; _measurementOffset.Value = state.MeasurementOffset;
@@ -467,7 +502,8 @@ internal sealed partial class MainPage : Component
         SyncResultNavigation();
         _status.Value = state.Status;
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
-        dispatcher?.Post(()=>{if(ReferenceEquals(_active.Value,session)&&EditorInput() is{} input)input.SetSelectionRange(Math.Clamp(session.Editor.Start,0,_sql.Value.Length),Math.Clamp(session.Editor.End,0,_sql.Value.Length));});
+        var tab=session.Tab;var generation=_generation;int start=tab.Editor.Start,end=tab.Editor.End;
+        dispatcher?.Post(()=>{if(generation==_generation&&ReferenceEquals(_active.Value,session)&&ReferenceEquals(session.Tab,tab)&&EditorInput() is{} input)input.SetSelectionRange(Math.Clamp(start,0,_sql.Value.Length),Math.Clamp(end,0,_sql.Value.Length));});
     }
 
     private void CloseSession(WorkspaceSession session)
@@ -1142,10 +1178,11 @@ internal sealed partial class MainPage : Component
             new Div { Id = "result-grid", Class = "grid-window result-grid", ScrollController=_resultScroll, OnScroll=OnResultScroll, Children = [..grid] },
             new Text(details) { Class = "result-detail", Style=details.Length==0?"display:none;":null }
         ] };
-        return new AwAUI.Controls.GridSplitter { Id = "query-splitter", Class = "query-splitter",
+        var split = new AwAUI.Controls.GridSplitter { Id = "query-splitter", Class = "query-splitter",
             Orientation = AwAUI.Controls.Primitives.Orientation.Vertical, SplitPosition = _editorSplit.Value, SplitPositionChanged=v=>_editorSplit.Value=Math.Clamp(v,0.32,0.68),
             SplitterSize = 6, MinSize = 185, SplitterAriaLabel = "调整查询编辑器和结果集高度",
             Style = "flex:1;min-width:0;min-height:0;", Children = [editor, results] };
+        return new Div{Class="query-document-host",Children=[BuildQueryTabs(),split]};
     }
 
     private Node BuildResultExportMenu(bool busy)
@@ -1399,6 +1436,11 @@ internal sealed partial class MainPage : Component
         .input { width:100%; }
         .status { padding:10px; border:1px solid var(--aw-border); border-radius:4px; }
         .entry { flex-shrink:0; width:100%; }
+        .query-document-host { width:100%;height:100%;min-height:0;min-width:0;display:flex;flex-direction:column; }
+        .query-tabs { display:flex;flex-direction:row;align-items:center;gap:3px;padding:2px 5px;border-bottom:1px solid var(--aw-border);background-color:var(--aw-bg);overflow-x:auto;overflow-y:hidden;flex-shrink:0;height:32px; }
+        .query-tab { display:flex;flex-direction:row;align-items:center;flex-shrink:0;border:1px solid var(--aw-border);border-radius:4px; }
+        .query-tab.active { background-color:var(--aw-surface); }
+        .query-tab .aw-button,.query-tabs > .aw-button { min-height:24px;padding:2px 7px;font-size:12px;border-radius:3px;border-color:transparent; }
         .query-splitter { width:100%; height:100%; flex:1; min-height:0; min-width:0; background-color:var(--aw-bg); }
         .query-splitter > div { min-height:0; }
         .editor-pane,.result-pane { width:100%; height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); overflow:hidden; gap:0; }

@@ -108,6 +108,11 @@ internal static partial class ConnectionUiSmoke
             var session=SessionIds(root).Single();ClickLayout(session);Require(FindOrNull(root.RootElement,"db-db") is null,"Session branch did not collapse.");
             ClickLayout(session);Require(FindOrNull(root.RootElement,"db-db") is not null && FindOrNull(root.RootElement,"result-0-1") is not null,"Session expansion lost state.");
             window.Resize(new Size(920,660),1);CheckLayout(920,660);
+            ClickLayout("query-tab-add");CheckLayout(920,660);
+            Require(Bounds("query-tabs").Height>=24&&Bounds("query-tab-1").Width>25&&Bounds("query-tab-2").Width>25,"Tab header compressed.");
+            ClickLayout("query-tab-1");Require(FindOrNull(root.RootElement,"result-0-1") is not null,"Small-window tab switch lost result.");
+            ClickLayout("query-tab-close-2");CheckLayout(920,660);
+
             FluentTheme.SetVariant(root,FluentThemeVariant.Dark);Frame();CheckLayout(920,660);
             var darkField=Find(root.RootElement,"tree-filter");Require(darkField.Focus(),"Dark text input focus failed.");Frame();
             var darkShell=darkField;while(!darkShell.Classes.Contains("aw-textbox")&&darkShell.Parent is {} darkParent)darkShell=darkParent;

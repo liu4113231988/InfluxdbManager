@@ -91,8 +91,8 @@ internal sealed partial class MainPage
             {
                 SetSql(next);
                 var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
-                var session=_active.Value;
-                dispatcher?.Post(()=>{if(ReferenceEquals(session,_active.Value)&&_sql.Value==next)SetEditorSelection(selectionStart,selectionEnd);});
+                var session=_active.Value;var tab=session?.Tab;var generation=_generation;
+                dispatcher?.Post(()=>{if(generation==_generation&&ReferenceEquals(session,_active.Value)&&ReferenceEquals(session?.Tab,tab)&&_sql.Value==next)SetEditorSelection(selectionStart,selectionEnd);});
             }
         }
         finally{_applyingEditor=false;}
@@ -301,12 +301,14 @@ internal sealed partial class MainPage
     private Node BuildSqlEditor(bool busy)
     {
         _=_editorRevision.Value;var session=_active.Value!;
+        var tab=session.Tab;
+        bool Current()=>ReferenceEquals(_active.Value,session)&&ReferenceEquals(session.Tab,tab);
         int caret=Math.Clamp(session.Editor.End,0,_sql.Value.Length);
         int line=1,col=1;
         for(int i=0;i<caret;i++){if(_sql.Value[i]=='\n'){line++;col=1;}else if(_sql.Value[i]!='\r')col++;}
         var nodes=new List<Node>{
-            new TextArea{Id="sql-editor",AriaLabel="InfluxQL",Value=_sql.Value,OnInput=e=>SetSql(e.Value),
-                OnSelectionChange=OnEditorSelection,OnKeyDownCapture=EditorKey,HighlightSpans=EditorHighlights(_sql.Value),
+            new TextArea{Key=tab,Id="sql-editor",AriaLabel="InfluxQL",Value=_sql.Value,OnInput=e=>{if(Current())SetSql(e.Value);},
+                OnSelectionChange=e=>{if(Current())OnEditorSelection(e);},OnKeyDownCapture=e=>{if(Current())EditorKey(e);},HighlightSpans=EditorHighlights(_sql.Value),
                 Disabled=busy,AutoCorrect="off",AutoCapitalize="none",ShowSuggestions=false,
                 Class="editor-input",Style="flex:1;min-height:75px;width:100%;font-family:Consolas,monospace;font-size:14px;background-color:var(--aw-control);color:var(--aw-text);"},
             new Text($"第 {line} 行 / 第 {col} 列 · {_sql.Value.Length:N0} 字符"){Class="editor-caption"}

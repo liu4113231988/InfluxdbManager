@@ -174,6 +174,7 @@ internal sealed partial class MainPage
                 // Even an ambiguous outcome invalidates affected object/result snapshots.
                 _measurements.Value = measurements ?? []; _measurementOffset.Value = 0;
                 pending.Session.MeasurementsLoaded=measurements is not null;
+                InvalidateOtherQueryTabs(pending.Session,command.ServerScoped);
                 ResetMeasurementObjects(); ResetResult(dropCache: true);
                 _measurement.Value = ""; _retention.Value = policies;
                 if (command.ServerScoped)

@@ -74,7 +74,7 @@ internal sealed partial class MainPage
                 ..(active&&_queryDatabase.Value==t.Database&&s.MeasurementsLoaded&&(_measurementOffset.Value>0||_measurements.Value.Count==200)?
                     new[]{A(ObjectCommand.PreviousMeasurements,"上一页测量","up",dbAction&&_measurementOffset.Value>0),
                         A(ObjectCommand.NextMeasurements,"下一页测量","down",dbAction&&_measurements.Value.Count==200&&_measurementOffset.Value<1_000_000)}:[]),
-                A(ObjectCommand.NewQuery,"新建查询","query",dbAction),
+                A(ObjectCommand.NewQuery,"新建查询标签页","query",dbAction&&CanAddQueryTab(s)),
                 A(ObjectCommand.Retention,"查看保留策略","retention",dbAction),
                 A(ObjectCommand.ManageRetention,"管理保留策略…","retention",dbAction),
                 A(ObjectCommand.ContinuousQueries,"查看连续查询","cq",dbAction&&unscoped),
@@ -83,7 +83,7 @@ internal sealed partial class MainPage
                 A(ObjectCommand.DropDatabase,"删除数据库…","delete",dbAction&&unscoped&&actualDb,true)
             ];
         return [
-            A(ObjectCommand.NewQuery,"新建查询","query",measurementAction),
+            A(ObjectCommand.NewQuery,"新建查询标签页","query",measurementAction&&CanAddQueryTab(s)),
             A(ObjectCommand.TagKeys,"查看标签键","tag",measurementAction),
             A(ObjectCommand.TagValues,"查看标签值","tag-values",measurementAction),
             A(ObjectCommand.FieldKeys,"查看字段","measurement",measurementAction),
@@ -98,6 +98,7 @@ internal sealed partial class MainPage
         // Revalidate the clicked target at invocation; menu enablement alone is insufficient.
         if(!ObjectActions(t).Any(a=>a.Command==command&&a.Enabled))return;
         if(command==ObjectCommand.Disconnect){CloseSession(t.Session);return;}
+        if(command==ObjectCommand.NewQuery){NewQueryTab(t);return;}
         if(!BindObjectTarget(t))return;
         CloseMetadataView();
         switch(command)
@@ -108,13 +109,6 @@ internal sealed partial class MainPage
                 return;
             case ObjectCommand.PreviousMeasurements:LoadMeasurementPage(_measurementOffset.Value-200);return;
             case ObjectCommand.NextMeasurements:LoadMeasurementPage(_measurementOffset.Value+200);return;
-            case ObjectCommand.NewQuery:
-                ResetManagement();
-                // New query is explicitly requested; preserve old text in the built-in undo history.
-                if(t.Measurement is not null)GenerateSql();else{SetMeasurement("");SetSql("");}
-                ResetResult(dropCache:true);
-                _status.Value="已准备当前会话的新查询，未执行；Ctrl+Z 可恢复之前的文本。";
-                return;
             case ObjectCommand.CreateDatabase:OpenCreateDatabase();return;
             case ObjectCommand.ManageRetention:OpenManagement();StartQuery(QueryAction.Retention);return;
             case ObjectCommand.Retention:

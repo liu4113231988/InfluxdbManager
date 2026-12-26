@@ -40,6 +40,16 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"db-a") is null,"Large database list rendered unbounded.");
             Set(root,"tree-filter","a");
             Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
+            Set(root,"sql-editor","SELECT * FROM original_draft");
+            Set(root,"tree-filter","b");
+            ObjectClick(root,"db-b","NewQuery");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value==""&&((InputElement)Find(root.RootElement,"query-db")).Value=="b","Context new tab bound wrong database.");
+            Click(root,"query-tab-1");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT * FROM original_draft"&&((InputElement)Find(root.RootElement,"query-db")).Value=="a","New tab damaged source document's target or SQL.");
+            Click(root,"query-tab-close-2");Set(root,"tree-filter","a");
+            Click(root,"query-tab-add");
+            Require(((InputElement)Find(root.RootElement,"query-db")).Value=="a","New tab didn't bind active database.");
+            Set(root,"tree-filter","a");
             ObjectClick(root,"db-a","DropDatabase");
             Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null&&FindOrNull(root.RootElement,"manage-confirm-name") is null&&
                 root.RootElement.TextContent.Contains("DROP DATABASE \"a\""),"Delete lacked modal or showed wrong target.");
@@ -74,6 +84,9 @@ internal static partial class ConnectionUiSmoke
             WaitFor(root,dispatcher,timeout.Token,"服务器拒绝命令");
             Require(!root.RootElement.TextContent.Contains("服务器已确认命令成功"), "HTTP 200 statement error reported success.");
             Click(root,"back-to-query");
+            Click(root,"query-tab-1");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT * FROM original_draft"&&FindOrNull(root.RootElement,"measurement-m") is null&&root.RootElement.TextContent.Contains("对象或数据已变更"),"Inactive tab's SQL/metadata invalidation incorrect.");
+            Click(root,"query-tab-3");
             // A database row is selected: server-wide creation must still be reachable.
             Require(!Find(root.RootElement,"toolbar-create").IsDisabled,"Create database disabled when a child database is selected.");
             Click(root,"toolbar-create");

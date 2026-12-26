@@ -123,7 +123,8 @@ internal sealed partial class MainPage
         {
             if(generation!=_generation||!ReferenceEquals(_active.Value,plan.Session)){plan.Prepared.Dispose();return;}
             _request=null;_busy.Value=false;_writing.Value=false;_mutating.Value=false;DisposeWritePlan();
-            ResetResult(dropCache:true);_measurements.Value=[];ResetMeasurementObjects();_status.Value=status;
+            InvalidateOtherQueryTabs(plan.Session,false);
+            ResetResult(dropCache:true);_measurements.Value=[];plan.Session.MeasurementsLoaded=false;ResetMeasurementObjects();_status.Value=status;
         });}catch(ObjectDisposedException){plan.Prepared.Dispose();}catch(InvalidOperationException){plan.Prepared.Dispose();}
     }
 

@@ -18,9 +18,10 @@ internal static partial class ConnectionUiSmoke
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
         var requests=new ConcurrentQueue<string>();var server=ServeEditorAsync(listener,requests,timeout.Token);
         string export=Path.Combine(dir,"selection.json");
+        string caches=Path.Combine(dir,"cache");
         try
         {
-            root.Mount(new MainPage(store,exportPicker:(_,_)=>Task.FromResult<string?>(export)));root.RunUntilIdle();
+            root.Mount(new MainPage(store,spoolFactory:()=>new QueryResultSpool(caches),exportPicker:(_,_)=>Task.FromResult<string?>(export)));root.RunUntilIdle();
             Click(root,"new");Set(root,"name","editor fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：2 项");Click(root,"measurement-m");
@@ -64,21 +65,47 @@ internal static partial class ConnectionUiSmoke
                     chunks[1].GetProperty("rows")[0][0].GetString()=="2026-12-26T00:00:00.123456789Z","Selected export lost identity/raw time.");
             }
             Require(requests.Count(q=>q.StartsWith("SELECT "))==3,"Selected export reran query.");
+            // Independent query tabs reuse the connection but never its editor/cache.
+            Caret(0,19);
+            Click(root,"page-size-100000");
+            Click(root,"query-tab-add");
+            Require(TextValue()==""&&FindOrNull(root.RootElement,"result-0-1") is null&&SessionIds(root).Count()==1,"New tab lost connection isolation or inherited results.");
+            Set(root,"sql-editor","SELECT count(value) FROM m");
+            Click(root,"run-sql");WaitFor(root,dispatcher,timeout.Token,"查询完成：1 个结果集 / 1 行");
+            Require(Find(root.RootElement,"result-0-1").TextContent=="1","Independent tab query returned wrong rows.");
+            Require(Directory.GetFiles(caches).Length==4,"Two result caches not independently retained.");
+            Require(!root.RootElement.TextContent.Contains("已选 2 行")&&Find(root.RootElement,"result-page-size").TextContent.Contains("200"),"Tab inherited row selection or page size.");
+            Click(root,"query-tab-1");
+            dispatcher.Drain();root.RunUntilIdle();
+            Require(TextValue()=="SELECT value FROM m; -- comment\nSELECT count(value) FROM m"&&Find(root.RootElement,"result-0-0").TextContent.Contains("1798243200123456789"),"Switch failed to restore SQL or exact time display.");
+            Require(root.RootElement.TextContent.Contains("已选 2 行")&&Find(root.RootElement,"result-page-size").TextContent.Contains("100,000"),"Switch lost result selection or page size.");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).SelectedText=="SELECT value FROM m","Switch lost selection.");
+            Click(root,"query-tab-2");
+            Require(TextValue()=="SELECT count(value) FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="1","Second tab cache not restored.");
+            Click(root,"query-tab-close-2");dispatcher.Drain();root.RunUntilIdle();
+            Require(FindOrNull(root.RootElement,"query-tab-2") is null&&TextValue().Contains("-- comment")&&root.RootElement.TextContent.Contains("已选 2 行"),"Closing active tab failed to restore neighbor.");
+            Require(Directory.GetFiles(caches).Length==2,"Closing tab did not release only its own cache.");
+            // Context new query should not mutate the old query even if it generates SQL.
+            ObjectClick(root,"measurement-m","NewQuery");root.RunUntilIdle();
+            Require(TextValue().Contains("SELECT * FROM \"m\"")&&FindOrNull(root.RootElement,"result-0-1") is null,"Measurement new query not independent.");
+            Click(root,"query-tab-close-3");dispatcher.Drain();root.RunUntilIdle();
+            Require(TextValue().Contains("-- comment")&&requests.Count(q=>q.StartsWith("SELECT "))==4,"Tab switching or context action executed extra query.");
             // A current-statement preview must export captured rows, not the
             // other statement still present in the editor.
             Caret(0,19);Click(root,"preview-stream-current");
             WaitFor(root,dispatcher,timeout.Token,"流式查询完成：1 批 / 1 行");
-            Require(requests.Count(q=>q.StartsWith("SELECT "))==4,"Preview current executed wrong number of queries.");
+            Require(requests.Count(q=>q.StartsWith("SELECT "))==5,"Preview current executed wrong number of queries.");
             Click(root,"export-json");WaitFor(root,dispatcher,timeout.Token,"预览导出完成：1 批 / 1 行");
             using(var captured=JsonDocument.Parse(File.ReadAllBytes(export)))
                 Require(captured.RootElement.GetProperty("chunks").GetArrayLength()==1&&captured.RootElement.GetProperty("chunks")[0].GetProperty("columns")[1].GetString()=="value","Preview export included other statements.");
-            Require(requests.Count(q=>q.StartsWith("SELECT "))==4,"Preview export re-executed SQL.");
+            Require(requests.Count(q=>q.StartsWith("SELECT "))==5,"Preview export re-executed SQL.");
             Click(root,"editor-history");Require(FindOrNull(root.RootElement,"editor-history-0") is not null,"History not recorded.");
             Click(root,"editor-search");Set(root,"editor-find","count");Click(root,"editor-find-next");
             Require(((InputElement)Find(root.RootElement,"sql-editor")).SelectedText=="count","Find selection failed.");
             Set(root,"editor-replace","mean");Click(root,"editor-replace-one");
             Require(TextValue().Contains("mean(value)")&&!root.RootElement.TextContent.Contains("已选 2 行"),"Replace failed or old result selection retained.");
             Click(root,"close-session");
+            Require(Directory.GetFiles(caches).Length==0,"Disconnect left query tab caches behind.");
         }
         finally
         {

@@ -46,6 +46,7 @@ internal sealed partial class MainPage
                 MenuAction("menu-editor-undo", "撤销    Ctrl+Z", () => UndoEditor(false), idle),
                 MenuAction("menu-editor-redo", "重做    Ctrl+Y", () => UndoEditor(true), idle)),
             Menu("menu-query", "查询", active&&!_managementMode.Value,
+                MenuAction("menu-query-new", "新建查询标签页", NewCurrentQueryTab, idle && _active.Value is{} tabSession&&CanAddQueryTab(tabSession)),
                 MenuAction("menu-run-current", "执行当前 / 选中    Ctrl+Enter", () => StartStreamQuery(true), idle && query),
                 MenuAction("menu-run-all", "执行全部    Ctrl+Shift+Enter", StartStreamQuery, idle && query),
                 MenuAction("menu-complete-query", "快速预览（有上限）", StartPreviewQuery, idle && query),
