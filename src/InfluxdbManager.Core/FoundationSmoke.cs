@@ -8,6 +8,7 @@ public static class FoundationSmoke
         ManagementSmoke.VerifyAsync().GetAwaiter().GetResult();
         AdvancedManagementSmoke.Verify();
         ServerAdministrationSmoke.VerifyAsync().GetAwaiter().GetResult();
+        WriteAndConfigSmoke.VerifyAsync().GetAwaiter().GetResult();
         QueryStreamSmoke.VerifyAsync().GetAwaiter().GetResult();
         QueryExportSmoke.VerifyAsync().GetAwaiter().GetResult();
         ConnectionStoreSmoke.Verify();

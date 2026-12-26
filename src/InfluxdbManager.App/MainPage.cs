@@ -22,11 +22,14 @@ internal sealed partial class MainPage : Component
     private readonly Func<QueryResultSpool> _spoolFactory;
     private readonly Func<QueryExportFormat, CancellationToken, Task<string?>>? _exportPicker;
     internal MainPage(ConnectionStore? store = null, Func<QueryResultSpool>? spoolFactory = null,
-        Func<QueryExportFormat, CancellationToken, Task<string?>>? exportPicker = null)
+        Func<QueryExportFormat, CancellationToken, Task<string?>>? exportPicker = null,
+        Func<LocalFileKind,CancellationToken,Task<string?>>? localPicker = null)
     {
         _store = store ?? ConnectionStore.ForCurrentUser();
         _spoolFactory = spoolFactory ?? QueryResultSpool.Create;
         _exportPicker = exportPicker;
+        _localPicker = localPicker;
+        _settingsStore=new SettingsStore(Path.Combine(_store.ConfigurationDirectory,"settings.json"));
     }
     private readonly State<IReadOnlyList<SavedConnection>> _items = new(Array.Empty<SavedConnection>());
     private readonly State<Draft> _draft = new(new Draft());
@@ -83,18 +86,20 @@ internal sealed partial class MainPage : Component
     private readonly State<int> _diskIndex = new(0);
     private readonly State<string> _diskJump = new("1");
     private readonly State<bool> _fileOperation = new(false);
-    private static readonly TimeSpan FullQueryTimeout = TimeSpan.FromMinutes(10);
+    private TimeSpan FullQueryTimeout => TimeSpan.FromMinutes(_settings.Value.FullQueryMinutes);
     private const int StreamPageLimit = 16, StreamCellLimit = 64_000, StreamTextLimit = 2 * 1024 * 1024;
     private readonly State<int> _rowOffset = new(0);
     private readonly State<int> _columnOffset = new(0);
     private readonly State<(int Row, int Col)?> _cell = new(((int Row, int Col)?)null);
-    private const int RowWindow = 25, ColumnWindow = 6;
+    private int RowWindow => _settings.Value.ResultRows;
+    private const int ColumnWindow = 6;
     private string _revision = "";
     private CancellationTokenSource? _request;
     private long _generation;
 
     protected override void OnMount()
     {
+        LoadSettings();
         try
         {
             var snapshot = _store.Load();
@@ -110,6 +115,7 @@ internal sealed partial class MainPage : Component
 
     protected override void OnUnmount()
     {
+        DisposeWritePlan();
         InvalidateRequest();
         foreach (var session in _sessions.Value) session.Dispose();
     }
@@ -127,6 +133,7 @@ internal sealed partial class MainPage : Component
 
     private void ClearTest()
     {
+        ResetConfiguration();
         ResetManagement();
         InvalidateRequest();
         _busy.Value = false;
@@ -290,7 +297,7 @@ internal sealed partial class MainPage : Component
         IReadOnlyList<string> names = Array.Empty<string>();
         try
         {
-            using var client = new InfluxHttpClient(draft.Profile(), draft.Password, draft.AllowHttpAuth);
+            using var client = new InfluxHttpClient(draft.Profile(), draft.Password, draft.AllowHttpAuth, TimeSpan.FromSeconds(_settings.Value.MetadataTimeoutSeconds));
             var ping = await client.PingAsync(source.Token).ConfigureAwait(false);
             var pingText = $"Ping {ping.Latency.TotalMilliseconds:F0} ms · 版本 {ping.Version ?? "未知"}";
             if (string.IsNullOrWhiteSpace(draft.Database))
@@ -368,7 +375,7 @@ internal sealed partial class MainPage : Component
         try
         {
             var profile = draft.Profile();
-            var client = new InfluxHttpClient(profile, draft.Password, draft.AllowHttpAuth);
+            var client = new InfluxHttpClient(profile, draft.Password, draft.AllowHttpAuth, TimeSpan.FromSeconds(_settings.Value.MetadataTimeoutSeconds));
             var session = new WorkspaceSession(_selected.Value, profile, client);
             session.Snapshot = new(profile.Database ?? "", "", "", "", 0,
                 profile.Database is not null ? [profile.Database] : _databases.Value,
@@ -437,6 +444,7 @@ internal sealed partial class MainPage : Component
         _queryDatabase.Value = database;
         _managementDraft.Value = new();
         ResetAdvanced();
+        DisposeWritePlan();
         _measurement.Value = "";
         _status.Value = "数据库已切换，旧元数据与结果已清除。";
     }
@@ -449,6 +457,7 @@ internal sealed partial class MainPage : Component
         ResetMeasurementObjects();
         _measurement.Value = measurement;
         ClearAdvancedResults();
+        DisposeWritePlan();
         _pendingManagement.Value = null;
         _status.Value = "测点已切换，旧元数据与结果已清除。";
     }
@@ -997,7 +1006,7 @@ internal sealed partial class MainPage : Component
             new Div { Class = "status", Children = [new Text(_status.Value)] },
             BuildStreamPageSelector(),
             new Div { Class = "row", Children = [
-                ActionButton("prev-rows", "上一组行", () => _rowOffset.Value -= RowWindow, _rowOffset.Value > 0),
+                ActionButton("prev-rows", "上一组行", () => _rowOffset.Value = Math.Max(0,_rowOffset.Value - RowWindow), _rowOffset.Value > 0),
                 ActionButton("next-rows", "下一组行", () => _rowOffset.Value += RowWindow, page is not null && _rowOffset.Value + RowWindow < page.RowCount),
                 ActionButton("prev-cols", "上一组列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
                 ActionButton("next-cols", "下一组列", () => _columnOffset.Value += ColumnWindow, page is not null && _columnOffset.Value + ColumnWindow < page.Columns.Count),
@@ -1169,7 +1178,8 @@ internal sealed partial class MainPage : Component
         return new Div { Class = "page", Children = [
             new Div { Class = "header", Children = [
                 new Text("InfluxdbManager") { Class = "title" },
-                new Text("连接管理 · InfluxDB 1.x / MiniInflux") { Class = "note" }
+                new Text("连接管理 · InfluxDB 1.x / MiniInflux") { Class = "note" },
+                new Div { Class="row", Children=[ActionButton("configuration-settings","系统设置 / 关于",OpenSettings,!busy&&!_queryMode.Value), ActionButton("configuration-import","导入连接",()=>StartArchive(true),!busy&&!_queryMode.Value&&_canSave.Value), ActionButton("configuration-export","导出连接",()=>StartArchive(false),!busy&&!_queryMode.Value&&_canSave.Value)] }
             ] },
             new Div { Class = "workspace", Children = [
                 new Div { Class = "side", Children = [
@@ -1187,7 +1197,7 @@ internal sealed partial class MainPage : Component
                         ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value && !_queryMode.Value)
                     ] }
                 ] },
-                _queryMode.Value ? (_managementMode.Value ? BuildManagementPanel() : BuildQueryPanel()) : new Div { Class = "panel", Children = [
+                _queryMode.Value ? (_managementMode.Value ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() : new Div { Class = "panel", Children = [
                     new Text(selected ? "编辑连接" : "新建连接") { Class = "section" },
                     Field("连接名称", "name", d.Name, v => Change(x => x with { Name = v }), !busy),
                     Field("服务地址（含端口或反向代理路径）", "address", d.Address, v => Change(x => x with { Address = v, Password = "", AllowHttpAuth = false }), !busy),

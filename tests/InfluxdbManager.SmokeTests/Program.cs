@@ -6,11 +6,13 @@ if (args.Length == 2 && args[0] == "--influx-fixture" && int.TryParse(args[1], o
     await RealInfluxFixture.VerifyAsync(port);
     await RealManagementFixture.VerifyAsync(port,false);
     await RealServerFixture.VerifyAsync(port,false);
+    await RealWriteFixture.VerifyAsync(port,false);
 }
 else if (args.Length == 2 && args[0] == "--mini-fixture" && int.TryParse(args[1], out int miniPort))
 {
     await RealManagementFixture.VerifyAsync(miniPort,true,Environment.GetEnvironmentVariable("FIXTURE_READ_TOKEN"));
     await RealServerFixture.VerifyAsync(miniPort,true,Environment.GetEnvironmentVariable("FIXTURE_READ_TOKEN"));
+    await RealWriteFixture.VerifyAsync(miniPort,true,Environment.GetEnvironmentVariable("FIXTURE_READ_TOKEN"));
 }
 else if (args.Length != 0)
     throw new ArgumentException("Expected --influx-fixture <loopback-port>.");

@@ -28,7 +28,7 @@
   - [x] P1-02b2a 固定只读 SHOW DATABASES、RP、MEASUREMENT 分页、FIELD KEY/TYPE、TAG KEY/VALUE、SERIES 请求，分库限定、转义、响应有界；真实 InfluxDB 1.12.3 验证通过。
   - [ ] P1-02b2b 通用查询/POST、状态码细分、受控错误文本、真实 TLS 和 MiniInflux 实例测试。已完成有界只读 GET、chunked 及工厂型管理 POST；通用写 SQL 仍未开放。
   - [x] P1-02b2c 显式 MiniInflux 后端/Bearer Token 配置（仅当前会话密钥，默认 HTTPS）、双后端管理协议及权限拒绝真实回归。
-- [ ] P1-03 旧连接及配置导入/导出（当前新配置已支持版本化 JSON、原子替换、修订号防止覆盖、损坏保留，密码未持久化）：版本识别、中文、重复项、原子保存/损坏恢复、独立凭据保护、密码不随默认导出；禁止覆盖源配置。
+- [x] P1-03 新版连接导入/导出：用户明确取消旧版迁移；严格版本化 JSON、非秘密连接信息导出、预览合并、重复跳过/冲突重命名、修订防止覆盖、损坏保留且不覆盖现有文件。
 - [ ] P1-04 目标库限定、权限不足友好显示、并发与迟到响应处理；InfluxDB 1.12.3 和 MiniInflux 实例验证。
 
 ## P2 主工作区与元数据
@@ -70,12 +70,15 @@
   - [ ] P4-04b 多 Field、复杂 SELECT INTO 语法与已有 CQ 定义安全复用、时间偏移/时区、更多聚合实库验证。
 - [x] P4-05 用户增删、改密、管理员权限、数据库授权/撤销；InfluxDB 真实权限回归，MiniInflux 原生 read/write/all 命名 Token 创建/列表/撤销，显式能力区分、保护当前/最后管理员及秘密。
 - [x] P4-06 Diagnostics、Stats 及模块统计、SHOW QUERIES/KILL QUERY；合法空分组、分页、敏感文本隐藏、同会话查询身份再校验，双后端真实运行查询终止验证。
-- [ ] P4-07 写入 point（旧 UI 未实现，新增增强）：Line Protocol 预览、字段/Tag/时间戳精度、批次、部分失败；无误写、无隐式覆盖。
+- [x] P4-07a 写入 point（结构化单点及 UTF-8 LP 文本/批量文件）：字段/Tag/时间戳校验、固定磁盘预览、逐批 HTTP 204 确认、部分失败/取消停止、明确库/RP 和覆盖风险、双后端真实验证与 MiniInflux 反斜杠防腐拦截。
+  - [ ] P4-07b 更大流量导入、取消/断点续传与按行级错误、复杂类型和仅写 Token 的安全路径。
 - [ ] P4-08 设置、主题、字号、语言/时区/epoch、历史与日志清理、关于、许可证信息，导入导出不泄露凭据。
+  - [x] P4-08a 持久化主题、普通/完整查询超时、结果行组大小、写入每批点数和超时、关于；原子保存与修订保护。
+  - [ ] P4-08b 字号、语言/时区/epoch、历史和日志、原生真机验收。
 
 ## P5 全量验收、性能与发布准备
-- [ ] P5-01 客户端协议、解析、转义、错误、取消、资源释放、旧配置和导出回归；确定支持矩阵。
-- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux v0.11.0 实例集成：已有独立带认证 fixture、库/RP/测点/Series 管理、拒绝权限及精确值/时间戳回归；CQ 基本调度执行/删除、回填与 reader 拒绝已验证；真实 InfluxDB 用户/授权、MiniInflux Token、双后端诊断/统计与运行查询终止亦已验证；复杂 CQ、MiniInflux 全量导出及更多能力待补。
+- [ ] P5-01 客户端协议、解析、转义、错误、取消、资源释放、新版连接导入导出及设置回归；确定支持矩阵。
+- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux v0.11.0 实例集成：已有独立带认证 fixture、库/RP/测点/Series 管理、拒绝权限及精确值/时间戳回归；CQ 基本调度执行/删除、回填与 reader 拒绝已验证；真实 InfluxDB 用户/授权、MiniInflux Token、双后端诊断/统计与运行查询终止亦已验证；类型化单点及 LP 文件写入、时间戳与权限拒绝亦已验证；复杂 CQ、MiniInflux 全量导出及更多能力待补。
 - [ ] P5-03 Windows 真机 UI 测试：空/慢/异常连接、切换、关闭、中文/DPI/RDP、键盘焦点、Tab、网格和编辑器大文本；默认只读与危险操作确认。
 - [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
 - [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
@@ -93,8 +96,10 @@
 | ContinuousQueryControl / CreateContinuousQueryDialog / BackFillDialog | P4-04 | 双后端基础 CQ/实际调度/回填已验证；任意/复杂定义待补 |
 | InfluxDbUsersControl / CreateUserDialog / EditUserDialog / UserPasswordDialog / GrantPrivilegeDialog / EditPrivilegeDialog | P4-05 | 已迁移 InfluxDB 账户/权限及 MiniInflux 原生 Token 管理 |
 | DiagnosticsControl / StatsControl / RunningQueriesControl | P4-06 | 已迁移诊断/模块统计/查询列表与明确 KILL |
-| 设置及 AboutDialog | P1-03 / P4-08 | 未迁移 |
-| 点数据写入 API（旧 UI 未实现） | P4-07 | 新增 |
+| 设置及 AboutDialog | P1-03 / P4-08 | 新版连接导入导出、主题/超时/行组和写入设置及关于已实现 |
+| 点数据写入 API（旧 UI 未实现） | P4-07 | 单点、文本和 LP 批量文件导入已验证 |
 | 可交互趋势图 | P3-07 | 新增 |
 
 优先顺序：P0 基础门槛 → P1 连接 → P2 工作区/元数据 → P3 核心查询完整闭环 → P4 管理功能 → P5 验收。任何阶段发现数据安全或 AOT 阻断优先修复。已进行真实 InfluxDB 1.12.3、MiniInflux v0.11.0 分项隔离验证与 Windows CI；完整兼容矩阵、Windows 真机与正式版本仍待验收，不对外宣称产品已完成。
+
+首版评估与预览/稳定版界限见 [FIRST_RELEASE_CHECKLIST](FIRST_RELEASE_CHECKLIST.md)。取消旧版配置迁移是明确范围调整，不列为发行阻塞。

@@ -20,6 +20,8 @@ public sealed class ConnectionStore
 
     public ConnectionStore(string path) => _path = Path.GetFullPath(path);
 
+    public string ConfigurationDirectory => Path.GetDirectoryName(_path)!;
+
     public static ConnectionStore ForCurrentUser() => new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "InfluxdbManager", "connections.json"));
@@ -80,7 +82,7 @@ public sealed class ConnectionStore
 
     private static string Revision(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
 
-    private static void Validate(SavedConnection[] items)
+    internal static void Validate(SavedConnection[] items)
     {
         if (items.Length > 500) throw new InvalidDataException("最多保存 500 个连接。");
         var ids = new HashSet<Guid>();

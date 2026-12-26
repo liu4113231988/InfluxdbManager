@@ -25,12 +25,63 @@ jobs:
       - name: Managed connection UI smoke
         run: dotnet run --project src/InfluxdbManager.App -c Release --no-build -- --self-test
       - name: Publish Windows Native AOT
-        run: dotnet publish src/InfluxdbManager.App -p:PublishProfile=WindowsX64Aot
+        shell: pwsh
+        run: |
+          dotnet publish src/InfluxdbManager.App -p:PublishProfile=WindowsX64Aot 2>&1 | Tee-Object -FilePath app-aot.log
+          if ($LASTEXITCODE -ne 0) { throw "App AOT publish failed" }
+          if (Select-String -Path app-aot.log -Pattern 'warning IL2026:|warning IL3050:') { throw "Unexpected trimming or AOT warning" }
       - name: Run Native AOT smoke
         shell: pwsh
         run: |
           $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--self-test" -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Native AOT smoke failed: $($p.ExitCode)" }
+
+      - name: Native desktop startup and close
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path ./artifacts/win-x64-aot/InfluxdbManager.exe).Path
+          $p = Start-Process $exe -PassThru
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $p.Refresh()
+              if ($p.HasExited) { throw "Desktop exited on startup: $($p.ExitCode)" }
+              if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq "InfluxdbManager" -and $p.Responding) { $ready = $true; break }
+            }
+            if (-not $ready) { throw "Native desktop window did not become responsive on hosted Windows" }
+            Write-Host "Responsive native desktop main window observed."
+            if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(10000)) { throw "Native desktop did not close cleanly" }
+            if ($p.ExitCode -ne 0) { throw "Native desktop exit code $($p.ExitCode)" }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+      - name: Assemble test candidate (no GitHub release)
+        shell: pwsh
+        run: |
+          $dir = "artifacts/win-x64-aot"
+          Copy-Item THIRD-PARTY -Destination "$dir/THIRD-PARTY" -Recurse -Force
+          Copy-Item README.md,docs/FIRST_RELEASE_CHECKLIST.md -Destination $dir
+          # Include Microsoft SDK/runtime notices bundled in the installed .NET distribution.
+          $dotnet = Split-Path (Get-Command dotnet).Source -Parent
+          foreach ($name in @("LICENSE.txt","ThirdPartyNotices.txt")) {
+            $notice = Join-Path $dotnet $name
+            if (Test-Path $notice) { Copy-Item $notice -Destination "$dir/THIRD-PARTY/DotNet-$name" }
+            else { Write-Warning "Missing .NET notice at SDK path: $name; verify before formal release" }
+          }
+          New-Item -ItemType Directory -Force artifacts/candidate | Out-Null
+          Compress-Archive -Path "$dir/*" -DestinationPath artifacts/candidate/InfluxdbManager-win-x64-aot-candidate.zip -Force
+          $hash = Get-FileHash artifacts/candidate/InfluxdbManager-win-x64-aot-candidate.zip -Algorithm SHA256
+          "$($hash.Hash.ToLowerInvariant())  InfluxdbManager-win-x64-aot-candidate.zip" | Set-Content artifacts/candidate/SHA256SUMS.txt
+          Get-ChildItem $dir -File -Recurse | Select-Object FullName,Length | Out-File artifacts/candidate/PackageFiles.txt
+      - name: Upload non-release candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfluxdbManager-win-x64-aot-candidate
+          path: artifacts/candidate
+          retention-days: 14
+          if-no-files-found: error
+
 
 
   # Deliberately isolated: upstream DataGrid has optional reflection paths. It is not shipped in the app.

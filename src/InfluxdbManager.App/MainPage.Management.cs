@@ -19,6 +19,8 @@ internal sealed partial class MainPage
     private void ResetManagement()
     {
         _managementMode.Value = false;
+        _writeMode.Value=false;
+        ResetWrite();
         _serverMode.Value = false;
         ResetServer();
         _advancedMode.Value = false;
@@ -203,6 +205,7 @@ internal sealed partial class MainPage
             ] });
             return new Div { Class = "panel", Children = [..confirmNodes] };
         }
+        if(_writeMode.Value) return BuildWritePanel();
         if(_serverMode.Value) return BuildServerPanel();
         if(_advancedMode.Value) return BuildAdvancedManagementPanel();
         var nodes = new List<Node> {
@@ -213,6 +216,7 @@ internal sealed partial class MainPage
                 ActionButton("back-to-query", "返回只读查询", () => { if (!_busy.Value) ResetManagement(); }, enabled),
                 ActionButton("manage-advanced","Series / CQ / 回填", () => { if(!_busy.Value) { ClearAdvancedResults(); _advancedMode.Value=true; } },enabled),
                 ActionButton("manage-server","用户权限 / 服务器运维",()=>{if(!_busy.Value){ResetServer();_serverMode.Value=true;}},enabled),
+                ActionButton("manage-write","数据写入 / LP 导入",OpenWrite,enabled&&dbSelected),
                 ActionButton("manage-reload-dbs", "刷新数据库", () => StartQuery(QueryAction.Databases), enabled),
                 ActionButton("manage-reload-rps", "刷新保留策略", () => StartQuery(QueryAction.Retention), enabled && dbSelected),
                 ActionButton("manage-reload-measurements", "刷新测点", () => LoadMeasurementPage(0), enabled && dbSelected)

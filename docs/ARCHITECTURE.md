@@ -32,7 +32,9 @@ Core 不依赖 UI；UI 将 I/O 和解析交给 Core，主线程只发布批次�
 - 查询请求绑定快照：连接、库、RP、文本、epoch；取消、切换和关闭时禁止旧响应覆盖当前标签。HTTP 200 内的 result/error、部分失败、空结果、分组、缺失字段、多个 statement 单独展示；不吞异常。
 - 使用 ResponseHeadersRead + chunked=true 流式解码；设置响应行数、批次、字节限制，缓存有上限，必要时磁盘流式导出。禁止结果全量复制、每行创建控件、重复 JSON 序列化和无界内存。64 位数值/时戳、标签、null 与空字符串保真。
 - 所有危险操作：明确实际目标，预览语句、二次操作确认与权限判断；迁移旧程序错误而非照搬。管理命令仅可由强类型工厂构造，使用 POST；歧义目标名保守拒绝。删除/ALTER 须完整目标名确认；失败或响应丢失不可自动重试，刷新核对实际状态。MiniInflux 显式后端选择及 Bearer Token，仅保存认证方式；不根据 Ping 猜测能力。高级 RP 参数只读预检，MiniInflux v0.11.0 明确禁用不支持的副本/分片设置。Series 删除只接受明确测点和受限标签等号条件，预检已有 Tag/匹配项；CQ 与回填为类型化单 Field 聚合，禁止同源目标反馈、跨库、任意写 SQL；回填完整历史桶、有界范围、只读预览后重新确认。CQ 服务器级列表仅非限定连接可读并按选定库过滤。服务器用户/授权与 MiniInflux 命名 Token 单独能力入口，仅非限定连接使用；密码不进入确认描述，Token 明文仅创建时暂存。诊断/统计保留标签和数值并隐藏敏感字段，KILL 须同客户端、短时快照、确认 ID 和重新比较运行查询身份，非原子控制因此不承诺并发下绝对一致。
-- 配置独立目录，版本化、原子保存，Windows DPAPI 或 Credential Manager 作为 P1 验收项；导入旧配置前备份，不覆盖原文件。日志默认脱敏；不把连接密码、真实查询内容或客户数据加入 Git/CI。
+- 配置独立目录，版本化、原子保存，Windows DPAPI 或 Credential Manager 作为 P1 验收项；仅新版连接归档导入、导出，严格格式、预览合并与冲突重命名，不迁移旧配置、不覆盖原文件。首版秘密仅存活在当前会话；DPAPI/Credential Manager 仅作为未来可选增强。日志默认脱敏；不把连接密码、真实查询内容或客户数据加入 Git/CI。
 - 性能以实际可重复实验为准：同一 Windows 机器、服务端/数据/网络一致、JIT 预热和冷启动分别记录，比较旧 WinForms 与新 AOT，报告 p50/p95、峰值私有内存、吞吐、UI 帧停顿、取消延迟。早先 Linux 离屏试验不能代替 Windows 或真实库的结果。
 
 参考： [AwAUI v0.3.24](https://github.com/AwAUI/AwAUI/releases/tag/v0.3.24)、[Native AOT](https://awaui.com/docs/native-aot)、[InfluxDB 1.x HTTP API](https://docs.influxdata.com/influxdb/v1/tools/api/)。
+
+- Line Protocol：结构化点或 UTF-8 文件/文本先完全校验并固定临时磁盘计划，字节/点数/行长有界，逐批 POST 固定数据库与 RP。只接受 /write 的 HTTP 204，失败批次可能部分成功或未知；不重试、不伪称新增唯一点数。MiniInflux 0.11.0 字面反斜杠会被错误丢弃，无法验证兼容时预先拒绝含该字符的计划。

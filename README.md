@@ -2,13 +2,14 @@
 
 基于 .NET 10 LTS 和 AwAUI 的新版 InfluxDB 1.x 桌面管理工具，目标兼容 InfluxDB 1.12.x 及 MiniInflux，首期仅支持 **Windows x64 Native AOT**。
 
-目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，包含完整磁盘分页与 CSV/JSON 流式导出，以及数据库、保留策略、测点和明确测点全部 Series 的管理面板，以及库级/测点级 Series 分页与标签筛选删除、CQ 定义管理与历史聚合回填、用户/权限、MiniInflux 命名 Token、诊断、统计和运行查询终止。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
+目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，包含完整磁盘分页与 CSV/JSON 流式导出，以及数据库、保留策略、测点和明确测点全部 Series 的管理面板，以及库级/测点级 Series 分页与标签筛选删除、CQ 定义管理与历史聚合回填、用户/权限、MiniInflux 命名 Token、诊断、统计和运行查询终止、结构化点写入、Line Protocol 批量文件导入、新版连接导入导出和持久化设置。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
 
 这是独立的新工程，[InfluxDBStudio](https://github.com/liu4113231988/InfluxDBStudio) 保持原样；当前不是可替换旧应用的正式版本。
 
 - [完整迁移计划与功能对应表](docs/MIGRATION_PLAN.md)
 - [开发进度与验证记录](docs/PROGRESS.md)
 - [架构及技术约束](docs/ARCHITECTURE.md)
+- [首版候选验收与发布门槛](docs/FIRST_RELEASE_CHECKLIST.md)
 
 ## 构建
 
@@ -24,7 +25,7 @@ $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--
 if ($p.ExitCode -ne 0) { throw "Native smoke test failed: $($p.ExitCode)" }
 ```
 
-CI 只验证 Windows；不自动发布正式 Release。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
+CI 验证 Windows 原生构建、自检、实际启动/关闭和候选 ZIP；不会自动发布正式 Release。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
 
 ## 真实数据库回归（Linux 隔离测试环境，非 Linux 发布）
 

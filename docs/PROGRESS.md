@@ -95,3 +95,12 @@
 - 真实 InfluxDB 1.12.3：用户创建/Unicode 转义密码（含引号和反斜杠）、旧密码失效/新密码登录、READ/WRITE/ALL 授权撤销、全局管理员升降权、reader 拒绝、当前管理员保护；诊断 16 个分组（含合法空 cq）、统计 24 个分组（随当前临时库而变）、runtime 模块，实际流式查询 KILL 后消失。MiniInflux v0.11.0：明确拒绝原生用户管理，read/write/all Token 创建/使用/列表/撤销、读写边界、撤销后失效、当前 Token 自撤销被阻止；诊断/统计、runtime/测点模块与真实流式查询终止。两个 fixture 使用本地回环、临时目录/库与合成凭据。原库/RP/Series/CQ/Backfill、读查询和精度等完整旧回归仍通过。
 - Release 构建 0 warning/0 error。Core 回归密码不进入描述与错误、已确认目标 SQL、限定库拒绝、同 ID 不同查询与跨会话拒绝 KILL、诊断/查询敏感文本隐藏与时间解析；实际 AwAUI 组件验证密码不匹配阻止 POST、取消密码操作不保留输入、按库权限显示、运行查询 ID 重用拒绝且新快照可确认发送、MiniInflux 不显示用户管理、Token 默认隐藏/主动展示/清除/撤销。Windows [CI #51927162286](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51927162286)（代码提交 `4fc369b6d61696d4a3912a686d2031e0a3826149`）两条 job 全部成功：锁定恢复、Release、Core、AwAUI managed 事件、Windows x64 Native AOT EXE 自检通过。正式 App 无 IL2026/IL3050；独立 DataGrid 探针仍为预期 8 条上游 IL2026、无实际 IL3050。真机布局/原生剪贴板验收、任意名称转义等仍待完善，未发布版本。
 - 下一步 P4-07 点写入与 Line Protocol 批量导入、P4-08 设置/主题/关于及旧连接配置安全导入；继续完善 SQL 编辑器、结果选择复制与更多复杂场景。
+
+## 2026-12-26 · 新版配置导入导出、设置、点写入及首版候选（P1-03 / P4-07a / P4-08a）
+
+- 用户明确取消旧 InfluxDBStudio 配置迁移。新版连接单独导出 format=InfluxdbManager.connections.v1 的 JSON，不包含密码、Token 或 HTTP 明文认证许可；新文件不覆盖原文件。导入严格检查版本、合法字段、1 MiB/500 连接上限，先预览再合并、重复跳过/同名不同配置重命名、重复导入幂等，不改变已有连接 ID；修订号拒绝其他进程覆盖。异常不替换原配置。
+- 系统设置：System/Light/Dark、普通查询及元数据超时 5–120 秒（新会话生效）、完整查询/导出 1–30 分钟、每组结果 10–100 行、写入每批 1–5000 点及请求 5–120 秒、恢复默认/关于；本地独立版本化原子文件、修订号及损坏保护。密码/Token 依旧仅当前会话，旧版本不迁移。
+- 明确目标库/RP 的结构化单点输入（Int64/浮点/布尔/字符串、Tag、epoch）及 UTF-8 Line Protocol 粘贴/文件导入，严格词法验证全部行再准备临时磁盘固定快照（256 MiB/200 万点，每行 64 Ki 字符），可取消验证；明确预览前 5 行及总点/字节数，需输入完整库/RP 确认。POST 前检查 RP 实际存在，不能通过写入隐式建库；每批最多配置点数或 4 MiB，只有 HTTP 204 算已确认，失败批次状态未知/可能部分成功，其余未发送，取消停止后续批次，无自动重试。相同时间/Tag/Field 可覆盖、无时间戳由服务器赋值；计数不是新增唯一数据行数。
+- 真实测试发现 MiniInflux v0.11.0 的 UnescapeString/UnescapeKey 会错误丢失字面反斜杠，现显式 MiniInflux 预览拒绝，客户端也在 POST 前结合 RP 元数据保护错误后端预设，不重写原始数据、不默默降级；InfluxDB 正常保真。两后端已验证 UTF-8 BOM/CRLF、批量上传、Unicode/转义逗号/引号、Int64 >2^53、ns 原始时间与 us、缺失 RP/读权限拒绝。原有全部双后端真实回归仍通过。
+- Release 0 warning/0 error；Core 验证非法 LP 零写入、源文件变化不能更改固定快照、2 批模拟部分失败计数、归档只读合并/重复导入/不覆盖、设置修订冲突。实际 AwAUI 控件验证新版导出/导入预览、主题和批次数持久、自动确认点写入与错误目标阻断、固定文件第二批失败后停止。官方 nuget.org 当前的 App 直接/传递依赖漏洞扫描无已知漏洞。
+- 新增首版发布候选验收清单和自动化 Windows 原生桌面启动/关闭、AOT 警告门禁及候选 ZIP/SHA256（仅 CI artifact，不建 Release/Tag）；Windows CI 待核验。建议功能预览版，不等同正式稳定版；真实 Windows 客户桌面 DPI/IME/文件对话框/剪贴板、无 .NET 运行时环境、许可和完整性能验收仍需完成。具体见 FIRST_RELEASE_CHECKLIST。
