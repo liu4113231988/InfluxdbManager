@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/InfluxdbManager.App/InfluxdbManager.App.csproj" />
+    <Project Path="src/InfluxdbManager.Core/InfluxdbManager.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/InfluxdbManager.SmokeTests/InfluxdbManager.SmokeTests.csproj" />
+  </Folder>
+</Solution>

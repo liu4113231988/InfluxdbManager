@@ -1,0 +1,31 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace InfluxdbManager.Core;
+
+// This persisted record intentionally contains no password or token.
+// Authentication secrets will be implemented separately in milestone P1.
+public sealed record ConnectionProfile(string Name, string Address, string? Database = null, string? UserName = null)
+{
+    public Uri ValidateEndpoint()
+    {
+        if (string.IsNullOrWhiteSpace(Name))
+            throw new ArgumentException("Connection name is required.");
+        if (!Uri.TryCreate(Address, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            throw new ArgumentException("Use an HTTP(S) server address without credentials, query or fragment.");
+        return uri;
+    }
+
+    public static string Serialize(ConnectionProfile profile) =>
+        JsonSerializer.Serialize(profile, ProfileJsonContext.Default.ConnectionProfile);
+
+    public static ConnectionProfile Deserialize(string json) =>
+        JsonSerializer.Deserialize(json, ProfileJsonContext.Default.ConnectionProfile)
+        ?? throw new JsonException("Connection profile is null.");
+}
+
+[JsonSerializable(typeof(ConnectionProfile))]
+internal partial class ProfileJsonContext : JsonSerializerContext { }

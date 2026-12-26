@@ -1,0 +1,31 @@
+name: Windows build and Native AOT
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore InfluxdbManager.slnx --locked-mode
+      - run: dotnet build InfluxdbManager.slnx -c Release --no-restore
+      - run: dotnet run --project tests/InfluxdbManager.SmokeTests -c Release --no-build
+      - name: Publish Windows Native AOT
+        run: dotnet publish src/InfluxdbManager.App -p:PublishProfile=WindowsX64Aot
+      - name: Run Native AOT smoke
+        shell: pwsh
+        run: |
+          $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--self-test" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Native AOT smoke failed: $($p.ExitCode)" }

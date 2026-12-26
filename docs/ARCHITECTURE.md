@@ -1,0 +1,38 @@
+# 架构及技术约束
+
+## 选型
+
+- .NET 10 LTS（net10.0），Windows x64 Native AOT；不回退至 WPF/WinForms/WebView，也不引入额外运行时。
+- AwAUI 0.3.24 固定版本，Fluent/CSS，纯 C# UI。原因：该版本 AwAUI.Markup 生成器引用 Roslyn 5.12，.NET 10 SDK 10.0.405/Roslyn 5.9 不兼容。暂不添加 .awaui / 反射依赖；升级必须有明确收益和 AOT 回归。
+- 数据表格采用显式列、强类型取值委托及虚拟化；AwAUI DataGrid 0.3.24 自身声明 IsAotCompatible=false，自动列及字符串绑定路径依赖反射。接入前逐路径验证，记录上游警告；不得全局屏蔽 IL2026/IL3050。
+- InfluxQL 编辑器是独立模块：先可用基本编辑控件，再实现词法高亮、IME、选择剪贴板、撤销重做、快捷键、格式化及上下文补全；大型/多语句 SQL 必须真实测试。
+
+## 分层与目标目录
+
+```
+src/
+  InfluxdbManager.App/       # Windows 桌面、页面/组件、主题与发布配置
+  InfluxdbManager.Core/      # 连接模型、HTTP/协议、元数据、查询、导出、应用状态
+tests/
+  InfluxdbManager.SmokeTests/ # 无数据库的基础烟测
+  (后续) InfluxdbManager.Core.Tests/
+  (后续) InfluxdbManager.IntegrationTests/
+  (后续) InfluxdbManager.UiTests/
+docs/
+  ARCHITECTURE.md
+  MIGRATION_PLAN.md
+  PROGRESS.md
+```
+
+Core 不依赖 UI；UI 将 I/O 和解析交给 Core，主线程只发布批次结果。按实际规模再拆分子项目，不引入运行时程序集扫描/动态代理。JSON 使用 System.Text.Json 源生成；动态查询单元采用可辨识的 JSON 类型而非统一 double 或字符串。
+
+## 数据访问、安全和性能
+
+- 独立 InfluxDB HTTP API 客户端：复用 HttpClient；仅读取明确只读请求使用 GET；管理变更及写入使用 POST；/ping、/query、/write。认证信息不拼 URL、不打印响应中的秘密。支持明确地址/端口/反向代理 base path、认证与超时、取消；默认验证 TLS，若允许自签证书则限定当前连接，绝不使用全局证书绕过。
+- 查询请求绑定快照：连接、库、RP、文本、epoch；取消、切换和关闭时禁止旧响应覆盖当前标签。HTTP 200 内的 result/error、部分失败、空结果、分组、缺失字段、多个 statement 单独展示；不吞异常。
+- 使用 ResponseHeadersRead + chunked=true 流式解码；设置响应行数、批次、字节限制，缓存有上限，必要时磁盘流式导出。禁止结果全量复制、每行创建控件、重复 JSON 序列化和无界内存。64 位数值/时戳、标签、null 与空字符串保真。
+- 所有危险操作：明确实际目标，预览语句、二次操作确认与权限判断；迁移旧程序错误而非照搬。标识符/字符串按 InfluxQL 规则转义。
+- 配置独立目录，版本化、原子保存，Windows DPAPI 或 Credential Manager 作为 P1 验收项；导入旧配置前备份，不覆盖原文件。日志默认脱敏；不把连接密码、真实查询内容或客户数据加入 Git/CI。
+- 性能以实际可重复实验为准：同一 Windows 机器、服务端/数据/网络一致、JIT 预热和冷启动分别记录，比较旧 WinForms 与新 AOT，报告 p50/p95、峰值私有内存、吞吐、UI 帧停顿、取消延迟。早先 Linux 离屏试验不能代替 Windows 或真实库的结果。
+
+参考： [AwAUI v0.3.24](https://github.com/AwAUI/AwAUI/releases/tag/v0.3.24)、[Native AOT](https://awaui.com/docs/native-aot)、[InfluxDB 1.x HTTP API](https://docs.influxdata.com/influxdb/v1/tools/api/)。

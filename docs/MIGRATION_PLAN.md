@@ -1,0 +1,72 @@
+# InfluxdbManager 完整迁移计划
+
+基线：旧 [InfluxDBStudio master bb31cee](https://github.com/liu4113231988/InfluxDBStudio/tree/bb31cee5462372f9cb944a7342c8363766881624)（.NET 8/WinForms），保留源码和已有发布。新程序独立新建，不直接迁移旧 UI / InfluxData.Net / Newtonsoft / ScintillaNET。目标先达到旧应用功能等价，再进行增强。
+
+## 管理方式
+
+状态：未开始 `[ ]`、开发中（标注）、代码已验证（勾选且注明验证范围）、待真实环境验收（不得称为完全完成）。每个任务有稳定 ID；修改同一提交内必须更新本文件和 [PROGRESS](PROGRESS.md)，包括日期、改动、测试命令/结果、待验证范围、下一步。仅开发分支 main；不另建分支、不绕过保护、不强推。正式版本仅用户要求时发布。
+
+## P0 基础与风险验证
+
+- [x] P0-01 独立 .NET 10 solution、Core/App/SmokeTests、AwAUI 纯 C# 基础窗口、Windows AOT profile；基础代码构建验证见进度。
+- [x] P0-02 制定本计划、功能对应表、架构与进度规则。
+- [ ] P0-03 Windows CI（锁定依赖、Release、测试、win-x64 Native AOT，执行原生 smoke）；CI 真实通过后标记。
+- [ ] P0-04 Windows 真机：首屏/关闭、DPI 100/125/150/200%、RDP、中文 IME、键盘、光暗主题、GPU 与软件回退；验证 AOT 警告归因。
+- [ ] P0-05 动态列 DataGrid AOT 检查：显式委托、空表、水平/垂直滚动、选择、复制、分页、异构行、10万/100万行、内存上限；编辑器路线技术门槛。
+
+## P1 连接与 HTTP 核心
+- [ ] P1-01 连接配置 CRUD、复制、排序、测试/ping/版本/延迟、多连接同时打开、默认库、基础 URL 校验；首次启动空状态。
+- [ ] P1-02 HTTP 客户端、认证、连接池、单连接 TLS、超时/取消、错误脱敏、响应协议测试（含 401/403/429/5xx/200 内部错误）。
+- [ ] P1-03 旧连接及配置导入/导出：版本识别、中文、重复项、原子保存/损坏恢复、独立凭据保护、密码不随默认导出；禁止覆盖源配置。
+- [ ] P1-04 目标库限定、权限不足友好显示、并发与迟到响应处理；InfluxDB 1.12.3 和 MiniInflux 实例验证。
+
+## P2 主工作区与元数据
+- [ ] P2-01 主窗口设计：左树、中央可关闭/切换查询标签、右/下结果和日志、可拖分割、窗口状态、状态栏；中文 UI，布局适配小屏。
+- [ ] P2-02 数据库/RP/Measurement/Tag/Field/Series 按需加载、刷新、搜索、缓存失效、虚拟化；权限有限的库不加载其他库。
+- [ ] P2-03 查询多个工作区独立保持连接/数据库/RP 和历史；断开和切换时取消请求，不能跨作用域执行。
+- [ ] P2-04 表/Series 属性、右键菜单与工具栏一致，错误/无数据状态清晰；数据目录加载与 UI 响应验证。
+
+## P3 InfluxQL 与结果（核心纵向闭环）
+- [ ] P3-01 InfluxQL 查询执行（全篇/选中/当前语句）、取消、耗时、历史、命令日志；保留真实服务器错误、部分成功、多 statement/series。
+- [ ] P3-02 高亮、行号、搜索替换、撤销重做、复制、快捷键（Ctrl+Enter/Ctrl+Space/Ctrl+/）、格式化；保留引号、正则、注释语义，验证中文 IME。
+- [ ] P3-03 上下文补全：数据库/RP/Measurement/Tag/Field、关键字、时间范围、WHERE、GROUP BY、函数；有界异步元数据、避免跨环境提示。
+- [ ] P3-04 流式查询：ResponseHeadersRead、chunked，多 JSON 对象解析、类型保真、有界批次、服务器取消能力探测，建立假 HTTP 服务测试。
+- [ ] P3-05 结果网格默认只读、动态列/空结果保留字段、类型/NULL/时区显示、复制选中行或单元格、排序、分页/虚拟化、完整长文本查看。
+- [ ] P3-06 CSV/JSON 流式导出、UTF-8、转义逗号/引号/换行、取消保留旧文件、多个 series/tag 保真；真实 InfluxDB 1.12.3 和 MiniInflux 验证。
+- [ ] P3-07 趋势图增强：按 field/tag 选择曲线、时间范围、缩放、降采样、保留极值、空值断点；图表不得全量上 UI。
+
+## P4 管理功能等价
+- [ ] P4-01 数据库创建、删除、刷新；删除需明确目标确认。
+- [ ] P4-02 Measurement 查询、删除；Series 列表、过滤、删除；Tag Key/Value、Field Key/类型；标识符和正则转义测试。
+- [ ] P4-03 Retention Policy 查看、创建、修改、删除、默认项，校验 duration/shard duration/replication；修复旧 ALTER 中 db/policy 顺序和错误检查缺陷。
+- [ ] P4-04 Continuous Query 列表、DDL 查看、创建/删除、Backfill 目标/时间窗/预览；验证跨库/重复执行与错误。
+- [ ] P4-05 用户增删、改密、管理员权限、数据库授权/撤销；仅在服务器支持时开放，保护密码和权限目标。
+- [ ] P4-06 Diagnostics、Stats、SHOW QUERIES/KILL QUERY，展示查询身份、运行时及操作确认；发现服务器不支持则明确禁用，不能误报成功。
+- [ ] P4-07 写入 point（旧 UI 未实现，新增增强）：Line Protocol 预览、字段/Tag/时间戳精度、批次、部分失败；无误写、无隐式覆盖。
+- [ ] P4-08 设置、主题、字号、语言/时区/epoch、历史与日志清理、关于、许可证信息，导入导出不泄露凭据。
+
+## P5 全量验收、性能与发布准备
+- [ ] P5-01 客户端协议、解析、转义、错误、取消、资源释放、旧配置和导出回归；确定支持矩阵。
+- [ ] P5-02 独立 InfluxDB 1.12.3 + MiniInflux 具体版本真实集成：按教程运行 CRUD、RP/CQ、用户、查询、导出和能力降级，只用临时库及测试账户。
+- [ ] P5-03 Windows 真机 UI 测试：空/慢/异常连接、切换、关闭、中文/DPI/RDP、键盘焦点、Tab、网格和编辑器大文本；默认只读与危险操作确认。
+- [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
+- [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
+- [ ] P5-06 发布准备：win-x64 AOT ZIP/必要原生依赖、SHA256、迁移说明、已知限制、旧版回退；仅用户指示时创建版本、Tag 和 Release。暂不发布 Linux/macOS/ARM64。
+
+## 旧功能对照表（基线，未完成项不得隐藏）
+
+| 旧实现 | 新任务 | 当前 |
+|---|---|---|
+| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 未迁移 |
+| CreateDatabaseDialog、数据库右键命令 | P4-01 | 未迁移 |
+| MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 未迁移 |
+| QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 未迁移 |
+| RetentionPolicyControl / RetentionPolicyDialog | P4-03 | 未迁移 |
+| ContinuousQueryControl / CreateContinuousQueryDialog / BackFillDialog | P4-04 | 未迁移 |
+| InfluxDbUsersControl / CreateUserDialog / EditUserDialog / UserPasswordDialog / GrantPrivilegeDialog / EditPrivilegeDialog | P4-05 | 未迁移 |
+| DiagnosticsControl / StatsControl / RunningQueriesControl | P4-06 | 未迁移 |
+| 设置及 AboutDialog | P1-03 / P4-08 | 未迁移 |
+| 点数据写入 API（旧 UI 未实现） | P4-07 | 新增 |
+| 可交互趋势图 | P3-07 | 新增 |
+
+优先顺序：P0 基础门槛 → P1 连接 → P2 工作区/元数据 → P3 核心查询完整闭环 → P4 管理功能 → P5 验收。任何阶段发现数据安全或 AOT 阻断优先修复。尚无真实数据库、真实 Windows 或正式版本验证，不对外宣称产品已完成。
