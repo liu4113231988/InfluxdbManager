@@ -88,7 +88,7 @@
 - [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
 - [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
 - [ ] P5-06 发布准备：win-x64 AOT ZIP/必要原生依赖、SHA256、迁移说明、已知限制、旧版回退；仅用户指示时创建版本、Tag 和 Release。暂不发布 Linux/macOS/ARM64。
-  - [x] P5-06a 候选 CI AOT ZIP、实际托管 Windows 主窗口启动/退出及 SHA256 独立验证；[上轮功能候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 非正式 Release；新版布局 CI 待核验。
+  - [x] P5-06a 候选 CI AOT ZIP、实际托管 Windows 主窗口启动/退出及 SHA256 独立验证；[上轮功能候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 非正式 Release；[新版布局候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543/artifacts/17905973249) 已通过 Windows CI 与独立 SHA256 验证，更推荐真机测试使用。
   - [ ] P5-06b 实际 Windows 10/11 无运行时环境与交互验收、许可确认及正式 Release。
 
 ## 旧功能对照表（基线，未完成项不得隐藏）
