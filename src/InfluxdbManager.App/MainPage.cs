@@ -30,7 +30,8 @@ internal sealed class MainPage : Component
     private sealed record WorkspaceSnapshot(string Database, string Measurement, string Tag, string Filter, int MeasurementOffset,
         IReadOnlyList<string> Databases, IReadOnlyList<string> Measurements,
         QueryResultPage? Retention, QueryResultPage? Fields, QueryResultPage? Tags, QueryResultPage? Values, QueryResultPage? Series,
-        QueryResultPage? Result, int RowOffset, int ColumnOffset, (int Row, int Col)? Cell, string Status);
+        QueryResultPage? Result, int RowOffset, int ColumnOffset, (int Row, int Col)? Cell, string Status,
+        string Sql = "", IReadOnlyList<QueryStreamChunk>? StreamPages = null, int StreamIndex = 0);
 
     private sealed class WorkspaceSession(Guid? savedId, ConnectionProfile profile, InfluxHttpClient client) : IDisposable
     {
@@ -59,6 +60,10 @@ internal sealed class MainPage : Component
     private readonly State<string> _measurement = new("");
     private readonly State<IReadOnlyList<string>> _measurements = new(Array.Empty<string>());
     private readonly State<QueryResultPage?> _result = new((QueryResultPage?)null);
+    private readonly State<string> _sql = new("");
+    private readonly State<IReadOnlyList<QueryStreamChunk>> _streamPages = new(Array.Empty<QueryStreamChunk>());
+    private readonly State<int> _streamIndex = new(0);
+    private const int StreamPageLimit = 16, StreamCellLimit = 64_000, StreamTextLimit = 2 * 1024 * 1024;
     private readonly State<int> _rowOffset = new(0);
     private readonly State<int> _columnOffset = new(0);
     private readonly State<(int Row, int Col)?> _cell = new(((int Row, int Col)?)null);
@@ -122,6 +127,8 @@ internal sealed class MainPage : Component
     private void ResetResult()
     {
         _result.Value = null;
+        _streamPages.Value = Array.Empty<QueryStreamChunk>();
+        _streamIndex.Value = 0;
         _rowOffset.Value = _columnOffset.Value = 0;
         _cell.Value = null;
     }
@@ -308,7 +315,8 @@ internal sealed class MainPage : Component
         session.Snapshot = new(_queryDatabase.Value, _measurement.Value, _tagKey.Value, _treeFilter.Value, _measurementOffset.Value, _databases.Value, _measurements.Value,
             _retention.Value, _fields.Value, _tags.Value, _tagValues.Value, _series.Value, _result.Value,
             _rowOffset.Value, _columnOffset.Value, _cell.Value,
-            _busy.Value ? "旧请求已取消，可重新加载。" : _status.Value);
+            _busy.Value ? "旧请求已取消，保留已收到的结果，可重新加载。" : _status.Value,
+            _sql.Value, _streamPages.Value, _streamIndex.Value);
     }
 
     private void LeaveWorkspace()
@@ -355,6 +363,7 @@ internal sealed class MainPage : Component
         _databases.Value = state.Databases; _measurements.Value = state.Measurements;
         _retention.Value = state.Retention; _fields.Value = state.Fields; _tags.Value = state.Tags; _tagValues.Value = state.Values; _series.Value = state.Series;
         _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
+        _sql.Value = state.Sql; _streamPages.Value = state.StreamPages ?? []; _streamIndex.Value = state.StreamIndex;
         _status.Value = state.Status;
     }
 
@@ -416,7 +425,7 @@ internal sealed class MainPage : Component
     {
         InvalidateRequest();
         _busy.Value = false;
-        _status.Value = "已取消。";
+        _status.Value = _streamPages.Value.Count > 0 ? "已取消；保留已收到的部分结果。" : "已取消。";
     }
 
     private void LoadMeasurementPage(int offset)
@@ -546,6 +555,124 @@ internal sealed class MainPage : Component
         catch (InvalidOperationException) { }
     }
 
+    private void SetSql(string sql)
+    {
+        if (_busy.Value || sql == _sql.Value) return;
+        _sql.Value = sql;
+        ResetResult();
+        _status.Value = "查询文本已修改，旧结果已清除。";
+    }
+
+    private void GenerateSql()
+    {
+        if (string.IsNullOrWhiteSpace(_measurement.Value)) { _status.Value = "请先选择或输入测点。"; return; }
+        var m = _measurement.Value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        SetSql("SELECT * FROM \"" + m + "\" ORDER BY time DESC LIMIT 200");
+    }
+
+    private void SelectStreamPage(int index)
+    {
+        var pages = _streamPages.Value;
+        if (index < 0 || index >= pages.Count) return;
+        _streamIndex.Value = index;
+        _result.Value = pages[index].Page;
+        _rowOffset.Value = _columnOffset.Value = 0;
+        _cell.Value = null;
+    }
+
+    private void StartStreamQuery()
+    {
+        if (_busy.Value || _active.Value is not { } session) return;
+        try { ReadOnlyInfluxQl.Validate(_sql.Value, session.Profile.Database is not null); }
+        catch (ArgumentException ex) { _status.Value = "只读校验未通过：" + ex.Message; return; }
+        InvalidateRequest();
+        ResetResult();
+        var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
+        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        var source = new CancellationTokenSource();
+        _request = source;
+        var generation = _generation;
+        _busy.Value = true;
+        _status.Value = "正在流式读取只读查询…";
+        _ = StreamQueryAsync(session, _queryDatabase.Value, _sql.Value, source, generation, dispatcher);
+    }
+
+    private async Task StreamQueryAsync(WorkspaceSession session, string db, string sql,
+        CancellationTokenSource source, long generation, IDispatcher dispatcher)
+    {
+        var chunks = new List<QueryStreamChunk>(StreamPageLimit);
+        int rowCount = 0, cells = 0;
+        long chars = 0;
+        bool limited = false;
+        string status;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await foreach (var chunk in session.Client.ExecuteReadOnlyAsync(db, sql, source.Token).ConfigureAwait(false))
+            {
+                int nextCells = chunk.Page.RowCount * chunk.Page.Columns.Count;
+                if (chunks.Count >= StreamPageLimit || cells + nextCells > StreamCellLimit ||
+                    chars + chunk.TextLength > StreamTextLimit)
+                {
+                    limited = true;
+                    break; // dispose streamed HTTP response; do not claim full result or server-side KILL
+                }
+                chunks.Add(chunk);
+                rowCount += chunk.Page.RowCount;
+                cells += nextCells;
+                chars += chunk.TextLength;
+                var received = chunks.ToArray(); // at most 16 retained pages; capped UI posts
+                int receivedRows = rowCount;
+                dispatcher.Post(() =>
+                {
+                    if (generation != _generation || !ReferenceEquals(_active.Value, session)) return;
+                    bool wasEmpty = _streamPages.Value.Count == 0;
+                    _streamPages.Value = received;
+                    if (wasEmpty) SelectStreamPage(0);
+                    _status.Value = $"正在读取：已收到 {received.Length} 批 / {receivedRows} 行";
+                });
+            }
+            status = limited
+                ? $"达到预览上限：保留 {chunks.Count} 批 / {rowCount} 行，未读取完整结果；请缩小查询范围。"
+                : $"流式查询完成：{chunks.Count} 批 / {rowCount} 行 · {timer.ElapsedMilliseconds} ms。";
+        }
+        catch (OperationCanceledException) { status = "查询已取消；保留已收到的部分结果。"; }
+        catch (InfluxClientException ex)
+        {
+            status = "查询中断：" + (ex.Failure switch
+            {
+                InfluxFailure.HttpStatus when (int?)ex.StatusCode is 401 or 403 => "认证失败或无查询权限。",
+                InfluxFailure.HttpStatus => $"服务器 HTTP {(int?)ex.StatusCode}。",
+                InfluxFailure.Timeout => "查询超时。",
+                InfluxFailure.Network => "网络或 TLS 验证失败。",
+                InfluxFailure.ServerError => "服务器拒绝查询。",
+                InfluxFailure.ResponseTooLarge => "单批响应超过容量上限。",
+                _ => "响应不完整或格式无效。"
+            }) + $" 已保留 {chunks.Count} 批 / {rowCount} 行。";
+        }
+        catch (ArgumentException) { status = "查询或数据库参数无效。"; }
+        catch (InvalidOperationException) { status = "查询连接已不可用或超出数据库作用域。"; }
+        catch { status = "查询失败；保留已收到的部分结果。"; }
+        finally { source.Dispose(); }
+
+        try
+        {
+            var finalPages = chunks.ToArray();
+            dispatcher.Post(() =>
+            {
+                if (generation != _generation || !ReferenceEquals(_active.Value, session)) return;
+                _request = null;
+                _busy.Value = false;
+                bool wasEmpty = _streamPages.Value.Count == 0;
+                _streamPages.Value = finalPages;
+                if (wasEmpty && finalPages.Length > 0) SelectStreamPage(0);
+                _status.Value = status;
+            });
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
     private async Task CopyCellAsync()
     {
         var page = _result.Value;
@@ -604,7 +731,7 @@ internal sealed class MainPage : Component
             ? $"第 {selected.Row + 1} 行 · {page.Columns[selected.Col]}：{page.GetValue(selected.Row, selected.Col).DisplayText(500)}"
             : "选择单元格后可复制原始值。";
         return new Div { Class = "panel", Children = [
-            new Text("查询预览（只读）") { Class = "section" },
+            new Text("InfluxQL 查询（只读）") { Class = "section" },
             new Text("当前会话：" + _active.Value?.Profile.Name) { Class = "note" },
             new Div { Class = "row", Children = [ActionButton("back", "返回连接管理", BackToConnection), ActionButton("close-session", "关闭当前会话", () => { if (_active.Value is { } session) CloseSession(session); })] },
             Field("数据库", "query-db", _queryDatabase.Value, SetQueryDatabase, !busy && _active.Value?.Profile.Database is null),
@@ -615,7 +742,16 @@ internal sealed class MainPage : Component
                 ActionButton("cancel-query", "取消", CancelQuery, busy),
                 ActionButton("copy-cell", "复制原始值", () => _ = CopyCellAsync(), _cell.Value is not null)
             ] },
+            new Text("单语句 InfluxQL 编辑器（最多 8192 字符；不允许写操作、多语句或注释）") { Class = "note" },
+            new TextBoxCtl { Id = "sql-editor", AriaLabel = "InfluxQL", Text = _sql.Value, TextChanged = SetSql,
+                AcceptsReturn = true, IsEnabled = !busy, Style = "height:110px;width:100%;" },
+            new Div { Class = "row", Children = [
+                ActionButton("generate-sql", "生成 SELECT", GenerateSql, !busy),
+                ActionButton("run-sql", "执行只读 SQL", StartStreamQuery, !busy, true),
+                ActionButton("cancel-sql", "取消", CancelQuery, busy)
+            ] },
             new Div { Class = "status", Children = [new Text(_status.Value)] },
+            BuildStreamPageSelector(),
             new Div { Class = "row", Children = [
                 ActionButton("prev-rows", "上一组行", () => _rowOffset.Value -= RowWindow, _rowOffset.Value > 0),
                 ActionButton("next-rows", "下一组行", () => _rowOffset.Value += RowWindow, page is not null && _rowOffset.Value + RowWindow < page.RowCount),
@@ -626,6 +762,26 @@ internal sealed class MainPage : Component
             new Div { Class = "grid-window", Children = [..grid] },
             new Text(details) { Class = "note" }
         ] };
+    }
+
+    private Node BuildStreamPageSelector()
+    {
+        var pages = _streamPages.Value;
+        if (pages.Count == 0) return new Div();
+        var items = new List<Node>();
+        for (int i = 0; i < pages.Count; i++)
+        {
+            int index = i;
+            var chunk = pages[i];
+            string tagText = string.Join(", ", chunk.Tags.Take(6).Select(t =>
+                new ResultValue(ResultValueKind.String, t.Key).DisplayText(24) + "=" +
+                new ResultValue(ResultValueKind.String, t.Value).DisplayText(36)));
+            string label = $"批 {i + 1} · " + new ResultValue(ResultValueKind.String, chunk.SeriesName ?? "空结果").DisplayText(55) +
+                (tagText.Length > 0 ? $" [{tagText}]" : "") + $" · {chunk.Page.RowCount} 行";
+            if (chunk.Partial) label += " · partial";
+            items.Add(ActionButton("stream-page-" + i, label, () => SelectStreamPage(index), true, i == _streamIndex.Value));
+        }
+        return new Div { Class = "database-list", Children = [..items] };
     }
 
     private static IEnumerable<string> ColumnValues(QueryResultPage? page, string column)

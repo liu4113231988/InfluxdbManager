@@ -2,7 +2,7 @@
 
 基于 .NET 10 LTS 和 AwAUI 的新版 InfluxDB 1.x 桌面管理工具，目标兼容 InfluxDB 1.12.x 及 MiniInflux，首期仅支持 **Windows x64 Native AOT**。
 
-目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行，动态列有界展示），尚非完整查询/管理工具。
+目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，尚非完整查询/管理工具。
 
 这是独立的新工程，[InfluxDBStudio](https://github.com/liu4113231988/InfluxDBStudio) 保持原样；当前不是可替换旧应用的正式版本。
 

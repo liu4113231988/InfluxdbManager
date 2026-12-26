@@ -18,7 +18,7 @@ internal static class RealInfluxFixture
         Require(measurements.Contains("fixture_measurement"), "Scoped measurement metadata missing.");
         var listed = await reader.ListMeasurementsAsync("allowed_db");
         Require(listed.Contains("fixture_measurement"), "Measurement list missing.");
-        Require((await reader.ListMeasurementsPageAsync("allowed_db", 1)).Count == 0, "Measurement offset ignored.");
+        Require((await reader.ListMeasurementsPageAsync("allowed_db", 1)).SequenceEqual(listed.Skip(1)), "Measurement offset ignored.");
         var rps = await reader.ListRetentionPoliciesAsync("allowed_db");
         Require(HasValue(rps, "name", "autogen"), "Default retention policy missing.");
         var fields = await reader.ListFieldKeysAsync("allowed_db", "fixture_measurement");
@@ -36,13 +36,33 @@ internal static class RealInfluxFixture
         Require(page.RowCount == 1 && column >= 0 && page.GetValue(0, column).Value == "1", "Real server preview mismatch.");
         try { await reader.ReadMeasurementPreviewAsync("forbidden_db", "not_visible"); throw new Exception("Scope violation."); }
         catch (InvalidOperationException) { }
+        int streamedRows = 0, chunks = 0;
+        var sites = new HashSet<string>(StringComparer.Ordinal);
+        var uniqueValues = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var chunk in reader.ExecuteReadOnlyAsync("allowed_db", "SELECT value FROM stream_measurement GROUP BY site"))
+        {
+            chunks++;
+            Require(chunk.SeriesName == "stream_measurement" && chunk.Page.RowCount <= 200, "Invalid chunk shape.");
+            sites.Add(chunk.Tags.Single(x => x.Key == "site").Value);
+            int valueIndex = Array.IndexOf(chunk.Page.Columns.ToArray(), "value");
+            for (int r = 0; r < chunk.Page.RowCount; r++)
+                Require(uniqueValues.Add(chunk.Page.GetValue(r, valueIndex).Value!), "Duplicate streamed value.");
+            streamedRows += chunk.Page.RowCount;
+        }
+        Require(streamedRows == 450 && chunks >= 4 && sites.SetEquals(["alpha", "beta"]), "Real multi-series stream incomplete.");
+        try
+        {
+            await foreach (var _ in reader.ExecuteReadOnlyAsync("allowed_db", "SELECT * FROM forbidden_db..not_visible")) { }
+            throw new Exception("Cross-database query accepted.");
+        }
+        catch (ArgumentException) { }
         using var forbidden = new InfluxHttpClient(new("fixture", url, "forbidden_db", "fixture_reader"), "fixture_reader_pw", true);
         try { await forbidden.ProbeConfiguredDatabaseAsync(); throw new Exception("Forbidden database was accepted."); }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
         using var wrong = new InfluxHttpClient(new("fixture", url, "allowed_db", "fixture_reader"), "incorrect", true);
         try { await wrong.ProbeConfiguredDatabaseAsync(); throw new Exception("Invalid password was accepted."); }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
-        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader RP, measurement pagination, field/tag/series metadata and bounded preview, denied database and invalid password.");
+        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader RP, measurement pagination, field/tag/series metadata, bounded preview and 450-row multi-series chunked query, denied database and invalid password.");
     }
 
     private static bool HasValue(QueryResultPage page, string column, string value)

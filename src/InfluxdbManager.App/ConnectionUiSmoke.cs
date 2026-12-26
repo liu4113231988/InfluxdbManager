@@ -49,7 +49,8 @@ internal static class ConnectionUiSmoke
             try
             {
                 var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                var server = ServeAsync(listener, timeout.Token);
+                var releaseSecondChunk = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var server = ServeAsync(listener, releaseSecondChunk.Task, timeout.Token);
                 Set(root, "password", "temporary-secret");
                 Set(root, "address", $"http://127.0.0.1:{port}/api");
                 Require(((InputElement)Find(root.RootElement, "password")).Value.Length == 0, "Address change retained credentials.");
@@ -132,6 +133,29 @@ internal static class ConnectionUiSmoke
                     Require(SessionIds(root).SequenceEqual(new[]{firstSession}), "Close affected other sessions.");
                     Click(root, firstSession);
                     Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Closing other session deleted result.");
+                    Click(root, "generate-sql");
+                    Require(((InputElement)Find(root.RootElement, "sql-editor")).Value.StartsWith("SELECT * FROM"), "Generated SQL missing.");
+                    Set(root, "sql-editor", "DROP DATABASE testdb");
+                    Click(root, "run-sql");
+                    Require(root.RootElement.TextContent.Contains("只读校验未通过"), "Unsafe SQL reached connection.");
+                    Set(root, "sql-editor", "SELECT value\nFROM fixture GROUP BY site");
+                    Click(root, "run-sql");
+                    WaitFor(root, dispatcher, timeout.Token, "正在读取：已收到 1 批 / 1 行");
+                    Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-alpha"), "First chunk was not shown before EOF.");
+                    releaseSecondChunk.TrySetResult();
+                    WaitFor(root, dispatcher, timeout.Token, "流式查询完成：2 批 / 2 行");
+                    Click(root, "stream-page-1");
+                    Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-beta"), "Second series not selectable.");
+                    Require(Find(root.RootElement, "stream-page-1").TextContent.Contains("site=beta"), "Tag context missing.");
+                    Click(root, "back");
+                    Click(root, firstSession);
+                    Require(Find(root.RootElement, "result-0-1").TextContent.Contains("stream-beta") &&
+                        ((InputElement)Find(root.RootElement,"sql-editor")).Value.Contains("GROUP BY site"), "Stream selection or SQL lost on session switch.");
+                    Click(root, "run-sql");
+                    WaitFor(root, dispatcher, timeout.Token, "达到预览上限：保留 16 批 / 16 行");
+                    Require(FindOrNull(root.RootElement,"stream-page-16") is null && FindOrNull(root.RootElement,"stream-page-15") is not null,
+                        "Preview exceeded page cap or missing last retained page.");
+
                     Click(root, "close-session");
                     Require(SessionIds(root).Length == 0, "Session close failed.");
                 }
@@ -270,9 +294,9 @@ internal static class ConnectionUiSmoke
         Require(found, "Wrong or missing session credentials.");
     }
 
-    private static async Task ServeAsync(TcpListener listener, CancellationToken token)
+    private static async Task ServeAsync(TcpListener listener, Task releaseSecondChunk, CancellationToken token)
     {
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < 12; i++)
         {
             using var connection = await listener.AcceptTcpClientAsync(token);
             await using var stream = connection.GetStream();
@@ -281,6 +305,29 @@ internal static class ConnectionUiSmoke
             await RequireAuthAsync(reader, token, "first-user:first-secret");
             Require(first?.StartsWith(i == 0 ? "GET /api/ping " : "GET /api/query?", StringComparison.Ordinal) == true,
                 "UI targeted wrong URL.");
+            if (i >= 10)
+            {
+                string decoded = Uri.UnescapeDataString(first ?? "");
+                Require(decoded.StartsWith("GET /api/query?db=testdb&chunked=true&chunk_size=200&q=SELECT value", StringComparison.Ordinal),
+                    "Stream query routed to incorrect database/method.");
+                const string alpha = """{"results":[{"series":[{"name":"fixture","tags":{"site":"alpha"},"columns":["time","value"],"values":[["t","stream-alpha"]],"partial":true}]}]}""";
+                const string beta = """{"results":[{"series":[{"name":"fixture","tags":{"site":"beta"},"columns":["time","value"],"values":[["u","stream-beta"]]}]}]}""";
+                if (i == 10)
+                {
+                    string firstBody = alpha + "\n";
+                    int count = Encoding.UTF8.GetByteCount(firstBody + beta);
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {count}\r\nConnection: close\r\n\r\n{firstBody}"), token);
+                    await stream.FlushAsync(token);
+                    await releaseSecondChunk.WaitAsync(token);
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(beta), token);
+                }
+                else
+                {
+                    string body = string.Concat(Enumerable.Repeat(beta + "\n", 17));
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}"), token);
+                }
+                continue;
+            }
             if (i >= 2)
             {
                 string decoded = Uri.UnescapeDataString(first ?? "");

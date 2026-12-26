@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -174,6 +175,60 @@ public sealed class InfluxHttpClient : IDisposable
             limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" + Uri.EscapeDataString(query),
             (response, _, ct) => ParsePreviewAsync(response, limit, ct), token);
+    }
+
+    /// <summary>
+    /// Stream bounded JSON envelopes and result pages. Caller owns consumption and may stop/close
+    /// the response at any time. The client does not promise server-side cancellation.
+    /// </summary>
+    public async IAsyncEnumerable<QueryStreamChunk> ExecuteReadOnlyAsync(string database, string query,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ValidateDatabase(database);
+        ReadOnlyInfluxQl.Validate(query, _database is not null);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // Same finite whole-request deadline as metadata; do not permit an indefinitely silent stream.
+        budget.CancelAfter(_timeout);
+        var path = "query?db=" + Uri.EscapeDataString(database) + "&chunked=true&chunk_size=200&q=" + Uri.EscapeDataString(query);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, path));
+        request.Headers.Authorization = _authorization;
+        using var response = await QueryIoAsync(() => _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new InfluxClientException(InfluxFailure.HttpStatus, $"InfluxDB HTTP status {(int)response.StatusCode}.", response.StatusCode);
+        await using var body = await QueryIoAsync(() => response.Content.ReadAsStreamAsync(budget.Token), cancellationToken).ConfigureAwait(false);
+        bool lastPartial = false;
+        await using var envelopes = InfluxQueryStream.ReadObjectsAsync(body,
+            (stream, buffer, ct) => QueryIoAsync(() => stream.ReadAsync(buffer, ct).AsTask(), cancellationToken), budget.Token)
+            .GetAsyncEnumerator();
+        while (await QueryIoAsync(() => envelopes.MoveNextAsync().AsTask(), cancellationToken).ConfigureAwait(false))
+        {
+            lastPartial = false;
+            using var pages = InfluxQueryStream.Parse(envelopes.Current, budget.Token).GetEnumerator();
+            while (MoveQueryPage(pages, cancellationToken))
+            {
+                var chunk = pages.Current;
+                lastPartial |= chunk.Partial;
+                yield return chunk;
+            }
+        }
+        if (lastPartial) throw InfluxQueryStream.Invalid();
+    }
+
+    private static bool MoveQueryPage(IEnumerator<QueryStreamChunk> pages, CancellationToken caller)
+    {
+        try { return pages.MoveNext(); }
+        catch (OperationCanceledException) when (caller.IsCancellationRequested) { throw new OperationCanceledException(caller); }
+        catch (OperationCanceledException) { throw new InfluxClientException(InfluxFailure.Timeout, "InfluxDB request timed out."); }
+    }
+
+    private static async Task<T> QueryIoAsync<T>(Func<Task<T>> operation, CancellationToken caller)
+    {
+        try { return await operation().ConfigureAwait(false); }
+        catch (OperationCanceledException) when (caller.IsCancellationRequested) { throw new OperationCanceledException(caller); }
+        catch (OperationCanceledException) { throw new InfluxClientException(InfluxFailure.Timeout, "InfluxDB request timed out."); }
+        catch (HttpRequestException) { throw new InfluxClientException(InfluxFailure.Network, "InfluxDB network or TLS request failed."); }
+        catch (IOException) { throw new InfluxClientException(InfluxFailure.Network, "InfluxDB response stream failed."); }
     }
 
     private void ValidateDatabase(string database)

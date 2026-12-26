@@ -50,3 +50,12 @@
 - Release 构建 0 warning / 0 error；真实 AwAUI 控件事件测试两个独立回环地址及不同 Basic 凭据，校验每次请求地址/库/认证头，切换恢复第一会话的 30×7 预览结果以及末端行列/选择，第二会话不同数据，取消迟到响应、关闭单个会话保留另一个、8 个会话上限、修改保存的地址与删除连接后释放旧会话；树筛选、RP/字段/标签/序列、标签值刷新通过。
 - 官方 InfluxDB 1.12.3 临时隔离实例（同前 SHA256）实测数据库列表、受限 reader 的 RP、测点 LIMIT/OFFSET、字段类型 integer、标签键 site/值 alpha、Series key、真实预览数据及禁止跨库、无权库/错误密码全部通过。仅已有专用 fixture，未访问生产库。Windows [CI #51907559446](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51907559446)（`962d925af1e202cf24481f9feffb23700d47518e`）两条 job 全部成功，正式 App 锁定恢复、Release、Core、managed UI、Windows x64 Native AOT EXE self-test 通过，无 IL2026/IL3050；隔离 DataGrid 探针继续保留预期 8 条上游 IL2026，实际原生验证通过。
 - 下一步：完整流式查询、结果分批存储和查询编辑器；继续实现 RP 特定查询、多库可展开与分页搜索、迁移旧配置并安全保存凭据，MiniInflux/Windows 真机仍待验收。未发布正式版本。
+
+## 2026-12-26 · 通用只读 InfluxQL 与分批多 Series（P3-01a / P3-04a / P3-05b）
+
+- 每个查询会话新增多行 InfluxQL 输入、生成 SELECT、执行/取消、耗时与分批结果选择；切换保留 SQL 文本、批次及当前行列状态。单语句只读执行：限定库只允许不带库/RP 限定符的 SELECT；未限定连接可 SELECT / SHOW。使用 GET（服务器只读语义）+ 保守词法检查（引号/转义、常见正则位置及小数识别，拒绝 INTO、多语句、变更命令、注释、歧义字符、超长查询）；非完整 InfluxQL 语法解析，不宣称完整编辑器或任意语句可用。
+- 核心 `ExecuteReadOnlyAsync` 使用 ResponseHeadersRead、chunked=true/chunk_size=200、8 KiB 网络读取、字符串/反斜线感知 JSON 对象边界，单 envelope ≤8 MiB、JSON 深度 ≤64；逐对象/Series/Tag/200 行 page 产出，保持重复列名、Int64、NULL/缺失。异常或最后 partial/截断明确失败，已产出批次可保留。全请求有限超时/取消，枚举结束或提前退出释放 HTTP 响应（不承诺服务器 KILL）。
+- UI 首批先于 EOF 展示，分 Series/Tag/批次切换并复用原有 25×6 行列窗口。内存预览最多 16 批、64,000 单元格、2 Mi UTF-16 字符（先到为准，最多 3,200 行），超限立刻停止并明确标记“未读取完整结果”，不默默覆盖或丢弃已收集数据。完整结果磁盘分页、导出、多 statement、写操作仍待开发。
+- Release build 0 warning/0 error，Core smoke 覆盖危险/跨库词法、分片 JSON、转义字符串、两个 Series/Tag、重复列/64 位整数、1000 连续 JSON 对象、超大 envelope、截断/partial、错误脱敏、预取消和中途取消/响应释放。实际 AwAUI 控件与双本地回环 HTTP 测试：非法 SQL 禁止发送、首批已显示时服务器仍未发送末批、两个 Series 可切换且标签保真、切换会话恢复 SQL 和批次、16 批上限提示。
+- 真实 InfluxDB 1.12.3 专用 fixture（官方包校验 SHA256 同前）新增 stream_measurement 含两个 site 标签组共 450 个不同值；服务器真实 chunked GET 返回至少 4 批且 450 个值无重复/遗漏，受限库用户的跨库 SQL 客户端拒绝。已有 RP、分页与字段/Tag/Series 权限回归仍通过。
+- Windows CI 待验证。下一步：完整流式 CSV/JSON 导出及磁盘分页、通用编辑器快捷键/格式化/补全、多语句与显式写入许可、可调超时和真实 Windows/ MiniInflux。未发布版本。

@@ -48,5 +48,9 @@ q "CREATE USER fixture_reader WITH PASSWORD 'fixture_reader_pw'"
 q 'GRANT READ ON allowed_db TO fixture_reader'
 curl -fsS --noproxy '*' --max-time 10 -u fixture_admin:fixture_admin_pw -X POST --data-binary 'fixture_measurement,site=alpha value=1i' "$url/write?db=allowed_db"
 curl -fsS --noproxy '*' --max-time 10 -u fixture_admin:fixture_admin_pw -X POST --data-binary 'not_visible value=2i' "$url/write?db=forbidden_db"
+python3 - <<'PYTHON' | curl -fsS --noproxy '*' --max-time 10 -u fixture_admin:fixture_admin_pw -X POST --data-binary @- "$url/write?db=allowed_db"
+for i in range(450):
+    print(f"stream_measurement,site={'alpha' if i%2==0 else 'beta'} value={i}i {1700000000000000000+i*1000000}")
+PYTHON
 cd "$REPO"
 dotnet run --project tests/InfluxdbManager.SmokeTests -c Release --no-build -- --influx-fixture "$PORT"

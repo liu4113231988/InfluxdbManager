@@ -43,6 +43,7 @@ public sealed class QueryResultPage
     private readonly ResultValue[][] _rows;
     public IReadOnlyList<string> Columns { get; }
     public int RowCount => _rows.Length;
+    public long TextLength { get; }
 
     public QueryResultPage(IEnumerable<string> columns, IEnumerable<IReadOnlyList<ResultValue>> rows)
     {
@@ -69,6 +70,7 @@ public sealed class QueryResultPage
             buffer.Add(copy);
         }
         _rows = buffer.ToArray();
+        TextLength = chars;
     }
 
     public ResultValue GetValue(int row, int column) => _rows[row][column];
