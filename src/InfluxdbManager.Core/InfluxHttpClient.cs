@@ -23,7 +23,7 @@ public sealed class InfluxClientException(InfluxFailure failure, string message,
 }
 
 /// <summary>One reusable client per connection. No global certificate or authentication state.</summary>
-public sealed class InfluxHttpClient : IDisposable
+public sealed partial class InfluxHttpClient : IDisposable
 {
     private const int MetadataLimit = 2 * 1024 * 1024;
     private readonly HttpClient _http;
@@ -32,6 +32,7 @@ public sealed class InfluxHttpClient : IDisposable
     private readonly TimeSpan _timeout;
     private readonly string? _database;
     private readonly bool _miniInflux;
+    private readonly string? _currentUser;
 
     public InfluxHttpClient(ConnectionProfile profile, string? password = null,
         bool allowInsecureHttpAuthentication = false, TimeSpan? timeout = null)
@@ -48,6 +49,7 @@ public sealed class InfluxHttpClient : IDisposable
             _baseUri = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + '/', UriKind.Absolute);
             _database = string.IsNullOrWhiteSpace(profile.Database) ? null : profile.Database;
             _miniInflux = profile.MiniInflux;
+            _currentUser = profile.UserName;
             _timeout = timeout ?? TimeSpan.FromSeconds(15);
             if (_timeout <= TimeSpan.Zero || _timeout > TimeSpan.FromMinutes(2))
                 throw new ArgumentOutOfRangeException(nameof(timeout), "Metadata timeout must be > 0 and <= 2 minutes.");
@@ -230,7 +232,7 @@ public sealed class InfluxHttpClient : IDisposable
                     if(memory.Length+read>limit) throw TooLarge();
                     memory.Write(buffer,0,read);
                 }
-                var chunks=InfluxQueryStream.Parse(memory.ToArray(),ct).Take(1001).ToArray();
+                var chunks=InfluxQueryStream.Parse(memory.ToArray(),ct,allowUnnamedSeries:true).Take(1001).ToArray();
                 if(chunks.Length>1000 || chunks.Any(c=>c.Partial)) throw TooLarge();
                 return (IReadOnlyList<QueryStreamChunk>)Array.AsReadOnly(chunks);
             },token);
@@ -392,11 +394,11 @@ public sealed class InfluxHttpClient : IDisposable
 
     private async Task<T> SendAsync<T>(string path,
         Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken,
-        HttpContent? content = null, TimeSpan? requestTimeout = null)
+        HttpContent? content = null, TimeSpan? requestTimeout = null, HttpMethod? method = null)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
         budget.CancelAfter(requestTimeout ?? _timeout);
-        using var request = new HttpRequestMessage(content is null ? HttpMethod.Get : HttpMethod.Post, new Uri(_baseUri, path));
+        using var request = new HttpRequestMessage(method ?? (content is null ? HttpMethod.Get : HttpMethod.Post), new Uri(_baseUri, path));
         request.Content = content;
         request.Headers.Authorization = _authorization;
         var started = Stopwatch.GetTimestamp();

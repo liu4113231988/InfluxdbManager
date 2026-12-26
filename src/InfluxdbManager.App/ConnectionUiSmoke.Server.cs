@@ -1,0 +1,130 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using AwAUI.Threading;
+using AwAUI.UI;
+using InfluxdbManager.Core;
+
+namespace InfluxdbManager.App;
+
+internal static partial class ConnectionUiSmoke
+{
+    internal static void VerifyServerManagement()
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"influx-server-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+        var original=Reactive.CurrentThreadDispatcher;var dispatcher=new TestDispatcher();var root=new UIRoot(dispatcher);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var mutations=new ConcurrentQueue<string>();
+        var server=ServeServerAsync(listener,mutations,timeout.Token);
+        try
+        {
+            root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
+            string address=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server";
+            Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");
+            Click(root,"manage-objects");Click(root,"manage-server");
+            Click(root,"server-refresh-accounts");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
+            Click(root,"server-user-reader");Click(root,"server-load-grants");WaitFor(root,dispatcher,timeout.Token,"reader 的数据库权限：1 项");
+            Require(root.RootElement.TextContent.Contains("db · READ"),"Grant target not shown.");
+            Set(root,"server-name","newuser");Click(root,"server-create-user");
+            Set(root,"server-confirm-name","newuser");Set(root,"server-password","fixture-secret");
+            Require(((InputElement)Find(root.RootElement,"server-password")).IsPassword,"Password field not masked.");
+            Set(root,"server-password-repeat","wrong");Click(root,"server-confirm");
+            Require(mutations.IsEmpty,"Password mismatch posted.");
+            Set(root,"server-password-repeat","fixture-secret");Click(root,"server-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器已确认管理命令成功");
+            Require(mutations.Count==1&&mutations.First()=="create-user","Wrong user mutation.");
+            Require(!root.RootElement.TextContent.Contains("fixture-secret")&&FindOrNull(root.RootElement,"server-password") is null,"Secret retained on completion.");
+            Click(root,"server-user-newuser");Click(root,"server-set-password");Set(root,"server-confirm-name","newuser");
+            Set(root,"server-password","cancel-secret");Set(root,"server-password-repeat","cancel-secret");Click(root,"server-cancel");
+            Require(mutations.Count==1&&FindOrNull(root.RootElement,"server-password") is null,"Cancelled password mutation posted or retained.");
+
+            Click(root,"server-reports");Click(root,"server-diagnostics");WaitFor(root,dispatcher,timeout.Token,"读取 Diagnostics：2 个结果批次");
+            Require(root.RootElement.TextContent.Contains("[已隐藏]")&&!root.RootElement.TextContent.Contains("diag-secret"),"Diagnostics credential not redacted.");
+            Click(root,"server-running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"目标状态已变化");
+            Require(mutations.Count==1,"Reused query identity killed.");
+            Click(root,"server-running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器已接受终止请求");
+            Require(mutations.Count==2&&mutations.Last()=="kill-42","Wrong KILL POST.");
+            Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
+
+            Click(root,"new");Set(root,"name","mini account");Set(root,"address",address);Click(root,"mini-backend");
+            Click(root,"open-query");Click(root,"manage-objects");Click(root,"manage-server");Click(root,"server-refresh-accounts");
+            WaitFor(root,dispatcher,timeout.Token,"命名 Token：1 项");
+            Require(FindOrNull(root.RootElement,"server-create-user") is null,"MiniInflux displayed unsupported user CRUD.");
+            Set(root,"server-name","newtoken");Click(root,"server-token-permission-Read");Click(root,"server-create-token");
+            Set(root,"server-confirm-name","newtoken");Click(root,"server-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器已确认管理命令成功");
+            Require(!root.RootElement.TextContent.Contains("created-secret-token"),"New token unmasked by default.");
+            Click(root,"server-reveal-token");Require(root.RootElement.TextContent.Contains("created-secret-token"),"Token reveal missing.");
+            Click(root,"server-clear-token");Require(!root.RootElement.TextContent.Contains("created-secret-token"),"Token not cleared.");
+            Click(root,"server-token-id2");Click(root,"server-revoke-token");Set(root,"server-confirm-name","newtoken");Click(root,"server-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器已确认管理命令成功");
+            Require(mutations.Count==4&&mutations.Last()=="revoke-token","Wrong token revoke.");
+            Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
+        }
+        finally
+        {
+            timeout.Cancel();listener.Stop();root.Unmount();Reactive.CurrentThreadDispatcher=original;
+            try{server.GetAwaiter().GetResult();}catch(OperationCanceledException){}catch(SocketException) when(timeout.IsCancellationRequested){}
+            Directory.Delete(dir,true);
+        }
+    }
+    private static async Task ServeServerAsync(TcpListener listener,ConcurrentQueue<string> mutations,CancellationToken token)
+    {
+        bool userCreated=false,tokenCreated=false;int queryReads=0;bool killed=false;
+        while(!token.IsCancellationRequested)
+        {
+            using var client=await listener.AcceptTcpClientAsync(token);await using var stream=client.GetStream();
+            using var reader=new StreamReader(stream,Encoding.ASCII,leaveOpen:true);
+            string first=Uri.UnescapeDataString(await reader.ReadLineAsync(token)??"");int length=0;
+            for(var line=await reader.ReadLineAsync(token);!string.IsNullOrEmpty(line);line=await reader.ReadLineAsync(token))
+                if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))length=int.Parse(line.Split(':')[1]);
+            string body="";
+            if(length>0){var chars=new char[length];int at=0;while(at<length){int n=await reader.ReadAsync(chars.AsMemory(at),token);if(n==0)throw new EndOfStreamException();at+=n;}body=new string(chars);}
+            string result;
+            if(first=="POST /server/query HTTP/1.1")
+            {
+                string sql=Uri.UnescapeDataString(body.Replace("+"," "));
+                if(sql=="q=CREATE USER \"newuser\" WITH PASSWORD 'fixture-secret'"){userCreated=true;mutations.Enqueue("create-user");}
+                else if(sql=="q=KILL QUERY 42"){killed=true;mutations.Enqueue("kill-42");}
+                else throw new InvalidOperationException("Unexpected admin command.");
+                result="""{"results":[{"statement_id":0}]}""";
+            }
+            else if(first.StartsWith("GET /server/query?"))
+            {
+                result=first switch
+                {
+                    var q when q.Contains("q=SHOW USERS")=>userCreated?
+                    """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false],["newuser",false]]}]}]}""":
+                    """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false]]}]}]}""",
+                    var q when q.Contains("q=SHOW GRANTS FOR \"reader\"")=>"""{"results":[{"series":[{"columns":["database","privilege"],"values":[["db","READ"]]}]}]}""",
+                    var q when q.Contains("q=SHOW GRANTS FOR \"newuser\"")=>"""{"results":[{}]}""",
+                    var q when q.Contains("q=SHOW DIAGNOSTICS")=>"""{"results":[{"series":[{"name":"config","columns":["key","value"],"values":[["password","diag-secret"]]},{"name":"empty"}]}]}""",
+                    var q when q.Contains("q=SHOW QUERIES")=>killed?"""{"results":[{}]}""":
+                    ++queryReads==1?"""{"results":[{"series":[{"columns":["qid","database","query","duration"],"values":[[42,"db","SELECT a FROM m","2s"]]}]}]}""":
+                    """{"results":[{"series":[{"columns":["qid","database","query","duration"],"values":[[42,"db","SELECT b FROM m","2s"]]}]}]}""",
+                    _=>throw new InvalidOperationException("Unexpected server read.")
+                };
+            }
+            else if(first=="GET /server/admin/api/tokens HTTP/1.1")
+                result=tokenCreated?"""[{"id":"id1","name":"existing","prefix":"p1","permissions":"read"},{"id":"id2","name":"newtoken","prefix":"p2","permissions":"read"}]""":
+                    """[{"id":"id1","name":"existing","prefix":"p1","permissions":"read"}]""";
+            else if(first=="POST /server/admin/api/tokens HTTP/1.1")
+            {
+                Require(body.Contains("\"name\":\"newtoken\"")&&body.Contains("\"permissions\":\"read\""),"Wrong token create.");
+                tokenCreated=true;mutations.Enqueue("create-token");
+                result="""{"id":"id2","name":"newtoken","prefix":"p2","permissions":"read","token":"created-secret-token"}""";
+            }
+            else if(first=="DELETE /server/admin/api/tokens/id2 HTTP/1.1")
+            {
+                tokenCreated=false;mutations.Enqueue("revoke-token");result="""{"message":"token revoked"}""";
+            }
+            else throw new InvalidOperationException("Unexpected server route.");
+            await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(result)}\r\nConnection: close\r\n\r\n{result}"),token);
+        }
+    }
+}

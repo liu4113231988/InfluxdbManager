@@ -86,3 +86,12 @@
 - 实际隔离 InfluxDB 1.12.3 / MiniInflux v0.11.0：205 Series 分页（含库级列表）、两标签 AND 筛选预览及跨 RP DROP 验证，仅匹配 Series 删除、其他保留；两后端 reader/Token DDL 和回填拒绝、sentinel 不变。CQ 真实创建/读取/重复名拒绝、1 秒 MEAN 连续查询由服务器调度生成值 17、删除后目录不再列出。真实回填两个 Tag 分组，预览只读，目标 written=2，实际值 3/8，截止时间点的数据不进入结果。仍保留原始 450 行流式查询、磁盘缓存、导出、纳秒/Int64 和库/RP 管理的回归。未操作生产数据。
 - 本地 Release 0 warning/0 error，Core 非法条件/时间窗/重名及类型化 SQL 回归；AwAUI 实际组件回环：库级浏览禁止删除、条件变化旧预览失效、错误确认无 POST、跨库 CQ 不展示、取消 CQ 不创建、回填改目标作废预览、再次预览确认后 POST 精确目标及显示 written。Windows [CI #51924927240](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51924927240)（代码提交 `5e1894ab2b28c59a3b47f4fd57a5ecf07f78ecb9`）两条 job 全部成功，锁定 restore、Release、Core、实际 AwAUI managed 事件及 Windows x64 Native AOT EXE 自检通过。正式 App 无 IL2026/IL3050；独立 DataGrid 探针仍为预期的 8 条上游 IL2026、无实际 IL3050。尚未进行真实 Windows 桌面布局/剪贴板验收，未发布版本。
 - 下一步优先用户与权限管理（InfluxDB runtime user/grant 与 MiniInflux token 区分能力）、诊断/统计/运行查询及 KILL，然后继续旧配置导入、编辑器和复杂查询增强。同步维护功能对照、迁移计划与验证记录。
+
+## 2026-12-26 · 用户、权限、Token 与服务器运维（P4-05 / P4-06）
+
+- 新增服务器运维面板，明确 InfluxDB 与 MiniInflux 后端选择。InfluxDB 用户列表/创建/删除/改密、管理员授予撤销、数据库 READ/WRITE/ALL 授权撤销及当前权限查询；MiniInflux v0.11.0 使用原生命名 Token（read/write/all）创建、列表、撤销，不伪造运行时用户、改密、按库授权。限定库连接禁止服务器全局管理/枚举，服务端鉴权为准。
+- 权限变更按类型生成明确 POST 命令而非任意 SQL；预检用户/目标库、同名/存在性，删除/撤销保护当前用户和最后管理员、当前使用的 Token。所有写操作显示连接、动作、目标，并需输入完整目标名或查询 ID；密码两次 masked 输入、SQL 中转义，仅实际发送时使用，不写入配置或命令描述/错误。Token 创建仅当次返回，默认隐藏、可揭示/复制/清除，切换会话清除状态；不承诺安全擦除内存/剪贴板。操作期间不允许切换、失败/超时可能结果未知，不自动重试。
+- 诊断与统计：规范化 InfluxDB 无名/空诊断分组和两后端统计结构，保留 tags 与高精度值；疑似密码、secret、token、授权信息等隐藏，结果批次/行/列分页，并支持按模块缩小统计范围。运行查询显示 qid、库、主机、运行时长、状态与脱敏文本，可筛选；KILL 同客户端、30 秒快照，发送前再次 SHOW QUERIES 对比 ID、查询指纹、数据库、主机和时长，ID 重用/身份变化或查询消失拒绝。不是服务端原子 compare-and-kill，外部并发仍需注意。
+- 真实 InfluxDB 1.12.3：用户创建/Unicode 转义密码（含引号和反斜杠）、旧密码失效/新密码登录、READ/WRITE/ALL 授权撤销、全局管理员升降权、reader 拒绝、当前管理员保护；诊断 16 个分组（含合法空 cq）、统计 24 个分组（随当前临时库而变）、runtime 模块，实际流式查询 KILL 后消失。MiniInflux v0.11.0：明确拒绝原生用户管理，read/write/all Token 创建/使用/列表/撤销、读写边界、撤销后失效、当前 Token 自撤销被阻止；诊断/统计、runtime/测点模块与真实流式查询终止。两个 fixture 使用本地回环、临时目录/库与合成凭据。原库/RP/Series/CQ/Backfill、读查询和精度等完整旧回归仍通过。
+- Release 构建 0 warning/0 error。Core 回归密码不进入描述与错误、已确认目标 SQL、限定库拒绝、同 ID 不同查询与跨会话拒绝 KILL、诊断/查询敏感文本隐藏与时间解析；实际 AwAUI 组件验证密码不匹配阻止 POST、取消密码操作不保留输入、按库权限显示、运行查询 ID 重用拒绝且新快照可确认发送、MiniInflux 不显示用户管理、Token 默认隐藏/主动展示/清除/撤销。Windows CI 等待核查后补记。真机布局/原生剪贴板验收、任意名称转义等仍待完善，未发布版本。
+- 下一步 P4-07 点写入与 Line Protocol 批量导入、P4-08 设置/主题/关于及旧连接配置安全导入；继续完善 SQL 编辑器、结果选择复制与更多复杂场景。

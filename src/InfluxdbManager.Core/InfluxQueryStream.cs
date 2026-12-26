@@ -77,7 +77,7 @@ internal static class InfluxQueryStream
         buffer.Write(source, start, count);
     }
 
-    internal static IEnumerable<QueryStreamChunk> Parse(byte[] data, CancellationToken token)
+    internal static IEnumerable<QueryStreamChunk> Parse(byte[] data, CancellationToken token, bool allowUnnamedSeries = false)
     {
         JsonDocument document;
         try { document = JsonDocument.Parse(data); }
@@ -106,8 +106,13 @@ internal static class InfluxQueryStream
             {
                 token.ThrowIfCancellationRequested();
                 if (item.ValueKind != JsonValueKind.Object) throw Invalid();
-                if (!item.TryGetProperty("name", out var sn) || sn.ValueKind != JsonValueKind.String ||
-                    sn.GetString() is not { } name || name.Length > 4096) throw Invalid();
+                string? name = null;
+                if(item.TryGetProperty("name",out var sn))
+                {
+                    if(sn.ValueKind!=JsonValueKind.String||sn.GetString() is not{} textName||textName.Length>4096)throw Invalid();
+                    name=textName;
+                }
+                else if(!allowUnnamedSeries)throw Invalid();
                 var tags = new List<KeyValuePair<string, string>>();
                 long tagChars = 0;
                 if (item.TryGetProperty("tags", out var tagObject))
@@ -124,6 +129,12 @@ internal static class InfluxQueryStream
                     }
                 }
                 bool partial = resultPartial || Partial(item);
+                if(allowUnnamedSeries && !item.TryGetProperty("columns",out _) && !item.TryGetProperty("values",out _))
+                {
+                    // SHOW DIAGNOSTICS may return a named but empty section (e.g. cq).
+                    yield return new(statementId,name,tags.AsReadOnly(),partial,new([],[]));
+                    continue;
+                }
                 if (!item.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array ||
                     columns.GetArrayLength() > QueryResultPage.MaxColumns) throw Invalid();
                 var headers = new List<string>(columns.GetArrayLength());

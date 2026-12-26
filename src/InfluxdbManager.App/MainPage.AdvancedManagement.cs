@@ -157,6 +157,10 @@ internal sealed partial class MainPage
     {
         Action publish;
         try{publish=await load(session.Client,source.Token).ConfigureAwait(false);}
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.HttpStatus&&(int?)ex.StatusCode is 401 or 403)
+        {publish=()=>_status.Value="认证失败或没有读取权限；未发送写入。";}
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.Unsupported)
+        {publish=()=>_status.Value="当前后端不支持该操作；未发送写入。";}
         catch(Exception ex) when(ex is InfluxClientException or ArgumentException or InvalidOperationException or OperationCanceledException)
         {publish=()=>_status.Value="读取失败、权限不足或服务器不支持；没有执行写入。";}
         catch{publish=()=>_status.Value="读取失败；没有执行写入。";}

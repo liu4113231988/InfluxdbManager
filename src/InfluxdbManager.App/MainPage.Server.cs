@@ -1,0 +1,335 @@
+using System.Globalization;
+using AwAUI.Threading;
+using AwAUI.UI;
+using InfluxdbManager.Core;
+using CheckBoxCtl=AwAUI.Controls.CheckBox;
+
+namespace InfluxdbManager.App;
+
+internal sealed partial class MainPage
+{
+    private enum ServerMutation { User,CreateToken,RevokeToken,Kill }
+    private sealed record ServerDraft(string Name="",string Db="",DatabasePrivilege Privilege=DatabasePrivilege.Read,
+        bool Admin=false,MiniTokenPermission TokenPermission=MiniTokenPermission.Read);
+    private sealed record ServerPending(WorkspaceSession Session,ServerMutation Kind,string Target,string Description,
+        UserChange? User=null,MiniTokenInfo? Token=null,MiniTokenPermission TokenPermission=MiniTokenPermission.Read,RunningQueryInfo? Query=null);
+    private readonly State<bool> _serverMode=new(false);
+    private readonly State<bool> _reportMode=new(false);
+    private readonly State<ServerDraft> _serverDraft=new(new());
+    private readonly State<ServerPending?> _pendingServer=new((ServerPending?)null);
+    private readonly State<string> _serverConfirm=new("");
+    private readonly State<string> _serverPassword=new("");
+    private readonly State<string> _serverPasswordRepeat=new("");
+    private readonly State<IReadOnlyList<InfluxUser>> _serverUsers=new(Array.Empty<InfluxUser>());
+    private readonly State<IReadOnlyList<InfluxGrant>> _serverGrants=new(Array.Empty<InfluxGrant>());
+    private readonly State<IReadOnlyList<MiniTokenInfo>> _serverTokens=new(Array.Empty<MiniTokenInfo>());
+    private readonly State<MiniTokenInfo?> _selectedToken=new((MiniTokenInfo?)null);
+    private readonly State<CreatedMiniToken?> _newToken=new((CreatedMiniToken?)null);
+    private readonly State<bool> _showNewToken=new(false);
+    private readonly State<string> _serverFilter=new("");
+    private readonly State<IReadOnlyList<QueryStreamChunk>> _serverReport=new(Array.Empty<QueryStreamChunk>());
+    private readonly State<int> _reportIndex=new(0),_reportRow=new(0),_reportCol=new(0);
+    private readonly State<IReadOnlyList<RunningQueryInfo>> _runningQueries=new(Array.Empty<RunningQueryInfo>());
+    private readonly State<RunningQueryInfo?> _selectedRunning=new((RunningQueryInfo?)null);
+    private readonly State<string> _runningFilter=new("");
+    private readonly State<string> _statsModule=new("runtime");
+
+    private void ClearServerConfirmation()
+    {
+        _pendingServer.Value=null;_serverConfirm.Value="";_serverPassword.Value="";_serverPasswordRepeat.Value="";
+    }
+    private void ResetServer()
+    {
+        ClearServerConfirmation();_serverDraft.Value=new();_serverUsers.Value=[];_serverGrants.Value=[];_serverTokens.Value=[];
+        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_reportMode.Value=false;
+        _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;_runningQueries.Value=[];_selectedRunning.Value=null;_runningFilter.Value="";
+    }
+    private void EditServer(Func<ServerDraft,ServerDraft> edit)
+    {
+        if(_busy.Value)return;var previous=_serverDraft.Value;var next=edit(previous);
+        if(next.Name!=previous.Name)_serverGrants.Value=[];
+        _serverDraft.Value=next;ClearServerConfirmation();
+    }
+    private void LoadServerAccounts()
+    {
+        if(_busy.Value||_active.Value is not{} s||s.Profile.Database is not null)return;
+        _serverUsers.Value=[];_serverTokens.Value=[];_serverGrants.Value=[];_selectedToken.Value=null;
+        bool mini=s.Profile.MiniInflux;
+        BeginAdvancedLoad(async(client,token)=>
+        {
+            if(mini){var tokens=await client.ListMiniTokensAsync(token).ConfigureAwait(false);
+                return ()=>{_serverTokens.Value=tokens;_status.Value=$"命名 Token：{tokens.Count} 项。";};}
+            var users=await client.ListUsersAsync(token).ConfigureAwait(false);
+            return ()=>{_serverUsers.Value=users;_status.Value=$"用户：{users.Count} 项。";};
+        });
+    }
+    private void LoadServerGrants()
+    {
+        if(_busy.Value||!_serverUsers.Value.Any(u=>u.Name==_serverDraft.Value.Name))return;
+        string name=_serverDraft.Value.Name;_serverGrants.Value=[];
+        BeginAdvancedLoad(async(client,token)=>
+        {
+            var grants=await client.ListGrantsAsync(name,token).ConfigureAwait(false);
+            return ()=>{if(_serverDraft.Value.Name==name){_serverGrants.Value=grants;_status.Value=$"{name} 的数据库权限：{grants.Count} 项。";}};
+        });
+    }
+    private void PrepareUser(UserOperation operation)
+    {
+        if(_busy.Value||_active.Value is not{} s||s.Profile.Database is not null||s.Profile.MiniInflux)return;
+        try
+        {
+            var d=_serverDraft.Value;
+            var change=new UserChange(operation,d.Name,operation is UserOperation.Grant or UserOperation.Revoke?d.Db:null,d.Privilege,d.Admin);
+            if(operation!=UserOperation.Create&&!_serverUsers.Value.Any(u=>u.Name==change.User))throw new ArgumentException("Select existing user.");
+            PrepareServer(new(s,ServerMutation.User,change.User,change.Description,User:change));
+        }
+        catch(ArgumentException){_status.Value="请核对用户名称、所选数据库与权限，已有用户须从列表选择。";}
+    }
+    private void PrepareServer(ServerPending pending)
+    {
+        if(_busy.Value||!ReferenceEquals(_active.Value,pending.Session)||pending.Session.Profile.Database is not null)return;
+        ClearServerConfirmation();_pendingServer.Value=pending;
+        _status.Value="请核对连接及目标，输入完整目标名称确认。";
+    }
+    private void PrepareTokenCreate()
+    {
+        if(_busy.Value||_active.Value is not{} s||!s.Profile.MiniInflux||s.Profile.Database is not null)return;
+        var d=_serverDraft.Value;
+        if(_newToken.Value is not null){_status.Value="请先复制或明确清除上次创建的 Token。";return;}
+        PrepareServer(new(s,ServerMutation.CreateToken,d.Name,$"创建命名 Token {d.Name}（{d.TokenPermission}）",TokenPermission:d.TokenPermission));
+    }
+    private void ConfirmServer(ServerPending p)
+    {
+        if(_busy.Value||!ReferenceEquals(_pendingServer.Value,p)||!ReferenceEquals(_active.Value,p.Session)||
+            _serverConfirm.Value!=p.Target||string.IsNullOrWhiteSpace(p.Target))return;
+        string? password=p.User?.NeedsPassword==true?_serverPassword.Value:null;
+        if(p.User?.NeedsPassword==true&&(string.IsNullOrEmpty(password)||password!=_serverPasswordRepeat.Value))return;
+        var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
+        InvalidateRequest();_busy.Value=true;_mutating.Value=true;
+        var source=new CancellationTokenSource();_request=source;
+        _status.Value="正在执行服务器命令，等待实际响应；不要关闭或切换。";
+        _=ExecuteServerAsync(p,password,source,_generation,dispatcher);
+    }
+    private async Task ExecuteServerAsync(ServerPending p,string? password,CancellationTokenSource source,long generation,IDispatcher dispatcher)
+    {
+        string status;CreatedMiniToken? created=null;IReadOnlyList<InfluxUser>? users=null;IReadOnlyList<MiniTokenInfo>? tokens=null;
+        IReadOnlyList<InfluxGrant>? grants=null;IReadOnlyList<RunningQueryInfo>? queries=null;
+        try
+        {
+            var client=p.Session.Client;
+            switch(p.Kind)
+            {
+                case ServerMutation.User:await client.ExecuteUserChangeAsync(p.User!,password,source.Token).ConfigureAwait(false);break;
+                case ServerMutation.CreateToken:created=await client.CreateMiniTokenAsync(p.Target,p.TokenPermission,source.Token).ConfigureAwait(false);break;
+                case ServerMutation.RevokeToken:await client.RevokeMiniTokenAsync(p.Token!,source.Token).ConfigureAwait(false);break;
+                case ServerMutation.Kill:await client.KillRunningQueryAsync(p.Query!,source.Token).ConfigureAwait(false);break;
+            }
+            status=p.Kind==ServerMutation.Kill?"服务器已接受终止请求；刷新列表核对是否已结束。":"服务器已确认管理命令成功。";
+            try
+            {
+                if(p.Kind==ServerMutation.User)
+                {
+                    users=await client.ListUsersAsync(source.Token).ConfigureAwait(false);
+                    if(users.Any(u=>u.Name==p.Target))grants=await client.ListGrantsAsync(p.Target,source.Token).ConfigureAwait(false);
+                }
+                else if(p.Kind==ServerMutation.Kill)queries=await client.ListRunningQueriesAsync(source.Token).ConfigureAwait(false);
+                else tokens=await client.ListMiniTokensAsync(source.Token).ConfigureAwait(false);
+            }
+            catch{status+=" 状态刷新失败，请重新连接或手动刷新。";}
+        }
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetMissing||ex.Failure==InfluxFailure.TargetExists)
+        {status="目标状态已变化或存在同名对象，未执行命令；请刷新。";}
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.Unsupported)
+        {status="当前后端不支持该操作，或受当前/最后管理员及当前 Token 保护。";}
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.HttpStatus&&(int?)ex.StatusCode is 401 or 403)
+        {status="认证失败或没有操作权限。";}
+        catch(ArgumentException){status="参数无效，未执行命令。";}
+        catch{status="未得到成功确认，实际结果可能未知。请刷新核对，不要直接重试。";}
+        finally{source.Dispose();}
+        try{dispatcher.Post(()=>
+        {
+            if(generation!=_generation||!ReferenceEquals(_active.Value,p.Session))return;
+            _busy.Value=false;_mutating.Value=false;_request=null;ClearServerConfirmation();
+            if(p.Kind==ServerMutation.User){_serverUsers.Value=users??[];_serverGrants.Value=grants??[];}
+            else if(p.Kind==ServerMutation.Kill){_runningQueries.Value=queries??[];_selectedRunning.Value=null;}
+            else {_serverTokens.Value=tokens??[];_selectedToken.Value=null;if(created is not null){_newToken.Value=created;_showNewToken.Value=false;}}
+            _status.Value=status;
+        });}catch(ObjectDisposedException){}catch(InvalidOperationException){}
+    }
+    private void LoadReport(ServerReportKind report)
+    {
+        if(_busy.Value)return;_serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;
+        BeginAdvancedLoad(async(client,token)=>
+        {
+            var rows=await client.ReadSystemReportAsync(report,token).ConfigureAwait(false);
+            return ()=>{_serverReport.Value=rows;_status.Value=$"读取 {report}：{rows.Count} 个结果批次。";};
+        });
+    }
+    private void LoadTargetStats()
+    {
+        if(_busy.Value||_active.Value is not{} s)return;
+        string module=_statsModule.Value;
+        string? database=s.Profile.MiniInflux&&!string.IsNullOrWhiteSpace(_queryDatabase.Value)?_queryDatabase.Value:null;
+        _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;
+        BeginAdvancedLoad(async(client,token)=>
+        {
+            var rows=await client.ReadStatisticsForAsync(module,database,token).ConfigureAwait(false);
+            return ()=>{_serverReport.Value=rows;_status.Value=$"统计 {module}：{rows.Count} 个结果批次。";};
+        });
+    }
+    private void LoadRunning()
+    {
+        if(_busy.Value)return;_runningQueries.Value=[];_selectedRunning.Value=null;
+        BeginAdvancedLoad(async(client,token)=>
+        {
+            var list=await client.ListRunningQueriesAsync(token).ConfigureAwait(false);
+            return ()=>{_runningQueries.Value=list;_status.Value=$"运行查询：{list.Count} 项（实时快照，终止前重新校验）。";};
+        });
+    }
+    private async Task CopyNewTokenAsync(CreatedMiniToken created)
+    {
+        var clip=Root?.Platform.Clipboard;var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
+        if(clip?.IsSupported!=true||dispatcher is null){_status.Value="剪贴板不可用，请手动复制。";return;}
+        bool copied=false;long generation=_generation;
+        try{copied=await clip.SetTextAsync(created.Secret).ConfigureAwait(false);}catch{}
+        try{dispatcher.Post(()=>{if(generation==_generation&&ReferenceEquals(_newToken.Value,created))
+            _status.Value=copied?"已复制 Token；请安全保存并清除剪贴板。":"复制失败。";});}catch(ObjectDisposedException){}catch(InvalidOperationException){}
+    }
+
+    private Node BuildServerPanel()
+    {
+        var s=_active.Value!;bool enabled=!_busy.Value;bool eligible=s.Profile.Database is null;var d=_serverDraft.Value;
+        if(_pendingServer.Value is{} p)
+        {
+            bool needs=p.User?.NeedsPassword==true;
+            var items=new List<Node>{
+                new Text("确认服务器管理命令"){Class="section"},
+                new Text("连接："+s.Profile.Name+" · "+s.Profile.Address),
+                new Text(p.Description){Class="status"},
+                new Text(_status.Value){Class="note"},
+                Field("输入完整目标名称/查询 ID","server-confirm-name",_serverConfirm.Value,v=>_serverConfirm.Value=v,enabled)
+            };
+            if(needs)
+            {
+                items.Add(Field("新密码（仅本次操作）","server-password",_serverPassword.Value,v=>_serverPassword.Value=v,enabled,true));
+                items.Add(Field("重复新密码","server-password-repeat",_serverPasswordRepeat.Value,v=>_serverPasswordRepeat.Value=v,enabled,true));
+            }
+            items.Add(new Div{Class="row",Children=[
+                ActionButton("server-confirm","确认执行",()=>ConfirmServer(p),enabled&&_serverConfirm.Value==p.Target&&
+                    (!needs||_serverPassword.Value.Length>0&&_serverPassword.Value==_serverPasswordRepeat.Value),true),
+                ActionButton("server-cancel","取消",ClearServerConfirmation,enabled)
+            ]});
+            return new Div{Class="panel",Children=[..items]};
+        }
+        var nodes=new List<Node>{
+            new Text("服务器运维 · "+(s.Profile.MiniInflux?"MiniInflux":"InfluxDB 1.x")){Class="section"},
+            new Text("连接："+s.Profile.Name+" · "+s.Profile.Address){Class="note"},
+            new Div{Class="status",Children=[new Text(_status.Value)]},
+            new Div{Class="row",Children=[
+                ActionButton("server-back","返回对象管理",()=>{if(!_busy.Value){ResetServer();_serverMode.Value=false;}},enabled),
+                ActionButton("server-accounts","用户 / Token",()=>_reportMode.Value=false,enabled&&eligible,!_reportMode.Value),
+                ActionButton("server-reports","诊断 / 查询",()=>_reportMode.Value=true,enabled&&eligible,_reportMode.Value)
+            ]}
+        };
+        if(!eligible){nodes.Add(new Text("限定库连接不允许读取或修改全服务器用户、Token、诊断或查询，请打开非限定连接。"){Class="note"});return new Div{Class="panel",Children=[..nodes]};}
+        if(_reportMode.Value)
+        {
+            BuildServerReports(nodes,enabled,s);
+            return new Div{Class="panel",Children=[..nodes]};
+        }
+        nodes.Add(new Text(s.Profile.MiniInflux?"MiniInflux 支持命名 Token（read/write/all），不支持运行时 InfluxDB 用户或按库授权。":"InfluxDB 用户与全局/数据库权限；服务器实际鉴权决定是否允许。"){Class="note"});
+        nodes.Add(ActionButton("server-refresh-accounts","刷新账户列表",LoadServerAccounts,enabled));
+        nodes.Add(Field("筛选名称","server-filter",_serverFilter.Value,v=>_serverFilter.Value=v,enabled));
+        bool Match(string name)=>name.Contains(_serverFilter.Value,StringComparison.OrdinalIgnoreCase);
+        if(s.Profile.MiniInflux)
+        {
+            foreach(var t in _serverTokens.Value.Where(t=>Match(t.Name)).Take(200))
+                nodes.Add(ActionButton("server-token-"+t.Id,t.Name+" · "+t.Permissions+" · "+t.Prefix+(t.CreatedAt is{} stamp?" · "+stamp:""),()=>_selectedToken.Value=t,enabled,_selectedToken.Value==t));
+            if(_selectedToken.Value is{} selected)
+                nodes.Add(ActionButton("server-revoke-token","撤销所选 Token",()=>PrepareServer(new(s,ServerMutation.RevokeToken,selected.Name,$"撤销 Token {selected.Name}（ID {selected.Id}）",Token:selected)),enabled));
+            nodes.Add(Field("新 Token 名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
+            nodes.Add(new Div{Class="row",Children=[..Enum.GetValues<MiniTokenPermission>().Select(value=>(Node)ActionButton("server-token-permission-"+value,value.ToString().ToLowerInvariant(),()=>EditServer(x=>x with{TokenPermission=value}),enabled,d.TokenPermission==value))]});
+            nodes.Add(ActionButton("server-create-token","创建命名 Token",PrepareTokenCreate,enabled&&_newToken.Value is null));
+            if(_newToken.Value is{} created)
+            {
+                nodes.Add(new Text("新 Token 仅创建时返回；切换连接会清空，务必先保存。"){Class="note"});
+                nodes.Add(new Text(_showNewToken.Value?created.Secret:"••••••••••••••••"){Class="status"});
+                nodes.Add(new Div{Class="row",Children=[
+                    ActionButton("server-reveal-token",_showNewToken.Value?"隐藏":"显示",()=>_showNewToken.Value=!_showNewToken.Value,enabled),
+                    ActionButton("server-copy-token","复制 Token",()=>_=CopyNewTokenAsync(created),enabled),
+                    ActionButton("server-clear-token","清除本次 Token",()=>{_newToken.Value=null;_showNewToken.Value=false;},enabled)
+                ]});
+            }
+        }
+        else
+        {
+            foreach(var user in _serverUsers.Value.Where(u=>Match(u.Name)).Take(200))
+                nodes.Add(ActionButton("server-user-"+user.Name,user.Name+(user.Administrator?" · 管理员":""),()=>EditServer(x=>x with{Name=user.Name}),enabled,d.Name==user.Name));
+            bool existing=_serverUsers.Value.Any(u=>u.Name==d.Name);
+            nodes.Add(Field("用户名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
+            nodes.Add(new CheckBoxCtl{Id="server-admin",IsChecked=d.Admin,IsEnabled=enabled&&!existing,IsCheckedChanged=v=>EditServer(x=>x with{Admin=v==true}),Children=[new Text("创建为全局管理员")]});
+            nodes.Add(new Div{Class="row",Children=[
+                ActionButton("server-create-user","创建用户",()=>PrepareUser(UserOperation.Create),enabled&&!existing),
+                ActionButton("server-drop-user","删除用户",()=>PrepareUser(UserOperation.Drop),enabled&&existing),
+                ActionButton("server-set-password","修改密码",()=>PrepareUser(UserOperation.SetPassword),enabled&&existing),
+                ActionButton("server-grant-admin","授予管理员",()=>PrepareUser(UserOperation.GrantAdministrator),enabled&&existing),
+                ActionButton("server-revoke-admin","撤销管理员",()=>PrepareUser(UserOperation.RevokeAdministrator),enabled&&existing)
+            ]});
+            nodes.Add(ActionButton("server-load-grants","读取所选用户数据库权限",LoadServerGrants,enabled&&existing));
+            if(_serverGrants.Value.Count>200)nodes.Add(new Text("仅展示前 200 条授权，可直接填写准确数据库名操作。"){Class="note"});
+            foreach(var grant in _serverGrants.Value.Take(200))
+                nodes.Add(ActionButton("server-grant-"+grant.Database,grant.Database+" · "+grant.Privilege,()=>EditServer(x=>x with{Db=grant.Database}),enabled&&existing));
+            nodes.Add(Field("数据库权限目标","server-grant-db",d.Db,v=>EditServer(x=>x with{Db=v}),enabled&&existing));
+            nodes.Add(ActionButton("server-use-db","使用左侧选库",()=>EditServer(x=>x with{Db=_queryDatabase.Value}),enabled&&existing&&!string.IsNullOrEmpty(_queryDatabase.Value)));
+            nodes.Add(new Div{Class="row",Children=[..Enum.GetValues<DatabasePrivilege>().Select(value=>(Node)ActionButton("server-privilege-"+value,value.ToString(),()=>EditServer(x=>x with{Privilege=value}),enabled&&existing,d.Privilege==value))]});
+            nodes.Add(new Div{Class="row",Children=[
+                ActionButton("server-grant-db-submit","授予数据库权限",()=>PrepareUser(UserOperation.Grant),enabled&&existing),
+                ActionButton("server-revoke-db-submit","撤销数据库权限",()=>PrepareUser(UserOperation.Revoke),enabled&&existing)
+            ]});
+            nodes.Add(new Text("全局管理员权限高于按库权限。修改当前用户密码后需重新连接；禁止删除当前用户或撤销其管理员权限，保护最后一名管理员。"){Class="note"});
+        }
+        return new Div{Class="panel",Children=[..nodes]};
+    }
+    private void BuildServerReports(List<Node> nodes,bool enabled,WorkspaceSession s)
+    {
+        nodes.Add(new Div{Class="row",Children=[
+            ActionButton("server-diagnostics","读取诊断",()=>LoadReport(ServerReportKind.Diagnostics),enabled),
+            ActionButton("server-stats","读取统计",()=>LoadReport(ServerReportKind.Statistics),enabled),
+            ActionButton("server-running","刷新运行查询",LoadRunning,enabled)
+        ]});
+        nodes.Add(Field("统计模块（如 runtime、database；MiniInflux 可用 indexes/测点）","server-stats-module",_statsModule.Value,v=>_statsModule.Value=v,enabled));
+        nodes.Add(ActionButton("server-target-stats","按模块读取统计",LoadTargetStats,enabled));
+        var reports=_serverReport.Value;
+        if(reports.Count>0&&_reportIndex.Value<reports.Count)
+        {
+            var report=reports[_reportIndex.Value];var p=report.Page;
+            nodes.Add(new Text($"结果批次 {_reportIndex.Value+1}/{reports.Count} · {report.SeriesName} · {p.RowCount} 行/{p.Columns.Count} 列"){Class="section"});
+            if(report.Tags.Count>0)nodes.Add(new Text(new ResultValue(ResultValueKind.String,string.Join(" · ",report.Tags.Select(t=>t.Key+"="+t.Value))).DisplayText(512)){Class="note"});
+            if(p.RowCount==0)nodes.Add(new Text("该统计项无数据。"){Class="note"});
+            nodes.Add(new Div{Class="row",Children=[
+                ActionButton("report-prev","上一批",()=>{_reportIndex.Value--;_reportRow.Value=_reportCol.Value=0;},enabled&&_reportIndex.Value>0),
+                ActionButton("report-next","下一批",()=>{_reportIndex.Value++;_reportRow.Value=_reportCol.Value=0;},enabled&&_reportIndex.Value+1<reports.Count),
+                ActionButton("report-prev-row","上一组行",()=>_reportRow.Value-=25,enabled&&_reportRow.Value>=25),
+                ActionButton("report-next-row","下一组行",()=>_reportRow.Value+=25,enabled&&_reportRow.Value+25<p.RowCount),
+                ActionButton("report-prev-col","上一组列",()=>_reportCol.Value-=6,enabled&&_reportCol.Value>=6),
+                ActionButton("report-next-col","下一组列",()=>_reportCol.Value+=6,enabled&&_reportCol.Value+6<p.Columns.Count)
+            ]});
+            for(int r=_reportRow.Value;r<Math.Min(p.RowCount,_reportRow.Value+25);r++)
+            {
+                int row=r;nodes.Add(new Text(string.Join(" · ",Enumerable.Range(_reportCol.Value,Math.Min(6,p.Columns.Count-_reportCol.Value))
+                    .Select(c=>p.Columns[c]+"="+p.GetValue(row,c).DisplayText(100)))){Class="note"});
+            }
+        }
+        nodes.Add(new Text("运行查询（仅当前快照，终止前重新读取 ID、文本指纹、数据库、主机及运行时长）"){Class="section"});
+        nodes.Add(Field("筛选 ID、数据库或查询","server-running-filter",_runningFilter.Value,v=>{_runningFilter.Value=v;_selectedRunning.Value=null;},enabled));
+        foreach(var q in _runningQueries.Value.Where(q=>q.Id.ToString(CultureInfo.InvariantCulture).Contains(_runningFilter.Value)||q.Database.Contains(_runningFilter.Value,StringComparison.OrdinalIgnoreCase)||q.Query.Contains(_runningFilter.Value,StringComparison.OrdinalIgnoreCase)).Take(200))
+            nodes.Add(ActionButton("server-query-"+q.Id,$"#{q.Id} · {q.Database} · {q.Host} · {q.Duration} · {q.Status} · "+new ResultValue(ResultValueKind.String,q.Query).DisplayText(120),
+                ()=>_selectedRunning.Value=q,enabled,_selectedRunning.Value==q));
+        if(_selectedRunning.Value is{} selected)
+        {
+            nodes.Add(new Text(new ResultValue(ResultValueKind.String,selected.Query).DisplayText(4096)){Class="status"});
+            nodes.Add(ActionButton("server-kill","终止所选查询",()=>PrepareServer(new(s,ServerMutation.Kill,selected.Id.ToString(CultureInfo.InvariantCulture),$"终止查询 #{selected.Id} · {selected.Database} · {selected.Host} · {selected.Duration} · "+new ResultValue(ResultValueKind.String,selected.Query).DisplayText(500),Query:selected)),enabled&&selected.CanKill));
+        }
+        nodes.Add(new Text("身份无法重新确认、超过 30 秒或查询已结束时拒绝 KILL；本地取消 HTTP 不等于服务器 KILL。"){Class="note"});
+    }
+}

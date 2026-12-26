@@ -118,6 +118,7 @@ internal sealed partial class MainPage : Component
     {
         _pendingManagement.Value = null;
         _confirmManagementText.Value = "";
+        ClearServerConfirmation();
         _generation++;
         var pending = _request;
         _request = null;
