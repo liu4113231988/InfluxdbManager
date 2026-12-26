@@ -328,6 +328,26 @@ internal static partial class ConnectionUiSmoke
 
     private static void Click(UIRoot root, string id)
     {
+        if (FindOrNull(root.RootElement,id) is null)
+        {
+            string? menu = id switch
+            {
+                "configuration-import" or "configuration-export" => "menu-file",
+                "configuration-settings" => "menu-tools",
+                "run-disk" or "run-current-disk" or "cancel-sql" => "query-more-run",
+                "export-json" or "export-csv" or "export-wide" => "result-export-menu",
+                "editor-format" or "editor-comment" or "editor-undo" or "editor-redo" => "editor-actions",
+                _ when id.StartsWith("time-mode-") => "time-menu",
+                _ when id.StartsWith("copy-selected-") || id.StartsWith("export-selected-") => "selection-menu",
+                _ => null
+            };
+            if (menu is not null)
+            {
+                var trigger = Walk(Find(root.RootElement,menu)).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
+                root.Input.Click(trigger);
+                root.RunUntilIdle();
+            }
+        }
         root.Input.Click(Find(root.RootElement, id));
         root.RunUntilIdle();
     }

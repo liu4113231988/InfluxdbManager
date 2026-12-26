@@ -266,6 +266,21 @@ internal sealed partial class MainPage
         }catch{return [];}
     }
 
+    private Node[] BuildEditorCommands(bool busy)
+    {
+        _=_editorRevision.Value;
+        var session=_active.Value!;
+        return [
+            Menu("editor-actions","编辑",true,
+                MenuAction("editor-format","格式化    Ctrl+Shift+F",FormatEditor,!busy),
+                MenuAction("editor-comment","注释 / 取消    Ctrl+/",CommentEditor,!busy),
+                MenuAction("editor-undo","撤销    Ctrl+Z",()=>UndoEditor(false),!busy&&session.Editor.Undo.Count>0),
+                MenuAction("editor-redo","重做    Ctrl+Y",()=>UndoEditor(true),!busy&&session.Editor.Redo.Count>0)),
+            ActionButton("editor-complete","补全",OpenEditorSuggestions,!busy),
+            ActionButton("editor-search","查找 / 替换",()=>_searchOpen.Value=!_searchOpen.Value,!busy),
+            ActionButton("editor-history","历史",()=>_historyOpen.Value=!_historyOpen.Value,!busy)
+        ];
+    }
     private Node BuildSqlEditor(bool busy)
     {
         _=_editorRevision.Value;var session=_active.Value!;
@@ -273,29 +288,20 @@ internal sealed partial class MainPage
         int line=1,col=1;
         for(int i=0;i<caret;i++){if(_sql.Value[i]=='\n'){line++;col=1;}else if(_sql.Value[i]!='\r')col++;}
         var nodes=new List<Node>{
-            new Text("InfluxQL 编辑器 · 只读 SELECT/SHOW · 每次最多 16 条 · 每条 8192 字符"){Class="note"},
             new TextArea{Id="sql-editor",AriaLabel="InfluxQL",Value=_sql.Value,OnInput=e=>SetSql(e.Value),
                 OnSelectionChange=OnEditorSelection,OnKeyDownCapture=EditorKey,HighlightSpans=EditorHighlights(_sql.Value),
-                Disabled=busy,AutoCorrect="off",AutoCapitalize="none",ShowSuggestions=false,Style="height:150px;width:100%;font-family:Consolas,monospace;font-size:14px;"},
-            new Text($"第 {line} 行 / 第 {col} 列 · {_sql.Value.Length:N0} 字符 · Ctrl+Enter 当前/选中 · Ctrl+Shift+Enter 全部"){Class="note"},
-            new Div{Class="row",Children=[
-                ActionButton("editor-complete","补全 Ctrl+Space",OpenEditorSuggestions,!busy),
-                ActionButton("editor-format","格式化 Ctrl+Shift+F",FormatEditor,!busy),
-                ActionButton("editor-comment","注释 Ctrl+/",CommentEditor,!busy),
-                ActionButton("editor-undo","撤销",()=>UndoEditor(false),!busy&&session.Editor.Undo.Count>0),
-                ActionButton("editor-redo","重做",()=>UndoEditor(true),!busy&&session.Editor.Redo.Count>0),
-                ActionButton("editor-search","搜索/替换",()=>_searchOpen.Value=!_searchOpen.Value,!busy),
-                ActionButton("editor-history","本会话历史",()=>_historyOpen.Value=!_historyOpen.Value,!busy)
-            ]}
+                Disabled=busy,AutoCorrect="off",AutoCapitalize="none",ShowSuggestions=false,
+                Class="editor-input",Style="flex:1;min-height:75px;width:100%;font-family:Consolas,monospace;font-size:14px;background-color:var(--aw-control);color:var(--aw-text);"},
+            new Text($"第 {line} 行 / 第 {col} 列 · {_sql.Value.Length:N0} 字符 · Ctrl+Enter 当前/选中 · Ctrl+Shift+Enter 全部"){Class="editor-caption"}
         };
         if(_suggestionsOpen.Value)
         {
             var options=new List<Node>{new Text("候选（↑↓选择、Enter/Tab 接受、Esc 关闭；仅当前会话元数据）"){Class="note"}};
             for(int i=0;i<_editorSuggestions.Value.Count;i++){int n=i;var item=_editorSuggestions.Value[i];options.Add(ActionButton("editor-suggestion-"+n,item.Label+" · "+item.Kind,()=>AcceptSuggestion(item),!busy,i==_suggestionIndex.Value));}
             if(_editorSuggestions.Value.Count==0)options.Add(new Text("暂无候选，加载元数据或调整光标后再试。"){Class="note"});
-            nodes.Add(new Div{Class="database-list",Children=[..options]});
+            nodes.Add(new Div{Class="editor-extra",Children=[..options]});
         }
-        if(_searchOpen.Value)nodes.Add(new Div{Class="field",Children=[
+        if(_searchOpen.Value)nodes.Add(new Div{Class="editor-extra",Children=[
             Field("搜索（忽略大小写）","editor-find",_findText.Value,v=>_findText.Value=v,!busy),
             Field("替换为","editor-replace",_replaceText.Value,v=>_replaceText.Value=v,!busy),
             new Div{Class="row",Children=[ActionButton("editor-find-next","查找下一个 F3",FindEditor,!busy),ActionButton("editor-replace-one","替换所选",()=>ReplaceEditorSearch(false),!busy),
@@ -304,10 +310,10 @@ internal sealed partial class MainPage
         if(_historyOpen.Value)
         {
             nodes.Add(ActionButton("editor-clear-history","清除本会话历史",()=>{session.Editor.History.Clear();_editorRevision.Value++;},!busy));
-            nodes.Add(new Div{Class="database-list",Children=[..session.Editor.History.Select((h,i)=>(Node)ActionButton("editor-history-"+i,
+            nodes.Add(new Div{Class="editor-extra",Children=[..session.Editor.History.Select((h,i)=>(Node)ActionButton("editor-history-"+i,
                 h.At.ToString("HH:mm:ss")+" · "+h.Database+" · "+new ResultValue(ResultValueKind.String,h.Sql).DisplayText(100),
                 ()=>{if(h.Database==_queryDatabase.Value)ReplaceEditor(0,_sql.Value.Length,h.Sql,h.Sql.Length,h.Sql.Length);else _status.Value="该历史属于其他数据库，请先切换目标库。";},!busy))]});
         }
-        return new Div{Class="field",Children=[..nodes]};
+        return new Div{Class="editor-shell",Children=[..nodes]};
     }
 }

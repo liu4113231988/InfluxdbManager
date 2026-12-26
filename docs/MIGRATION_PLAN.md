@@ -32,7 +32,9 @@
 - [ ] P1-04 目标库限定、权限不足友好显示、并发与迟到响应处理；InfluxDB 1.12.3 和 MiniInflux 实例验证。
 
 ## P2 主工作区与元数据
-- [ ] P2-01 主窗口设计：左树、中央可关闭/切换查询标签、右/下结果和日志、可拖分割、窗口状态、状态栏；中文 UI，布局适配小屏。初步完成左侧多会话及对象浏览，右侧有界查询预览；标准查询标签/日志/拖动布局待完成。
+- [ ] P2-01 主窗口设计：左树、中央可关闭/切换查询标签、右/下结果和日志、可拖分割、窗口状态、状态栏；中文 UI，布局适配小屏。
+  - [x] P2-01a 经典工作台：原生顶部菜单、紧凑工具栏、左侧活动连接/数据库/测点可收合分层对象、右侧上方查询编辑器/下方独立结果集、原生双向拖动分割、底部状态栏；框架实际布局/拖拽/菜单/会话回归通过，Windows 真机待复验。
+  - [ ] P2-01b 独立多查询标签、日志面板、窗口布局持久化和实际 DPI/IME 验收。
 - [ ] P2-02 数据库/RP/Measurement/Tag/Field/Series 按需加载、刷新、搜索、缓存失效、虚拟化；权限有限的库不加载其他库。
   - [x] P2-02a 当前会话/选库/选测点的分层对象浏览，RP、测点分页 LIMIT/OFFSET（200/页）、Field 类型、Tag 键/值、Series 按需加载与刷新；当前列表本地筛选，选库/测点后清除从属旧数据。指定库不枚举其他库。
   - [ ] P2-02b 完整多数据库展开树、RP 特定测点/预览、服务器端搜索、其余元数据分页与大目录虚拟化。
@@ -54,6 +56,7 @@
   - [x] P3-05a 有界结果页、按列位置存储（重名列保真），整数/指数形式/NULL/缺失与原始字符串，25 行×6 列窗口化展示及选择；不将上游反射 DataGrid 作为正式 App 依赖。
   - [x] P3-05b 多批次/Series/Tag 选择，首批先于 HTTP EOF 显示，会话间保留 SQL 和所选批次；有界结果不静默截断。
   - [x] P3-05c 完整磁盘缓存上一批/下一批/指定批次随机访问，百万行合成数据及真实查询测试通过。
+  - [x] P3-05e 独立伸展结果区域、紧凑工具栏、表头及有限样本自适应列宽、时间列至少 256 DIP、交替行与正常字重；实际浅/深色软件绘制和窄窗测试通过。
   - [x] P3-05d 跨批次选择行、原始 CSV/JSON 复制与导出、当前批稳定精确数值排序、长值只读预览、UTC/本地/Epoch ns/ms 显示（纳秒与原值保真）。真实 Windows 剪贴板仍待验收。
 - [ ] P3-06 CSV/JSON 流式导出、UTF-8、转义逗号/引号/换行、取消保留旧文件、多个 series/tag 保真；真实 InfluxDB 1.12.3 和 MiniInflux 验证。
   - [x] P3-06a 完整查询直接流式导出或导出完整缓存：JSON（chunk/series/tag、原始值和缺失索引）；保真长表 CSV（固定 schema + cell 记录，JSON 字面值）与同列结构宽表 CSV（Excel 可读、公式风险文本显式前缀保护）。导出采用同目录临时文件及成功后原子移动/替换，取消、异常、结构不一致保留原文件。真实 InfluxDB 1.12.3 450 行验证。
@@ -85,14 +88,14 @@
 - [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
 - [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
 - [ ] P5-06 发布准备：win-x64 AOT ZIP/必要原生依赖、SHA256、迁移说明、已知限制、旧版回退；仅用户指示时创建版本、Tag 和 Release。暂不发布 Linux/macOS/ARM64。
-  - [x] P5-06a 候选 CI AOT ZIP、实际托管 Windows 主窗口启动/退出及 SHA256 独立验证；[候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51928977484/artifacts/17904207896) 非正式 Release。
+  - [x] P5-06a 候选 CI AOT ZIP、实际托管 Windows 主窗口启动/退出及 SHA256 独立验证；[上轮功能候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 非正式 Release；新版布局 CI 待核验。
   - [ ] P5-06b 实际 Windows 10/11 无运行时环境与交互验收、许可确认及正式 Release。
 
 ## 旧功能对照表（基线，未完成项不得隐藏）
 
 | 旧实现 | 新任务 | 当前 |
 |---|---|---|
-| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置、会话与分层对象浏览已实现；完整树及真机待完成 |
+| ConnectionDialog / ManageConnectionsDialog / AppForm 连接树 | P1-01–04 / P2-01–04 | 连接配置、会话与可收合分层对象浏览已实现；完整多分支树及真机待完成 |
 | CreateDatabaseDialog、数据库右键命令 | P4-01 | 已迁移独立管理面板数据库创建/删除/刷新；右键整合后续 |
 | MeasurementControl / SeriesControl / TagKeysControl / TagValuesControl / FieldKeysControl | P2-02 / P4-02 | 只读元数据已部分迁移；测点及其全部 Series 删除、标签等号筛选删除、库级及测点级分页已验证，复杂标签/完整 key 待补 |
 | QueryControl / RequestControl / QueryResultsControl / ExtendedTabControl | P3-01–06 / P2-03 | 只读多语句、原生语法着色/补全、快捷键、历史、分批结果、选中/全量 CSV/JSON、磁盘、时间显示和当前批排序已实现；完整语法、通用写管理语句、多标签工作区待完善 |

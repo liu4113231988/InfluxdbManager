@@ -54,6 +54,9 @@ internal sealed partial class MainPage : Component
         public InfluxHttpClient Client { get; } = client;
         public WorkspaceSnapshot? Snapshot { get; set; }
         public QueryResultSpool? Cache { get; private set; }
+        public bool TreeSessionCollapsed { get; set; }
+        public bool TreeDatabaseCollapsed { get; set; }
+        public bool TreeMeasurementCollapsed { get; set; }
         public EditorSession Editor { get; }=new();
         public HashSet<ResultRowRef> SelectedRows {get;}=new();
         public ResultTimeMode? TimeMode {get;set;}
@@ -453,6 +456,7 @@ internal sealed partial class MainPage : Component
         ResetMeasurementObjects();
         ResetResult(dropCache: true);
         _queryDatabase.Value = database;
+        session.TreeDatabaseCollapsed = false; session.TreeMeasurementCollapsed = false;
         CloseEditorTransient();
         _managementDraft.Value = new();
         ResetAdvanced();
@@ -468,6 +472,7 @@ internal sealed partial class MainPage : Component
         ResetResult(dropCache: true);
         ResetMeasurementObjects();
         _measurement.Value = measurement;
+        if(_active.Value is {} currentSession)currentSession.TreeMeasurementCollapsed=false;
         CloseEditorTransient();
         ClearAdvancedResults();
         DisposeWritePlan();
@@ -958,6 +963,10 @@ internal sealed partial class MainPage : Component
         catch (InvalidOperationException) { }
     }
 
+    private readonly State<int> _treeRevision = new(0);
+    private readonly State<double> _leftSplit = new(0.22);
+    private readonly State<double> _editorSplit = new(0.43);
+
     private Node BuildQueryPanel()
     {
         bool busy = _busy.Value;
@@ -967,78 +976,85 @@ internal sealed partial class MainPage : Component
         {
             int rs = _rowOffset.Value, cs = _columnOffset.Value;
             int re = Math.Min(rs + RowWindow, page.RowCount), ce = Math.Min(cs + ColumnWindow, page.Columns.Count);
+            var styles = Enumerable.Range(cs,ce-cs).ToDictionary(c=>c,c=>ResultColumnStyle(page,c));
             var header = new List<Node> { new Text("#") { Class = "grid-index" } };
             for(int c=cs;c<ce;c++)
             {
                 int column=c;var headerButton=ActionButton("result-sort-"+c,new ResultValue(ResultValueKind.String,page.Columns[c]).DisplayText(70)+SortMarker(page,c),
                     ()=>SortResult(page,column),!busy);
-                headerButton.Class="grid-header";headerButton.Style=ResultColumnStyle(page,c);header.Add(headerButton);
+                headerButton.Class="grid-header";headerButton.Style=styles[c];header.Add(headerButton);
             }
-            if (page.Columns.Count > 0) grid.Add(new Div { Class = "grid-line", Children = [.. header] });
+            if (page.Columns.Count > 0) grid.Add(new Div { Class = "grid-line column-head", Children = [.. header] });
             for (int position = rs; position < re; position++)
             {
                 int r=DisplayRow(page,position);
                 int rowIndex=r;bool marked=IsRowSelected(r);
-                var mark=ActionButton("result-row-"+r,(marked?"✓ ":"")+(r+1),()=>ToggleResultRow(rowIndex),!busy,marked);mark.Class="grid-index";
+                var mark=ActionButton("result-row-"+r,(marked?"✓ ":"")+(r+1),()=>ToggleResultRow(rowIndex),!busy,marked);mark.Class=marked?"grid-index grid-selected":"grid-index";
                 var row = new List<Node> { mark };
                 for (int c = cs; c < ce; c++)
                 {
                     int rr = r, cc = c;
                     var cell = ActionButton($"result-{rr}-{cc}", DisplayResultCell(page,rr,cc),
                         () => _cell.Value = (rr, cc), true, _cell.Value == (rr, cc));
-                    cell.Class = "grid-cell";cell.Style=ResultColumnStyle(page,c);
+                    cell.Class = _cell.Value == (rr, cc) ? "grid-cell grid-selected" : "grid-cell";cell.Style=styles[c];
                     row.Add(cell);
                 }
-                grid.Add(new Div { Class = "grid-line", Children = [.. row] });
+                grid.Add(new Div { Class = position % 2 == 0 ? "grid-line data-row" : "grid-line data-row alt-row", Children = [.. row] });
             }
             if (page.RowCount == 0) grid.Add(new Text("无数据") { Class = "note" });
         }
-        else grid.Add(new Text("执行预览后显示结果；默认只读。") { Class = "note" });
+        else grid.Add(new Text("运行查询后，结果将在此显示。") { Class = "empty-result" });
 
         var details = page is not null && _cell.Value is { } selected
             ? $"第 {selected.Row + 1} 行 · {page.Columns[selected.Col]}：{page.GetValue(selected.Row, selected.Col).DisplayText(500)}"
             : "选择单元格后可复制原始值。";
-        return new Div { Class = "panel", Children = [
-            new Text("InfluxQL 查询（只读）") { Class = "section" },
-            ActionButton("manage-objects", "数据库与对象管理", OpenManagement, !busy),
-            new Text("当前会话：" + _active.Value?.Profile.Name) { Class = "note" },
-            new Div { Class = "row", Children = [ActionButton("back", "返回连接管理", BackToConnection), ActionButton("close-session", "关闭当前会话", () => { if (_active.Value is { } session) CloseSession(session); })] },
-            Field("数据库", "query-db", _queryDatabase.Value, SetQueryDatabase, !busy && _active.Value?.Profile.Database is null),
-            new Div { Class = "row", Children = [ActionButton("load-measurements", "加载测点", () => LoadMeasurementPage(0), !busy)] },
-            Field("测点名称", "query-measurement", _measurement.Value, SetMeasurement, !busy),
-            new Div { Class = "row", Children = [
-                ActionButton("preview-query", "读取最新 200 行", () => StartQuery(QueryAction.Preview), !busy, true),
-                ActionButton("cancel-query", "取消", CancelQuery, busy),
-                ActionButton("copy-cell", "复制原始值", () => _ = CopyCellAsync(), _cell.Value is not null)
-            ] },
-            BuildSqlEditor(busy),
-            new Div { Class = "row", Children = [
+        var editor = new Div { Id = "editor-pane", Class = "editor-pane", Children = [
+            new Div { Class = "query-context", Children = [
+                new Text("InfluxQL") { Class = "pane-title" },
+                new Text("数据库"), new TextBoxCtl { Id = "query-db", AriaLabel = "数据库", Text = _queryDatabase.Value,
+                    TextChanged = SetQueryDatabase, IsEnabled = !busy && _active.Value?.Profile.Database is null, Style = "width:156px;" },
+                new Text("测点"), new TextBoxCtl { Id = "query-measurement", AriaLabel = "测点名称", Text = _measurement.Value,
+                    TextChanged = SetMeasurement, IsEnabled = !busy, Style = "width:190px;" },
                 ActionButton("generate-sql", "生成 SELECT", GenerateSql, !busy),
-                ActionButton("run-sql", "执行全部只读 SQL", StartStreamQuery, !busy, true),
-                ActionButton("run-current","执行选中/当前",()=>StartStreamQuery(true),!busy),
-                ActionButton("run-disk", "完整读取到临时磁盘", StartDiskQuery, !busy),
-                ActionButton("run-current-disk","选中/当前完整读取",()=>StartDiskQuery(true),!busy),
-                ActionButton("cancel-sql", "取消", CancelQuery, busy)
+                ActionButton("preview-query", "预览 200 行", () => StartQuery(QueryAction.Preview), !busy && !string.IsNullOrWhiteSpace(_measurement.Value))
             ] },
-            new Div { Class = "row", Children = [
-                new Text(_active.Value?.Cache is null ? "完整导出将重新执行整个文档" : "导出当前完整磁盘缓存"),
-                ActionButton("export-json", "JSON", () => StartExport(QueryExportFormat.Json), !busy),
-                ActionButton("export-csv", "CSV 长表", () => StartExport(QueryExportFormat.Csv), !busy),
-                ActionButton("export-wide", "CSV 宽表", () => StartExport(QueryExportFormat.CsvWide), !busy)
+            new Div { Class = "work-toolbar", Children = [
+                ActionButton("run-current","▶ 执行 (Ctrl+Enter)",()=>StartStreamQuery(true),!busy,true),
+                ActionButton("run-sql", "执行全部", StartStreamQuery, !busy),
+                Menu("query-more-run", "完整读取", true,
+                    MenuAction("run-disk", "完整读取全部到磁盘", StartDiskQuery, !busy),
+                    MenuAction("run-current-disk", "完整读取选中/当前到磁盘", () => StartDiskQuery(true), !busy),
+                    MenuAction("cancel-sql", "取消查询", CancelQuery, busy && !_mutating.Value)),
+                ActionButton("cancel-query", "停止", CancelQuery, busy && !_mutating.Value),
+                ActionButton("manage-objects", "对象管理", OpenManagement, !busy),
+                ..BuildEditorCommands(busy)
             ] },
-            new Div { Class = "status", Children = [new Text(_status.Value)] },
+            BuildSqlEditor(busy)
+        ] };
+        var results = new Div { Id = "result-pane", Class = "result-pane", Children = [
+            new Div { Class = "pane-heading", Children = [
+                new Text("查询结果") { Class = "pane-title" },
+                new Text(page is null ? "就绪 · 默认只读" : $"{page.RowCount:N0} 行 · {page.Columns.Count:N0} 列 · 当前批") { Class = "note" },
+                Menu("result-export-menu", _active.Value?.Cache is null ? "完整导出（重查）" : "完整导出（缓存）", true,
+                    MenuAction("export-json", "JSON", () => StartExport(QueryExportFormat.Json), !busy),
+                    MenuAction("export-csv", "CSV 长表", () => StartExport(QueryExportFormat.Csv), !busy),
+                    MenuAction("export-wide", "CSV 宽表", () => StartExport(QueryExportFormat.CsvWide), !busy)),
+                ActionButton("prev-rows", "‹ 行", () => _rowOffset.Value = Math.Max(0,_rowOffset.Value - RowWindow), _rowOffset.Value > 0),
+                ActionButton("next-rows", "行 ›", () => _rowOffset.Value += RowWindow, page is not null && _rowOffset.Value + RowWindow < page.RowCount),
+                ActionButton("prev-cols", "‹ 列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
+                ActionButton("next-cols", "列 ›", () => _columnOffset.Value += ColumnWindow, page is not null && _columnOffset.Value + ColumnWindow < page.Columns.Count),
+                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {_rowOffset.Value + 1}–{Math.Min(_rowOffset.Value + RowWindow, page.RowCount)} / {page.RowCount}") { Class = "note" },
+                ActionButton("copy-cell", "复制单元格", () => _ = CopyCellAsync(), _cell.Value is not null)
+            ] },
             BuildStreamPageSelector(),
             BuildResultTools(page,busy),
-            new Div { Class = "row", Children = [
-                ActionButton("prev-rows", "上一组行", () => _rowOffset.Value = Math.Max(0,_rowOffset.Value - RowWindow), _rowOffset.Value > 0),
-                ActionButton("next-rows", "下一组行", () => _rowOffset.Value += RowWindow, page is not null && _rowOffset.Value + RowWindow < page.RowCount),
-                ActionButton("prev-cols", "上一组列", () => _columnOffset.Value -= ColumnWindow, _columnOffset.Value > 0),
-                ActionButton("next-cols", "下一组列", () => _columnOffset.Value += ColumnWindow, page is not null && _columnOffset.Value + ColumnWindow < page.Columns.Count),
-                new Text(page is null || page.RowCount == 0 ? "0 行" : $"行 {_rowOffset.Value + 1}–{Math.Min(_rowOffset.Value + RowWindow, page.RowCount)} / {page.RowCount}")
-            ] },
-            new Div { Class = "grid-window", Children = [..grid] },
-            new Text(details) { Class = "note" }
+            new Div { Id = "result-grid", Class = "grid-window result-grid", Children = [..grid] },
+            new Text(details) { Class = "result-detail" }
         ] };
+        return new AwAUI.Controls.GridSplitter { Id = "query-splitter", Class = "query-splitter",
+            Orientation = AwAUI.Controls.Primitives.Orientation.Vertical, SplitPosition = _editorSplit.Value, SplitPositionChanged=v=>_editorSplit.Value=Math.Clamp(v,0.32,0.68),
+            SplitterSize = 6, MinSize = 185, SplitterAriaLabel = "调整查询编辑器和结果集高度",
+            Style = "flex:1;min-width:0;min-height:0;", Children = [editor, results] };
     }
 
     private Node BuildStreamPageSelector()
@@ -1046,7 +1062,7 @@ internal sealed partial class MainPage : Component
         if (_active.Value?.Cache is { } cache)
         {
             var current = _diskChunk.Value;
-            return new Div { Class = "field", Children = [
+            return new Div { Class = "batch-strip", Children = [
                 new Text($"完整磁盘结果 · {cache.PageCount} 批 / {cache.RowCount} 行 · {cache.Bytes / 1048576.0:F1} MiB"),
                 new Text($"当前批 {_diskIndex.Value + 1} · 语句 {(current?.StatementId??0)+1} · {new ResultValue(ResultValueKind.String, current?.SeriesName ?? "空结果").DisplayText(55)} · " +
                     string.Join(", ", current?.Tags.Take(6).Select(t => new ResultValue(ResultValueKind.String, t.Key + "=" + t.Value).DisplayText(60)) ?? [])),
@@ -1059,7 +1075,7 @@ internal sealed partial class MainPage : Component
             ] };
         }
         var pages = _streamPages.Value;
-        if (pages.Count == 0) return new Div();
+        if (pages.Count == 0) return new Div { Style = "display:none;" };
         var items = new List<Node>();
         for (int i = 0; i < pages.Count; i++)
         {
@@ -1073,7 +1089,7 @@ internal sealed partial class MainPage : Component
             if (chunk.Partial) label += " · partial";
             items.Add(ActionButton("stream-page-" + i, label, () => SelectStreamPage(index), true, i == _streamIndex.Value));
         }
-        return new Div { Class = "database-list", Children = [..items] };
+        return new Div { Class = "batch-tabs", Children = [..items] };
     }
 
     private static IEnumerable<string> ColumnValues(QueryResultPage? page, string column)
@@ -1086,86 +1102,142 @@ internal sealed partial class MainPage : Component
                 yield return value;
     }
 
+    private static ButtonCtl TreeRow(string id, string label, Action action, int level, bool enabled = true, bool selected = false)
+    {
+        var button = ActionButton(id, label, action, enabled, selected);
+        button.Class = selected ? "tree-row tree-selected" : "tree-row";
+        button.Style = $"padding-left:{8 + 15 * level}px;";
+        return button;
+    }
+    private static Node TreeText(string label, int level) =>
+        new Text(label) { Class = "tree-leaf", Style = $"padding-left:{12 + 15 * level}px;" };
+
     private Node BuildObjectTree()
     {
         bool busy = _busy.Value;
         var items = new List<Node>();
-        items.Add(new Text("数据库对象") { Class = "section" });
-        items.Add(ActionButton("load-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), !busy));
-        items.Add(Field("筛选当前列表", "tree-filter", _treeFilter.Value, v => _treeFilter.Value = v, !busy));
         bool Matches(string value) => string.IsNullOrEmpty(_treeFilter.Value) || value.Contains(_treeFilter.Value, StringComparison.OrdinalIgnoreCase);
-        var matchedDatabases = _databases.Value.Where(Matches).Take(201).ToArray();
-        if (matchedDatabases.Length > 200)
-            items.Add(new Text("仅显示前 200 个匹配数据库，请输入筛选条件以定位其余数据库。") { Class = "note" });
-        foreach (var db in matchedDatabases.Take(200))
-            items.Add(ActionButton("db-" + db, "数据库 · " + new ResultValue(ResultValueKind.String, db).DisplayText(60),
-                () => SetQueryDatabase(db), !busy, db == _queryDatabase.Value));
-        if (!string.IsNullOrWhiteSpace(_queryDatabase.Value))
+        var all = _databases.Value.Where(Matches).Take(201).ToList();
+        string selectedDb = _queryDatabase.Value;
+        var session=_active.Value!;
+        if (!string.IsNullOrEmpty(selectedDb) && !all.Contains(selectedDb)) all.Insert(0, selectedDb);
+        if (all.Count > 200) items.Add(TreeText("显示前 200 项，输入名称筛选", 1));
+        if (all.Count == 0) items.Add(TreeText("点击刷新以加载数据库", 1));
+        foreach (var db in all.Take(200))
         {
-            items.Add(new Text("已选库 · " + _queryDatabase.Value) { Class = "section" });
-            items.Add(ActionButton("load-rps", "保留策略", () => StartQuery(QueryAction.Retention), !busy));
+            bool chosen = db == selectedDb;
+            items.Add(TreeRow("db-" + db, (chosen && !session.TreeDatabaseCollapsed ? "▾  " : "▸  ") + "数据库 · " + new ResultValue(ResultValueKind.String, db).DisplayText(60),
+                () => { if(db==_queryDatabase.Value){session.TreeDatabaseCollapsed=!session.TreeDatabaseCollapsed;_treeRevision.Value++;}else SetQueryDatabase(db); }, 1, !busy, chosen));
+            if (!chosen || session.TreeDatabaseCollapsed) continue;
+            items.Add(TreeRow("load-rps", "▸  保留策略 · 刷新", () => StartQuery(QueryAction.Retention), 2, !busy));
             foreach (var policy in ColumnValues(_retention.Value, "name"))
-                items.Add(new Text("  RP · " + new ResultValue(ResultValueKind.String, policy).DisplayText(64)) { Class = "note" });
-            items.Add(new Text("测点（数据库级列表；预览使用默认 RP）") { Class = "note" });
-            items.Add(new Div { Class = "row", Children = [
-                ActionButton("prev-measurements", "上一页", () => LoadMeasurementPage(_measurementOffset.Value - 200), !busy && _measurementOffset.Value > 0),
-                ActionButton("next-measurements", "下一页", () => LoadMeasurementPage(_measurementOffset.Value + 200), !busy && _measurements.Value.Count == 200 && _measurementOffset.Value < 1_000_000)
+                items.Add(TreeText("RP · " + new ResultValue(ResultValueKind.String, policy).DisplayText(64), 3));
+            items.Add(TreeRow("load-measurements", "▾  测点 · 加载 / 刷新", () => LoadMeasurementPage(0), 2, !busy));
+            if (_measurements.Value.Count == 0) items.Add(TreeText("尚未加载或无测点", 3));
+            else items.Add(new Div { Class = "tree-pager", Children = [
+                ActionButton("prev-measurements", "‹", () => LoadMeasurementPage(_measurementOffset.Value - 200), !busy && _measurementOffset.Value > 0),
+                new Text($"第 {_measurementOffset.Value / 200 + 1} 页") { Class = "note" },
+                ActionButton("next-measurements", "›", () => LoadMeasurementPage(_measurementOffset.Value + 200), !busy && _measurements.Value.Count == 200 && _measurementOffset.Value < 1_000_000)
             ] });
-            foreach (var x in _measurements.Value.Where(Matches))
-                items.Add(ActionButton("measurement-" + x, new ResultValue(ResultValueKind.String, x).DisplayText(80),
-                    () => SetMeasurement(x), !busy, x == _measurement.Value));
-            if (!string.IsNullOrWhiteSpace(_measurement.Value))
+            var visible = _measurements.Value.Where(Matches).ToList();
+            if (!string.IsNullOrEmpty(_measurement.Value) && Matches(_measurement.Value) && !visible.Contains(_measurement.Value)) visible.Insert(0, _measurement.Value);
+            foreach (var x in visible)
             {
-                items.Add(new Text("已选测点 · " + _measurement.Value) { Class = "section" });
-                items.Add(ActionButton("load-fields", "加载字段", () => StartQuery(QueryAction.Fields), !busy));
+                bool active = x == _measurement.Value;
+                items.Add(TreeRow("measurement-" + x, (active && !session.TreeMeasurementCollapsed ? "▾  " : "▸  ") + new ResultValue(ResultValueKind.String, x).DisplayText(80),
+                    () => { if(x==_measurement.Value){session.TreeMeasurementCollapsed=!session.TreeMeasurementCollapsed;_treeRevision.Value++;}else SetMeasurement(x); }, 3, !busy, active));
+                if (!active || session.TreeMeasurementCollapsed) continue;
+                items.Add(TreeRow("load-fields", "▸  字段 · 加载", () => StartQuery(QueryAction.Fields), 4, !busy));
                 if (_fields.Value is { } fieldPage)
                 {
                     int keyIndex = Array.IndexOf(fieldPage.Columns.ToArray(), "fieldKey");
                     int typeIndex = Array.IndexOf(fieldPage.Columns.ToArray(), "fieldType");
                     if (keyIndex >= 0 && typeIndex >= 0)
                         for (int r = 0; r < fieldPage.RowCount; r++)
-                            items.Add(new Text(fieldPage.GetValue(r, keyIndex).DisplayText(60) + " · " +
-                                fieldPage.GetValue(r, typeIndex).DisplayText(30)) { Class = "note" });
+                            items.Add(TreeText(fieldPage.GetValue(r, keyIndex).DisplayText(60) + " · " +
+                                fieldPage.GetValue(r, typeIndex).DisplayText(30), 5));
                 }
-                items.Add(ActionButton("load-series", "加载序列", () => StartQuery(QueryAction.Series), !busy));
+                items.Add(TreeRow("load-series", "▸  序列 · 加载", () => StartQuery(QueryAction.Series), 4, !busy));
                 foreach (var key in ColumnValues(_series.Value, "key"))
-                    items.Add(new Text(new ResultValue(ResultValueKind.String, key).DisplayText(100)) { Class = "note" });
-                items.Add(ActionButton("load-tags", "加载标签键", () => StartQuery(QueryAction.Tags), !busy));
+                    items.Add(TreeText(new ResultValue(ResultValueKind.String, key).DisplayText(100), 5));
+                items.Add(TreeRow("load-tags", "▸  标签 · 加载", () => StartQuery(QueryAction.Tags), 4, !busy));
                 foreach (var key in ColumnValues(_tags.Value, "tagKey"))
-                    items.Add(ActionButton("tag-" + key, "标签 · " + new ResultValue(ResultValueKind.String, key).DisplayText(60),
-                        () => SetTag(key), !busy, key == _tagKey.Value));
-                if (!string.IsNullOrEmpty(_tagKey.Value))
                 {
-                    items.Add(ActionButton("refresh-tag-values", "刷新标签值", () => StartQuery(QueryAction.Values), !busy));
+                    items.Add(TreeRow("tag-" + key, "标签 · " + new ResultValue(ResultValueKind.String, key).DisplayText(60),
+                        () => SetTag(key), 5, !busy, key == _tagKey.Value));
+                    if (key != _tagKey.Value) continue;
+                    items.Add(TreeRow("refresh-tag-values", "刷新标签值", () => StartQuery(QueryAction.Values), 5, !busy));
                     foreach (var value in ColumnValues(_tagValues.Value, "value"))
-                        items.Add(new Text("  " + new ResultValue(ResultValueKind.String, value).DisplayText(80)) { Class = "note" });
+                        items.Add(TreeText(new ResultValue(ResultValueKind.String, value).DisplayText(80), 6));
                 }
             }
         }
-        return new Div { Class = "scroll", Children = [..items] };
+        // A manually typed measurement need not be in the loaded page: its metadata is still reachable
+        // via the query context and subsequent refresh, without silently changing the current target.
+        return new Div { Class = "tree-branch", Children = [..items] };
     }
 
     protected override string? GlobalStyleSheet => """
-        .page { width: 100%; height: 100%; display: flex; flex-direction: column; background-color: var(--aw-bg); color: var(--aw-text); padding: 20px; gap: 14px; }
-        .header { display: flex; flex-direction: column; gap: 4px; }
-        .title { font-size: 25px; font-weight: 600; }
-        .note { color: var(--aw-text-muted); font-size: 13px; }
-        .workspace { flex: 1; min-height: 0; display: flex; gap: 14px; }
-        .side { width: 285px; min-width: 210px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background-color: var(--aw-surface); border: 1px solid var(--aw-border); border-radius: 8px; }
-        .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-        .panel { flex: 1; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--aw-border); border-radius: 8px; background-color: var(--aw-surface); overflow-y: auto; }
-        .section { font-size: 17px; font-weight: 600; }
-        .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-        .field { display: flex; flex-direction: column; gap: 4px; }
-        .input { width: 100%; }
-        .status { padding: 10px; border: 1px solid var(--aw-border); border-radius: 6px; }
-        .entry { flex-shrink: 0; width: 100%; }
-        .grid-window { min-height: 100px; max-height: 360px; overflow-x: auto; overflow-y: auto; border: 1px solid var(--aw-border); }
-        .grid-line { display: flex; flex-direction: row; align-items: center; gap: 2px; }
-        .grid-index { width: 44px; flex-shrink: 0; font-size: 12px; padding: 4px; }
-        .grid-header { width: 130px; flex-shrink: 0; font-weight: 600; padding: 4px; border-bottom: 1px solid var(--aw-border); }
-        .grid-cell { width: 130px; flex-shrink: 0; height: 28px; overflow: hidden; }
-        .database-list { min-height: 80px; max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--aw-border); border-radius: 6px; }
+        .page { width:100%; height:100%; display:flex; flex-direction:column; background-color:var(--aw-bg); color:var(--aw-text); font-size:13px; }
+        .menu-bar { display:flex; flex-direction:row; align-items:center; padding:2px 8px; gap:2px; flex-shrink:0; background-color:var(--aw-surface); border-bottom:1px solid var(--aw-border); }
+        .menu-bar .aw-drop-down-button-trigger { background-color:transparent; border-color:transparent; border-radius:3px; min-height:29px; padding:4px 10px; }
+        .menu-bar .aw-drop-down-button-trigger:hover { background-color:var(--aw-bg); border-color:var(--aw-border); }
+        .workbench-toolbar { display:flex; flex-direction:row; align-items:center; gap:6px; flex-shrink:0; padding:5px 8px; border-bottom:1px solid var(--aw-border); }
+        .brand { font-size:15px; font-weight:600; margin-right:12px; }
+        .note { color:var(--aw-text-muted); font-size:12px; }
+        .workspace { flex:1; min-height:0; min-width:0; display:flex; }
+        .side { height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); border-right:1px solid var(--aw-border); }
+        .side-heading { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border-bottom:1px solid var(--aw-border); font-size:14px; font-weight:600; }
+        .tree-filter { padding:6px 8px; flex-shrink:0; }
+        .tree-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:auto; display:flex; flex-direction:column; gap:0; padding:4px; }
+        .tree-branch { display:flex; flex-direction:column; min-width:0; flex-shrink:0; gap:0; }
+        .tree-row { width:100%; min-height:27px; flex-shrink:0; justify-content:flex-start; text-align:left; border:1px solid transparent; background-color:transparent; color:var(--aw-text); border-radius:3px; overflow:hidden; font-size:13px; }
+        .tree-row:hover { background-color:var(--aw-bg); border-color:var(--aw-border); }
+        .tree-selected { font-weight:600; background-color:var(--aw-control-hover); color:var(--aw-accent); border-left:3px solid var(--aw-accent); }
+        .tree-leaf { flex-shrink:0; min-height:23px; color:var(--aw-text-muted); font-size:12px; overflow:hidden; }
+        .tree-pager { display:flex; flex-direction:row; align-items:center; gap:6px; padding-left:40px; flex-shrink:0; }
+        .tree-group { color:var(--aw-text-muted); padding:8px 8px 4px; font-weight:600; font-size:12px; flex-shrink:0; }
+        .side-actions { flex-shrink:0; padding:6px; border-top:1px solid var(--aw-border); display:flex; gap:4px; flex-wrap:wrap; }
+        .scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+        .panel { flex:1; min-width:0; height:100%; padding:16px; display:flex; flex-direction:column; gap:10px; background-color:var(--aw-surface); overflow-y:auto; }
+        .section { font-size:17px; font-weight:600; }
+        .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+        .field { display:flex; flex-direction:column; gap:4px; }
+        .input { width:100%; }
+        .status { padding:10px; border:1px solid var(--aw-border); border-radius:4px; }
+        .entry { flex-shrink:0; width:100%; }
+        .query-splitter { width:100%; height:100%; flex:1; min-height:0; min-width:0; background-color:var(--aw-bg); }
+        .query-splitter > div { min-height:0; }
+        .editor-pane,.result-pane { width:100%; height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); overflow:hidden; gap:0; }
+        .pane-heading { padding:5px 9px; flex-shrink:0; min-height:34px; display:flex; flex-direction:row; gap:10px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--aw-border); }
+        .pane-title { font-weight:600; font-size:14px; }
+        .query-context,.work-toolbar { padding:4px 8px; flex-shrink:0; display:flex; flex-direction:row; align-items:center; gap:5px; flex-wrap:wrap; }
+        .work-toolbar { border-bottom:1px solid var(--aw-border); }
+        .work-toolbar .aw-button,.query-context .aw-button,.pane-heading .aw-button,.side-actions .aw-button { min-height:27px; padding:3px 8px; font-size:12px; border-radius:3px; }
+        .editor-shell { flex:1; min-height:0; display:flex; flex-direction:column; padding:0 8px 5px; gap:3px; overflow-y:auto; }
+        .editor-command { display:flex; flex-direction:row; flex-shrink:0; gap:4px; align-items:center; flex-wrap:wrap; }
+        .editor-caption { font-size:11px; color:var(--aw-text-muted); flex-shrink:0; }
+        .editor-input { flex:1; min-height:75px; width:100%; background-color:var(--aw-control); color:var(--aw-text); border:1px solid var(--aw-border); border-radius:2px; }
+        .editor-extra { flex-shrink:0; max-height:100px; overflow-y:auto; display:flex; flex-direction:column; padding:4px; gap:4px; border:1px solid var(--aw-border); }
+        .grid-window { min-height:100px; max-height:360px; overflow-x:auto; overflow-y:auto; border:1px solid var(--aw-border); }
+        .result-grid { flex:1; min-height:60px; max-height:none; margin:0 8px; background-color:var(--aw-surface); }
+        .grid-line { display:flex; flex-direction:row; align-items:stretch; gap:0; width:max-content; min-width:100%; flex-shrink:0; }
+        .column-head { background-color:var(--aw-bg); }
+        .alt-row { background-color:var(--aw-bg); }
+        .grid-index { width:48px; flex-shrink:0; font-size:12px; font-weight:400; padding:4px; border:0; border-radius:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; }
+        .grid-header { width:130px; flex-shrink:0; font-weight:600; padding:5px 8px; border-radius:0; border:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; justify-content:flex-start; text-align:left; min-height:30px; }
+        .grid-cell { width:130px; flex-shrink:0; font-weight:400; height:28px; min-height:28px; overflow:hidden; border-radius:0; border:0; border-right:1px solid var(--aw-border); border-bottom:1px solid var(--aw-border); background-color:transparent; justify-content:flex-start; text-align:left; padding:3px 8px; }
+        .grid-cell:hover,.grid-header:hover { background-color:var(--aw-control-hover); }
+        .grid-selected,.grid-selected:hover { background-color:var(--aw-accent); color:var(--aw-accent-text); }
+        .empty-result { padding:22px; color:var(--aw-text-muted); font-size:13px; }
+        .result-tools { flex-shrink:0; display:flex; flex-direction:column; min-height:0; }
+        .result-detail { color:var(--aw-text-muted); font-size:12px; padding:5px 8px; flex-shrink:0; max-height:32px; overflow:hidden; }
+        .database-list { min-height:60px; max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:8px; border:1px solid var(--aw-border); border-radius:4px; }
+        .batch-tabs { display:flex; flex-direction:row; flex-shrink:0; overflow-x:auto; overflow-y:hidden; gap:4px; padding:4px 8px; background-color:var(--aw-bg); }
+        .batch-tabs .aw-button { flex-shrink:0; font-size:12px; min-height:26px; padding:3px 7px; }
+        .batch-strip { display:flex; flex-direction:row; align-items:center; flex-wrap:wrap; gap:8px; padding:5px 8px; flex-shrink:0; background-color:var(--aw-bg); font-size:12px; }
+        .status-bar { display:flex; flex-direction:row; min-height:26px; flex-shrink:0; align-items:center; gap:12px; padding:4px 9px; border-top:1px solid var(--aw-border); background-color:var(--aw-bg); }
+        .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; }
         """;
 
     private static ButtonCtl ActionButton(string id, string label, Action action, bool enabled = true, bool accent = false) =>
@@ -1180,48 +1252,43 @@ internal sealed partial class MainPage : Component
 
     protected override Node Build()
     {
+        _=_treeRevision.Value;
         var d = _draft.Value;
         bool busy = _busy.Value;
         bool selected = _selected.Value is not null;
         var items = _items.Value;
-        var buttons = new List<Node>();
+        var tree = new List<Node> { new Text("已保存的连接") { Class = "tree-group" } };
         foreach (var entry in items)
+            tree.Add(TreeRow("profile-" + entry.Id.ToString("N"), "◇  " + entry.Profile.Name, () => Select(entry), 0, !_mutating.Value,
+                !_queryMode.Value && _selected.Value == entry.Id));
+        if (items.Count == 0) tree.Add(TreeText("暂无保存的连接", 0));
+        tree.Add(new Text("活动连接 / 对象") { Class = "tree-group" });
+        foreach (var session in _sessions.Value)
         {
-            var button = ActionButton("profile-" + entry.Id.ToString("N"), entry.Profile.Name,
-                () => Select(entry), accent: _selected.Value == entry.Id);
-            button.Class = "entry";
-            buttons.Add(button);
+            bool active = ReferenceEquals(_active.Value, session);
+            tree.Add(TreeRow("session-" + session.Id.ToString("N"), (active && !session.TreeSessionCollapsed ? "▾  " : "▸  ") + session.Profile.Name + " · " + session.Id.ToString("N")[..4],
+                () => { if(ReferenceEquals(_active.Value,session)){session.TreeSessionCollapsed=!session.TreeSessionCollapsed;_treeRevision.Value++;}else ActivateSession(session); }, 0, !_mutating.Value, active));
+            if (active && !session.TreeSessionCollapsed) tree.Add(BuildObjectTree());
         }
-        if (buttons.Count == 0) buttons.Add(new Text("暂无保存的连接") { Class = "note" });
-        var sessions = _sessions.Value.Select(session => (Node)ActionButton("session-" + session.Id.ToString("N"),
-            session.Profile.Name + " · " + session.Id.ToString("N")[..4], () => ActivateSession(session), !_mutating.Value,
-            ReferenceEquals(_active.Value, session))).ToList();
-        if (sessions.Count == 0) sessions.Add(new Text("暂无打开的会话") { Class = "note" });
+        if (_sessions.Value.Count == 0) tree.Add(TreeText("打开连接后显示数据库", 0));
         var databases = _databases.Value.Take(200).Select(x => (Node)new Text(x)).ToList();
         if (databases.Count == 0) databases.Add(new Text("测试通过后在此显示数据库。") { Class = "note" });
-        return new Div { Class = "page", Children = [
-            new Div { Class = "header", Children = [
-                new Text("InfluxdbManager") { Class = "title" },
-                new Text("连接管理 · InfluxDB 1.x / MiniInflux") { Class = "note" },
-                new Div { Class="row", Children=[ActionButton("configuration-settings","系统设置 / 关于",OpenSettings,!busy&&!_queryMode.Value), ActionButton("configuration-import","导入连接",()=>StartArchive(true),!busy&&!_queryMode.Value&&_canSave.Value), ActionButton("configuration-export","导出连接",()=>StartArchive(false),!busy&&!_queryMode.Value&&_canSave.Value)] }
+        var side = new Div { Id = "object-explorer", Class = "side", Children = [
+            new Div { Class = "side-heading", Children = [
+                new Text("连接对象"),
+                ActionButton("load-databases","刷新",()=>StartQuery(QueryAction.Databases),!busy&&_queryMode.Value)
             ] },
-            new Div { Class = "workspace", Children = [
-                new Div { Class = "side", Children = [
-                    new Text("打开的会话") { Class = "section" },
-                    new Div { Class = "database-list", Children = [..sessions] },
-                    new Text(_queryMode.Value ? "对象浏览" : "我的连接") { Class = "section" },
-                    new Div { Class = "row", Children = [
-                        ActionButton("new", "新建", New, !_mutating.Value, accent: true),
-                        ActionButton("copy", "复制", Copy, selected && !busy && !_queryMode.Value)
-                    ] },
-                    _queryMode.Value ? BuildObjectTree() : new Div { Class = "scroll", Children = [.. buttons] },
-                    new Div { Class = "row", Children = [
-                        ActionButton("up", "上移", () => Move(-1), selected && !busy && _canSave.Value && !_queryMode.Value),
-                        ActionButton("down", "下移", () => Move(1), selected && !busy && _canSave.Value && !_queryMode.Value),
-                        ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value && !_queryMode.Value)
-                    ] }
-                ] },
-                _queryMode.Value ? (_managementMode.Value ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() : new Div { Class = "panel", Children = [
+            _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选数据库/测点", Watermark="筛选数据库 / 测点",
+                Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="width:100%;" }] } : new Div { Style="display:none;" },
+            new Div { Class = "tree-scroll", Children = [..tree] },
+            !_queryMode.Value ? new Div { Class = "side-actions", Children = [
+                ActionButton("copy", "复制", Copy, selected && !busy),
+                ActionButton("up", "上移", () => Move(-1), selected && !busy && _canSave.Value),
+                ActionButton("down", "下移", () => Move(1), selected && !busy && _canSave.Value),
+                ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value)
+            ] } : new Div { Style="display:none;" }
+        ] };
+        Node content = _queryMode.Value ? (_managementMode.Value ? BuildManagementPanel() : BuildQueryPanel()) : _configurationMode.Value ? BuildConfigurationPanel() : new Div { Class = "panel", Children = [
                     new Text(selected ? "编辑连接" : "新建连接") { Class = "section" },
                     Field("连接名称", "name", d.Name, v => Change(x => x with { Name = v }), !busy),
                     Field("服务地址（含端口或反向代理路径）", "address", d.Address, v => Change(x => x with { Address = v, Password = "", AllowHttpAuth = false }), !busy),
@@ -1240,15 +1307,31 @@ internal sealed partial class MainPage : Component
                     new Div { Class = "row", Children = [
                         ActionButton("save", "保存连接", Save, !busy && _canSave.Value, true),
                         ActionButton("test", "测试连接", StartTest, !busy),
-                        ActionButton("open-query", "查询预览", OpenQuery, !busy),
+                        ActionButton("open-query", "打开查询工作台", OpenQuery, !busy, true),
                         ActionButton("cancel", "取消测试", () => { ClearTest(); _status.Value = "已取消。"; }, busy)
                     ] },
                     new Div { Class = "status", Children = [new Text(_status.Value)] },
                     new Text("数据库预览") { Class = "section" },
                     new Div { Class = "database-list", Children = [.. databases] }
-                ] }
+                ] };
+        return new Div { Class = "page", Children = [
+            BuildMenuBar(),
+            new Div { Class = "workbench-toolbar", Children = [
+                ActionButton("new", "＋ 新建连接", New, !_mutating.Value, true),
+                ActionButton("back", "连接管理", BackToConnection, _queryMode.Value && !_mutating.Value),
+                ActionButton("open-objects-menu", _managementMode.Value ? "查询工作台" : "数据库管理", () => { if (_managementMode.Value) ResetManagement(); else OpenManagement(); }, _queryMode.Value && !busy),
+                ActionButton("close-session", "关闭会话", () => { if (_active.Value is { } session) CloseSession(session); }, _queryMode.Value && !_mutating.Value),
+                new Text(_queryMode.Value ? (_active.Value?.Profile.Name + " / " + (string.IsNullOrEmpty(_queryDatabase.Value) ? "未选数据库" : _queryDatabase.Value)) : "InfluxDB 1.x / MiniInflux") { Class = "note" }
             ] },
-            new Text("Native AOT · 默认只读查询 · 管理变更需明确确认") { Class = "note" }
+            new AwAUI.Controls.GridSplitter { Id = "workspace-splitter", Class = "workspace",
+                Orientation=AwAUI.Controls.Primitives.Orientation.Horizontal, SplitPosition=_leftSplit.Value, SplitPositionChanged=v=>_leftSplit.Value=Math.Clamp(v,0.18,0.42),
+                MinSize=190, SplitterSize=6, SplitterAriaLabel="调整连接对象栏宽度",
+                Style="flex:1;min-height:0;min-width:0;", Children=[side, content] },
+            new Div { Class = "status-bar", Children = [
+                new Text(_busy.Value ? "● 处理中" : "● 就绪") { Class = "note" },
+                new Text(_status.Value) { Class = "status-message" },
+                new Text("Native AOT · 只读查询") { Class = "note" }
+            ] }
         ] };
     }
 }

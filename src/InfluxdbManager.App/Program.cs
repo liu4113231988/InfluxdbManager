@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.Length == 1 && args[0] == "--self-test")
         {
-            try { FoundationSmoke.Verify(); ConnectionUiSmoke.Verify(); ConnectionUiSmoke.VerifyDiskExport(); ConnectionUiSmoke.VerifyManagement(); ConnectionUiSmoke.VerifyAdvancedManagement(); ConnectionUiSmoke.VerifyServerManagement(); ConnectionUiSmoke.VerifyWriteAndConfiguration(); ConnectionUiSmoke.VerifyEditorAndResults(); return 0; }
+            try { FoundationSmoke.Verify(); ConnectionUiSmoke.Verify(); ConnectionUiSmoke.VerifyDiskExport(); ConnectionUiSmoke.VerifyManagement(); ConnectionUiSmoke.VerifyAdvancedManagement(); ConnectionUiSmoke.VerifyServerManagement(); ConnectionUiSmoke.VerifyWriteAndConfiguration(); ConnectionUiSmoke.VerifyEditorAndResults(); ConnectionUiSmoke.VerifyWorkbenchLayout(); return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         }
         return AwAppBuilder.Create().Run<ManagerApplication>(args);
@@ -28,7 +28,7 @@ public sealed class ManagerApplication : Application
             desktop.MainWindow = new Window(new WindowOptions
             {
                 Title = "InfluxdbManager",
-                Size = new Size(1120, 740)
+                Size = new Size(1280, 800), MinWidth=920, MinHeight=660
             })
             {
                 Content = new MainPage()

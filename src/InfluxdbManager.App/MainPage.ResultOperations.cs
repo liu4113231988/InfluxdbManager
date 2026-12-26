@@ -56,39 +56,49 @@ internal sealed partial class MainPage
     {
         var s=_active.Value;return ReferenceEquals(s?.SortPage,page)&&s?.SortColumn==column?(s.SortDescending?" ▼":" ▲"):"";
     }
-    private static string ResultColumnStyle(QueryResultPage page,int column)
+    private string ResultColumnStyle(QueryResultPage page,int column)
     {
-        int pixels=32;
-        foreach(char c in page.Columns[column].Take(70))pixels+=c>127?14:8;
-        return "width:"+Math.Clamp(pixels,130,420).ToString(System.Globalization.CultureInfo.InvariantCulture)+"px;";
+        static int Estimate(string text)
+        {
+            int px=27;
+            foreach(char c in text.Take(70))px+=c>127?14:8;
+            return px;
+        }
+        int pixels=Estimate(page.Columns[column]);
+        // Bounded sample from the physical batch; sorting and paging don't change widths.
+        for(int r=0;r<Math.Min(page.RowCount,24);r++)
+            pixels=Math.Max(pixels,Estimate(DisplayResultCell(page,r,column)));
+        if(page.Columns[column].Equals("time",StringComparison.OrdinalIgnoreCase))pixels=Math.Max(pixels,256);
+        return "width:"+Math.Clamp(pixels,95,420).ToString(System.Globalization.CultureInfo.InvariantCulture)+"px;";
     }
     private Node BuildResultTools(QueryResultPage? page,bool busy)
     {
         _=_editorRevision.Value;var session=_active.Value!;
         int count=session.SelectedRows.Count;var mode=session.TimeMode??_settings.Value.TimeMode;
         var items=new List<Node>{
-            new Text($"已选 {count} 行（点击行号；跨批次保留，复制/导出原始值）。点击列标题仅排序当前批次。"){Class="note"},
-            new Div{Class="row",Children=[
-                ActionButton("select-batch-rows","选择本批全部行",SelectBatchRows,!busy&&page?.RowCount>0),
-                ActionButton("clear-selected-rows","清除所选",()=>{session.SelectedRows.Clear();_editorRevision.Value++;},!busy&&count>0),
-                ActionButton("clear-result-sort","恢复服务器顺序",()=>{session.SortPage=null;session.SortOrder=null;_editorRevision.Value++;},!busy&&ReferenceEquals(session.SortPage,page)),
-                ActionButton("show-full-cell",_showFullValue.Value?"隐藏完整值":"查看选中值",()=>_showFullValue.Value=!_showFullValue.Value,!busy&&_cell.Value is not null),
-                ActionButton("copy-selected-json","复制所选 JSON",()=>CopySelectedAsync(QueryExportFormat.Json),!busy&&count>0),
-                ActionButton("copy-selected-csv","复制所选 CSV",()=>CopySelectedAsync(QueryExportFormat.CsvWide),!busy&&count>0),
-                ActionButton("export-selected-json","导出所选 JSON",()=>StartSelectedExport(QueryExportFormat.Json),!busy&&count>0),
-                ActionButton("export-selected-csv","导出所选 CSV",()=>StartSelectedExport(QueryExportFormat.CsvWide),!busy&&count>0),
-                ActionButton("export-selected-long","导出所选长表 CSV",()=>StartSelectedExport(QueryExportFormat.Csv),!busy&&count>0)
-            ]},
-            new Div{Class="row",Children=[new Text("时间列显示："){Class="note"},..Enum.GetValues<ResultTimeMode>().Select(t=>(Node)ActionButton("time-mode-"+t,TimeModeLabel(t),()=>{session.TimeMode=t;_editorRevision.Value++;},!busy,t==mode))]}
+            new Div{Class="work-toolbar",Children=[
+                new Text($"已选 {count} 行"){Class="note"},
+                ActionButton("select-batch-rows","本批全选",SelectBatchRows,!busy&&page?.RowCount>0),
+                ActionButton("clear-selected-rows","清除",()=>{session.SelectedRows.Clear();_editorRevision.Value++;},!busy&&count>0),
+                Menu("selection-menu","所选行",true,
+                    MenuAction("copy-selected-json","复制 JSON",()=>CopySelectedAsync(QueryExportFormat.Json),!busy&&count>0),
+                    MenuAction("copy-selected-csv","复制 CSV",()=>CopySelectedAsync(QueryExportFormat.CsvWide),!busy&&count>0),
+                    MenuAction("export-selected-json","导出 JSON",()=>StartSelectedExport(QueryExportFormat.Json),!busy&&count>0),
+                    MenuAction("export-selected-csv","导出 CSV",()=>StartSelectedExport(QueryExportFormat.CsvWide),!busy&&count>0),
+                    MenuAction("export-selected-long","导出长表 CSV",()=>StartSelectedExport(QueryExportFormat.Csv),!busy&&count>0)),
+                ActionButton("clear-result-sort","恢复顺序",()=>{session.SortPage=null;session.SortOrder=null;_editorRevision.Value++;},!busy&&page is not null&&ReferenceEquals(session.SortPage,page)),
+                ActionButton("show-full-cell",_showFullValue.Value?"隐藏值":"查看值",()=>_showFullValue.Value=!_showFullValue.Value,!busy&&_cell.Value is not null),
+                Menu("time-menu","时间："+TimeModeLabel(mode),!busy,Enum.GetValues<ResultTimeMode>().Select(t=>(Node)MenuAction("time-mode-"+t,TimeModeLabel(t),()=>{session.TimeMode=t;_editorRevision.Value++;},!busy)).ToArray())
+            ]}
         };
         if(_showFullValue.Value&&page is not null&&_cell.Value is{} cell)
         {
             var v=page.GetValue(cell.Row,cell.Col);
             string raw=v.Kind==ResultValueKind.Missing?"(缺失)":v.Kind==ResultValueKind.Null?"NULL":v.Value??"";
             if(raw.Length>128*1024)raw=raw[..(128*1024)]+"…（原值可复制/导出）";
-            items.Add(new TextArea{Id="result-full-value",AriaLabel="完整值预览",Value=raw,ReadOnly=true,Style="height:100px;width:100%;"});
+            items.Add(new TextArea{Id="result-full-value",AriaLabel="完整值预览",Value=raw,ReadOnly=true,Style="height:80px;width:100%;flex-shrink:0;"});
         }
-        return new Div{Class="field",Children=[..items]};
+        return new Div{Class="result-tools",Children=[..items]};
     }
     private void StartSelectedExport(QueryExportFormat format)
     {

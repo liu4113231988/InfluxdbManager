@@ -1,0 +1,105 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using AwAUI;
+using AwAUI.Headless;
+using AwAUI.Platform;
+using AwAUI.Render;
+using AwAUI.Text;
+using AwAUI.Text.Testing;
+using AwAUI.Themes.Fluent;
+using AwAUI.Threading;
+using AwAUI.UI;
+using InfluxdbManager.Core;
+
+namespace InfluxdbManager.App;
+
+internal static partial class ConnectionUiSmoke
+{
+    // Layout is measured by the actual framework, with the software renderer and portable test font.
+    // It complements native-window startup and user Windows DPI/IME acceptance, not replaces them.
+    internal static void VerifyWorkbenchLayout()
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"influx-workbench-"+Guid.NewGuid().ToString("N"));
+        var store=new ConnectionStore(Path.Combine(dir,"connections.json"));
+        var original=Reactive.CurrentThreadDispatcher;
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        var requests=new ConcurrentQueue<string>();
+        var server=ServeEditorAsync(listener,requests,timeout.Token);
+        var platform=new HeadlessPlatform();
+        var options=new WindowOptions { Size=new Size(1280,800) };
+        var window=(HeadlessWindow)platform.CreateWindow(options);
+        try
+        {
+            using var host=new UIHost(window,new SoftwareRenderBackend(),new TestTextEngine(BasicTextShaper.Instance,2048),
+                platform.Dispatcher,platform.HeadlessSettings,options);
+            host.UseFluentTheme();
+            host.Mount(new MainPage(store));
+            var root=host.Root;
+            void Frame(){ for(int i=0;i<3;i++){platform.RunFrame();host.RunFrame();} }
+            void ClickLayout(string id){Click(root,id);Frame();}
+            void WaitLayout(string label)
+            {
+                while(!root.RootElement.TextContent.Contains(label,StringComparison.Ordinal))
+                {timeout.Token.ThrowIfCancellationRequested();Frame();Thread.Sleep(5);}
+            }
+            Rect Bounds(string id)=>Find(root.RootElement,id).GetBoundingClientRect();
+            void CheckLayout(float width,float height)
+            {
+                Frame();
+                var menu=Bounds("main-menu");var left=Bounds("object-explorer");var editor=Bounds("editor-pane");
+                var input=Bounds("sql-editor");var result=Bounds("result-pane");var grid=Bounds("result-grid");
+                Require(menu.Y < left.Y && left.X < editor.X && editor.X+editor.Width<=width+2,"Workbench regions misplaced.");
+                Require(left.Width >= 160 && left.Width < width*.48 && editor.Y + editor.Height <= result.Y+1,"Explorer/editor proportions invalid.");
+                Require(input.Height>=74 && grid.Height>=59 && grid.Y>=result.Y && grid.Y+grid.Height<=height+1,"Editor/result viewport collapsed or clipped.");
+            }
+            void Drag(string id,float dx,float dy)
+            {
+                var grip=Find(root.RootElement,id).Children[1];
+                Require(grip.GetAttribute("role")=="separator","Native splitter handle absent.");
+                var b=grip.GetBoundingClientRect();var start=new Point(b.X+b.Width/2,b.Y+b.Height/2);var end=new Point(start.X+dx,start.Y+dy);
+                RawPointerEvent Event(RawPointerEventType type,Point position,PointerButtons button,PointerButtons buttons)=>
+                    new(type,PointerType.Mouse,1,position,button,buttons,KeyModifiers.None,TimeSpan.Zero,0,0,0,true);
+                root.Input.DispatchPointer(Event(RawPointerEventType.Down,start,PointerButtons.Left,PointerButtons.Left),grip);Frame();
+                root.Input.DispatchPointer(Event(RawPointerEventType.Move,end,PointerButtons.None,PointerButtons.Left),grip);Frame();
+                root.Input.DispatchPointer(Event(RawPointerEventType.Up,end,PointerButtons.Left,PointerButtons.None),grip);Frame();
+            }
+            Frame();
+            Set(root,"name","Layout fixture");
+            Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/editor");
+            Set(root,"database","db");ClickLayout("save");ClickLayout("open-query");
+            ClickLayout("load-measurements");WaitLayout("测点列表：2 项");ClickLayout("measurement-m");
+            ClickLayout("load-fields");WaitLayout("字段：1 项");
+            Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("流式查询完成：1 批 / 1 行");
+            CheckLayout(1280,800);
+            Require(Find(root.RootElement,"result-0-0").TextContent.Contains("2026-12-26T00:00:00.123456789Z"),"Rendered precise time lost.");
+            var before=Bounds("object-explorer").Width;var top=Bounds("editor-pane").Height;
+            Drag("workspace-splitter",65,0);Drag("query-splitter",0,-40);
+            Require(Bounds("object-explorer").Width>before+30&&Bounds("editor-pane").Height<top-20,"Splitter drag did not resize panes.");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&FindOrNull(root.RootElement,"result-0-1") is not null,"Resize lost query/result.");
+            Drag("workspace-splitter",-65,0);Drag("query-splitter",0,40);
+            ClickLayout("measurement-m");Require(FindOrNull(root.RootElement,"load-fields") is null,"Measurement branch did not collapse.");
+            ClickLayout("measurement-m");Require(FindOrNull(root.RootElement,"load-fields") is not null,"Measurement branch did not expand.");
+            ClickLayout("db-db");Require(FindOrNull(root.RootElement,"measurement-m") is null,"Database branch did not collapse.");
+            ClickLayout("db-db");Require(FindOrNull(root.RootElement,"measurement-m") is not null,"Database branch did not restore.");
+            var session=SessionIds(root).Single();ClickLayout(session);Require(FindOrNull(root.RootElement,"db-db") is null,"Session branch did not collapse.");
+            ClickLayout(session);Require(FindOrNull(root.RootElement,"db-db") is not null && FindOrNull(root.RootElement,"result-0-1") is not null,"Session expansion lost state.");
+            window.Resize(new Size(920,660),1);CheckLayout(920,660);
+            FluentTheme.SetVariant(root,FluentThemeVariant.Dark);Frame();CheckLayout(920,660);
+            window.Resize(new Size(1600,900),1);CheckLayout(1600,900);
+            // Real menu trigger → semantic menu item → back, without mutating saved query.
+            var menu=Walk(Find(root.RootElement,"menu-database")).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
+            root.Input.Click(menu);Frame();ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null,"Database menu failed.");
+            ClickLayout("back-to-query");Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&requests.Count(q=>q.StartsWith("SELECT "))==1,"Menu navigation lost result or re-executed query.");
+            CheckLayout(1600,900);
+        }
+        finally
+        {
+            timeout.Cancel();listener.Stop();Reactive.CurrentThreadDispatcher=original;
+            try{server.GetAwaiter().GetResult();}catch(OperationCanceledException){}catch(SocketException)when(timeout.IsCancellationRequested){}
+            if(Directory.Exists(dir))Directory.Delete(dir,true);
+        }
+    }
+}

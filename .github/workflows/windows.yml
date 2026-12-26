@@ -61,7 +61,7 @@ jobs:
         run: |
           $dir = "artifacts/win-x64-aot"
           Copy-Item THIRD-PARTY -Destination "$dir/THIRD-PARTY" -Recurse -Force
-          Copy-Item README.md,docs/FIRST_RELEASE_CHECKLIST.md -Destination $dir
+          Copy-Item README.md,docs/FIRST_RELEASE_CHECKLIST.md,docs/WINDOWS_TEST_GUIDE.md -Destination $dir
           # Include Microsoft SDK/runtime notices bundled in the installed .NET distribution.
           $dotnet = Split-Path (Get-Command dotnet).Source -Parent
           foreach ($name in @("LICENSE.txt","ThirdPartyNotices.txt")) {

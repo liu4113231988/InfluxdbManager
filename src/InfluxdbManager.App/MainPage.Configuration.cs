@@ -32,7 +32,7 @@ internal sealed partial class MainPage
     private void ApplyTheme()
     {
         if(Root is not{} root)return;
-        try{FluentTheme.SetVariant(root,_settings.Value.Theme switch{UiTheme.Light=>FluentThemeVariant.Light,UiTheme.Dark=>FluentThemeVariant.Dark,_=>FluentThemeVariant.System});}
+        try{FluentTheme.SetCompact(root,compact:true);FluentTheme.SetVariant(root,_settings.Value.Theme switch{UiTheme.Light=>FluentThemeVariant.Light,UiTheme.Dark=>FluentThemeVariant.Dark,_=>FluentThemeVariant.System});}
         catch{_status.Value="主题应用失败；重启后按已保存设置尝试。";}
     }
     private void OpenSettings()
