@@ -1,6 +1,6 @@
 # Windows x64 首版候选实机验收
 
-当前推荐 [336c32c 菜单/密码/Measurement/完整逻辑结果集 Windows x64 Native AOT 候选包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951719183/artifacts/17913228287)；内层 ZIP SHA256 `9fa94a62dc871f4d1b524c3964a0c8b1a1843411e417c17d10a8729dd1022ad8`。
+当前推荐 [1153836 Windows x64 Native AOT 候选（图标、每页记录数、完整虚拟滚动、查询耗时、柔和聚焦）](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51961734716/artifacts/17917112184)；内层 ZIP SHA256 `10f686e4eecd79af699aa3deb1e45176f3033d0177d22b791b625b765f983d70`。
 
 本指南用于用户拿到候选 ZIP 后在真实 Windows 环境测试。候选未正式发布，请在独立测试库和临时连接中验证，勿对生产库做写入或删除测试。建议顺序如下；发现异常时反馈步骤、实际结果、期望结果以及截图，不提供密码或 Token。
 

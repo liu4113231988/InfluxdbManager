@@ -30,3 +30,5 @@
 - 三类对象原生右键、上下文工具栏和独立元数据结果已完成，[Windows CI #51948658954](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954) 全通过，[c7a1e93 新候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954/artifacts/17912985094) 内层 ZIP 7,799,631 字节，SHA256 `05dbed52a9bd0e96bc4f3922f04651054f03f2557cb151bae6fdd92001797a35`（独立校验，无 PDB，非正式 Release）；真机验证右键、悬停、限定库禁用与删除二次弹窗：不要求手工输入对象名，但仍显示对象及风险、取消/关闭不发送。
 
 - 最新候选： [336c32c Windows x64 Native AOT](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951719183/artifacts/17913228287)，内层 7,843,097 字节，SHA256 `9fa94a62dc871f4d1b524c3964a0c8b1a1843411e417c17d10a8729dd1022ad8`。Windows CI 两条 job 全通过；DPAPI、菜单七组对齐、LIMIT 20000 完整逻辑结果集、跨页与正常执行回归。旧候选被此包替代，用户真机待验收，非正式 Release。
+
+- 最新候选 [1153836 Windows x64 Native AOT](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51961734716/artifacts/17917112184)，7,949,237 B，SHA256 `10f686e4eecd79af699aa3deb1e45176f3033d0177d22b791b625b765f983d70`。Windows CI 两条 job 全通过，包含 100000 单页虚拟滚动/最后一行/快速拖动/焦点、图标及查询耗时回归；AMD64 EXE 七种 ICO 尺寸独立验证。旧候选已被替代，仍非正式 Release。
