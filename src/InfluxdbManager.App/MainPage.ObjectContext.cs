@@ -182,11 +182,23 @@ internal sealed partial class MainPage
      QueryAction.Values=>_tagValues.Value,QueryAction.Series=>_series.Value,_=>null};
     private static string MetadataTitle(QueryAction kind)=>kind switch
     {QueryAction.Retention=>"保留策略",QueryAction.Fields=>"字段",QueryAction.Tags=>"标签键",QueryAction.Values=>"标签值",QueryAction.Series=>"Series",_=>"元数据"};
+    private int MetadataOffset(QueryAction kind)=>kind switch
+    {QueryAction.Fields=>_fieldMetaOffset.Value,QueryAction.Tags=>_tagMetaOffset.Value,
+     QueryAction.Values=>_valueMetaOffset.Value,QueryAction.Series=>_seriesMetaOffset.Value,_=>0};
+
+    private void NavigateMetadata(QueryAction kind,int offset)
+    {
+        if(_busy.Value||offset<0||offset>1_000_000||_metadataView.Value is not{} view||
+            (view!=kind&&!(view==QueryAction.Values&&kind==QueryAction.Tags)))return;
+        _metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;
+        StartQuery(kind,offset);
+    }
     private void RefreshMetadata(QueryAction kind)
     {
         if(_busy.Value)return;
         _metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;
-        StartQuery(kind==QueryAction.Values&&string.IsNullOrEmpty(_tagKey.Value)?QueryAction.Tags:kind);
+        var actual=kind==QueryAction.Values&&string.IsNullOrEmpty(_tagKey.Value)?QueryAction.Tags:kind;
+        StartQuery(actual,MetadataOffset(actual));
     }
     private void ChooseMetadataTag(string key)
     {
@@ -194,6 +206,56 @@ internal sealed partial class MainPage
         _metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;
         if(_tagKey.Value==key)StartQuery(QueryAction.Values);else SetTag(key);
     }
+    private void ExportMetadata(QueryAction kind,bool all,QueryExportFormat format)
+    {
+        if(_busy.Value||_active.Value is not{} session||_metadataView.Value!=kind||MetadataPage(kind) is not{} page)return;
+        string db=_queryDatabase.Value,measurement=_measurement.Value,tag=_tagKey.Value;
+        var timeout=FullQueryTimeout;
+        var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;var provider=Root?.Platform.Files;
+        if(dispatcher is null||_exportPicker is null&&provider?.IsSupported!=true){_status.Value="当前平台不支持本地保存位置选择。";return;}
+        InvalidateRequest();var source=new CancellationTokenSource();_request=source;_busy.Value=true;_fileOperation.Value=true;
+        _status.Value="请选择元数据导出位置…";
+        string title=(all?"重新读取全部":"导出当前数据页")+MetadataTitle(kind);
+        var chunks=new[]{new QueryStreamChunk(0,kind==QueryAction.Retention?db:measurement,[],false,page)};
+        _=ExportUiAsync(session,null,db,null,timeout,format,provider,source,_generation,dispatcher,
+            preview:all?null:chunks,metadataSource:all?token=>ReadAllMetadata(session.Client,kind,db,measurement,tag,timeout,token):null,metadataTitle:title);
+    }
+
+    private static async IAsyncEnumerable<QueryStreamChunk> ReadAllMetadata(InfluxHttpClient client,QueryAction kind,string db,string measurement,
+        string tag,TimeSpan timeout,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(timeout);
+        var ct=budget.Token;
+        // Live offset pages are not a transactional snapshot. Refuse duplicate rows
+        // or schema changes rather than writing a misleading "complete" export.
+        var seen=new HashSet<(string? First,string? Second)>();
+        long characters=0;
+        string[]? columns=null;
+        for(int offset=0;offset<=40_000;offset+=200)
+        {
+            ct.ThrowIfCancellationRequested();
+            var page=kind switch
+            {
+                QueryAction.Fields=>await client.ListFieldKeysPageAsync(db,measurement,offset,ct).ConfigureAwait(false),
+                QueryAction.Tags=>await client.ListTagKeysPageAsync(db,measurement,offset,ct).ConfigureAwait(false),
+                QueryAction.Values=>await client.ListTagValuesPageAsync(db,measurement,tag,offset,ct).ConfigureAwait(false),
+                QueryAction.Series=>await client.ListMeasurementSeriesPageAsync(db,measurement,offset,ct).ConfigureAwait(false),
+                QueryAction.Retention=>await client.ListRetentionPoliciesAsync(db,ct).ConfigureAwait(false),
+                _=>throw new InvalidOperationException()
+            };
+            if(page.RowCount==0){if(offset==0)yield return new(0,measurement,[],false,page);yield break;}
+            if(offset==40_000|| (characters+=page.TextLength)>8*1024*1024)throw new InvalidDataException("Metadata export exceeds bounds.");
+            columns??=page.Columns.ToArray();
+            if(!columns.SequenceEqual(page.Columns,StringComparer.Ordinal))throw new InvalidDataException("Metadata schema changed.");
+            if(kind!=QueryAction.Retention)
+                for(int row=0;row<page.RowCount;row++)
+                    if(!seen.Add((page.GetValue(row,0).Value,(kind is QueryAction.Fields or QueryAction.Values)&&page.Columns.Count>1?page.GetValue(row,1).Value:null)))
+                        throw new InvalidDataException("Metadata changed or server repeated a page.");
+            yield return new(0,kind==QueryAction.Retention?db:measurement,[],false,page);
+            if(kind==QueryAction.Retention||page.RowCount<200)yield break;
+        }
+    }
+
     private async Task CopyMetadataCellAsync(MetadataCell selected)
     {
         if(_busy.Value||_metadataView.Value is not{} kind||!ReferenceEquals(MetadataPage(kind),selected.Page)||
@@ -217,22 +279,31 @@ internal sealed partial class MainPage
                 MenuAction("tag-"+key,key,()=>ChooseMetadataTag(key),!busy)).ToArray();
             content.Add(new Div{Class="work-toolbar",Children=[
                 new Text("标签键"),Menu("metadata-tag-select",string.IsNullOrEmpty(_tagKey.Value)?"选择标签键":_tagKey.Value,!busy&&keyActions.Length>0,keyActions),
-                new Text(keyActions.Length==0?"没有可选标签键，可点击刷新。":"按键读取最多 200 个标签值。"){Class="note"}
+                ActionButton("metadata-tag-prev","‹ 键页",()=>NavigateMetadata(QueryAction.Tags,_tagMetaOffset.Value-200),!busy&&_tagMetaOffset.Value>0),
+                ActionButton("metadata-tag-next","键页 ›",()=>NavigateMetadata(QueryAction.Tags,_tagMetaOffset.Value+200),!busy&&_tags.Value?.RowCount==200&&_tagMetaOffset.Value<1_000_000),
+                new Text($"键页 {_tagMetaOffset.Value/200+1}"){Class="note"}
             ]});
         }
         int rowCount=page?.RowCount??0,columns=page?.Columns.Count??0;
+        int offset=MetadataOffset(kind);
         var selected=_metadataCell.Value is{} cell&&ReferenceEquals(cell.Page,page)?cell:null;
         const int rowWindow=25,colWindow=6;
         int firstRow=Math.Min(_metadataRow.Value,Math.Max(0,(rowCount-1)/rowWindow*rowWindow));
         int firstCol=Math.Min(_metadataColumn.Value,Math.Max(0,(columns-1)/colWindow*colWindow));
         content.Add(new Div{Class="work-toolbar",Children=[
             ActionButton("metadata-refresh","刷新",()=>RefreshMetadata(kind),!busy),
+            ActionButton("metadata-prev-page","‹ 数据页",()=>NavigateMetadata(kind,offset-200),kind!=QueryAction.Retention&&!busy&&offset>0),
+            ActionButton("metadata-next-page","数据页 ›",()=>NavigateMetadata(kind,offset+200),kind!=QueryAction.Retention&&!busy&&rowCount==200&&offset<1_000_000),
             ActionButton("metadata-prev-row","‹ 行",()=>_metadataRow.Value=Math.Max(0,firstRow-rowWindow),firstRow>0&&!busy),
             ActionButton("metadata-next-row","行 ›",()=>_metadataRow.Value=firstRow+rowWindow,firstRow+rowWindow<rowCount&&!busy),
             ActionButton("metadata-prev-col","‹ 列",()=>_metadataColumn.Value=Math.Max(0,firstCol-colWindow),firstCol>0&&!busy),
             ActionButton("metadata-next-col","列 ›",()=>_metadataColumn.Value=firstCol+colWindow,firstCol+colWindow<columns&&!busy),
-            new Text(rowCount==0?"0 行":$"{firstRow+1}–{Math.Min(firstRow+rowWindow,rowCount)} / {rowCount} 行"){Class="note"},
-            ActionButton("metadata-copy","复制原始值",()=>{if(selected is not null)_=CopyMetadataCellAsync(selected);},selected is not null&&!busy)
+            new Text(rowCount==0?$"偏移 {offset} · 0 行":$"{offset+firstRow+1}–{offset+Math.Min(firstRow+rowWindow,rowCount)} · 本页 {rowCount} 行"){Class="note"},
+            ActionButton("metadata-copy","复制原始值",()=>{if(selected is not null)_=CopyMetadataCellAsync(selected);},selected is not null&&!busy),
+            Menu("metadata-export-menu","导出",page is not null&&!busy,
+                MenuAction("metadata-export-page","当前数据页 CSV…",()=>ExportMetadata(kind,false,QueryExportFormat.CsvWide)),
+                MenuAction("metadata-export-all","重新读取全部 CSV（最多 4 万行）…",()=>ExportMetadata(kind,true,QueryExportFormat.CsvWide)),
+                MenuAction("metadata-export-json","重新读取全部 JSON（最多 4 万行）…",()=>ExportMetadata(kind,true,QueryExportFormat.Json)))
         ]});
         var rows=new List<Node>();
         if(page is not null&&columns>0)
@@ -245,7 +316,7 @@ internal sealed partial class MainPage
             rows.Add(new Div{Class="grid-line column-head",Children=[..head]});
             for(int r=firstRow;r<Math.Min(firstRow+rowWindow,rowCount);r++)
             {
-                var cells=new List<Node>{new Text((r+1).ToString()){Class="grid-index"}};
+                var cells=new List<Node>{new Text((offset+r+1).ToString()){Class="grid-index"}};
                 for(int c=firstCol;c<endC;c++)
                 {
                     var address=new MetadataCell(page,r,c);bool marked=Equals(selected,address);

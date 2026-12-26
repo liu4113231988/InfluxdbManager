@@ -13,7 +13,7 @@ internal static class Program
     {
         if (args.Length == 1 && args[0] == "--self-test")
         {
-            try { using var icon=ManagerApplication.LoadIcon(); if(icon.Width!=256||icon.Height!=256)throw new InvalidDataException("Invalid application icon."); FoundationSmoke.Verify(); ConnectionUiSmoke.Verify(); ConnectionUiSmoke.VerifyDiskExport(); ConnectionUiSmoke.VerifyLargeLogicalResult(); ConnectionUiSmoke.VerifyManagement(); ConnectionUiSmoke.VerifyAdvancedManagement(); ConnectionUiSmoke.VerifyServerManagement(); ConnectionUiSmoke.VerifyManagementEntryLayout(); ConnectionUiSmoke.VerifyWriteAndConfiguration(); ConnectionUiSmoke.VerifyEditorAndResults(); ConnectionUiSmoke.VerifyWorkbenchLayout(); ConnectionUiSmoke.VerifyConnectionDialogs(); return 0; }
+            try { using var icon=ManagerApplication.LoadIcon(); if(icon.Width!=256||icon.Height!=256)throw new InvalidDataException("Invalid application icon."); FoundationSmoke.Verify(); ConnectionUiSmoke.Verify(); ConnectionUiSmoke.VerifyDiskExport(); ConnectionUiSmoke.VerifyLargeLogicalResult(); ConnectionUiSmoke.VerifyManagement(); ConnectionUiSmoke.VerifyAdvancedManagement(); ConnectionUiSmoke.VerifyServerManagement(); ConnectionUiSmoke.VerifyManagementEntryLayout(); ConnectionUiSmoke.VerifyMetadataPaging(); ConnectionUiSmoke.VerifyWriteAndConfiguration(); ConnectionUiSmoke.VerifyEditorAndResults(); ConnectionUiSmoke.VerifyWorkbenchLayout(); ConnectionUiSmoke.VerifyConnectionDialogs(); return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         }
         return AwAppBuilder.Create().Run<ManagerApplication>(args);

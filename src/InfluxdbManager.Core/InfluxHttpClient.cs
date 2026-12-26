@@ -149,13 +149,34 @@ public sealed partial class InfluxHttpClient : IDisposable
         MetadataAsync(database, "SHOW RETENTION POLICIES ON " + QuoteIdentifier(database), token);
 
     public Task<QueryResultPage> ListFieldKeysAsync(string database, string measurement, CancellationToken token = default) =>
-        MetadataAsync(database, "SHOW FIELD KEYS FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
+        ListFieldKeysPageAsync(database,measurement,0,token);
+
+    public Task<QueryResultPage> ListFieldKeysPageAsync(string database,string measurement,int offset,CancellationToken token=default)
+    {
+        string suffix=MetadataPageSuffix(offset);
+        // MiniInflux 0.11.0 ignores LIMIT/OFFSET on SHOW FIELD KEYS (verified on a
+        // real instance). Apply the window locally, retaining the 8 MiB response cap.
+        return MetadataAsync(database,"SHOW FIELD KEYS FROM "+QuoteIdentifier(measurement)+
+            (_miniInflux?"":suffix),token,_miniInflux?offset:null);
+    }
 
     public Task<QueryResultPage> ListTagKeysAsync(string database, string measurement, CancellationToken token = default) =>
-        MetadataAsync(database, "SHOW TAG KEYS FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
+        ListTagKeysPageAsync(database,measurement,0,token);
+
+    public Task<QueryResultPage> ListTagKeysPageAsync(string database,string measurement,int offset,CancellationToken token=default) =>
+        MetadataAsync(database,"SHOW TAG KEYS FROM "+QuoteIdentifier(measurement)+MetadataPageSuffix(offset),token);
 
     public Task<QueryResultPage> ListSeriesAsync(string database, string measurement, CancellationToken token = default) =>
-        MetadataAsync(database, "SHOW SERIES FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
+        ListMeasurementSeriesPageAsync(database,measurement,0,token);
+
+    public Task<QueryResultPage> ListMeasurementSeriesPageAsync(string database,string measurement,int offset,CancellationToken token=default) =>
+        MetadataAsync(database,"SHOW SERIES FROM "+QuoteIdentifier(measurement)+MetadataPageSuffix(offset),token);
+
+    private static string MetadataPageSuffix(int offset)
+    {
+        if(offset is <0 or >1_000_000)throw new ArgumentOutOfRangeException(nameof(offset));
+        return " LIMIT 200"+(offset==0?"":" OFFSET "+offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
 
     /// <summary>Database-wide read-only Series browsing. This API cannot construct a deletion.</summary>
     public Task<QueryResultPage> ListDatabaseSeriesPageAsync(string database,int offset=0,CancellationToken token=default)
@@ -238,14 +259,17 @@ public sealed partial class InfluxHttpClient : IDisposable
             },token);
 
     public Task<QueryResultPage> ListTagValuesAsync(string database, string measurement, string tagKey, CancellationToken token = default) =>
-        MetadataAsync(database, "SHOW TAG VALUES FROM " + QuoteIdentifier(measurement) + " WITH KEY = " +
-            QuoteIdentifier(tagKey) + " LIMIT 200", token);
+        ListTagValuesPageAsync(database,measurement,tagKey,0,token);
 
-    private Task<QueryResultPage> MetadataAsync(string database, string query, CancellationToken token)
+    public Task<QueryResultPage> ListTagValuesPageAsync(string database,string measurement,string tagKey,int offset,CancellationToken token=default) =>
+        MetadataAsync(database,"SHOW TAG VALUES FROM "+QuoteIdentifier(measurement)+" WITH KEY = "+
+            QuoteIdentifier(tagKey)+MetadataPageSuffix(offset),token);
+
+    private Task<QueryResultPage> MetadataAsync(string database,string query,CancellationToken token,int? localOffset=null)
     {
         ValidateDatabase(database);
-        return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" + Uri.EscapeDataString(query),
-            (response, _, ct) => ParsePreviewAsync(response, 200, ct), token);
+        return SendAsync("query?db="+Uri.EscapeDataString(database)+"&q="+Uri.EscapeDataString(query),
+            (response,_,ct)=>ParsePreviewAsync(response,200,ct,localOffset),token);
     }
 
     internal static string QuoteIdentifier(string identifier)
@@ -338,7 +362,7 @@ public sealed partial class InfluxHttpClient : IDisposable
             throw new InvalidOperationException("Database is outside this connection's configured scope.");
     }
 
-    private static async Task<QueryResultPage> ParsePreviewAsync(HttpResponseMessage response, int limit, CancellationToken token)
+    private static async Task<QueryResultPage> ParsePreviewAsync(HttpResponseMessage response, int limit, CancellationToken token,int? localOffset=null)
     {
         // Keep the response and the UI page bounded independently; no silent truncation.
         const int maxBytes = 8 * 1024 * 1024;
@@ -378,10 +402,10 @@ public sealed partial class InfluxHttpClient : IDisposable
                 headers.Add(col.GetString()!);
             }
             if (!single.TryGetProperty("values", out var values)) return new(headers, []);
-            if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() > limit) throw Invalid();
+            if (values.ValueKind != JsonValueKind.Array || localOffset is null && values.GetArrayLength() > limit) throw Invalid();
             IEnumerable<IReadOnlyList<ResultValue>> ReadRows()
             {
-                foreach (var row in values.EnumerateArray())
+                foreach (var row in values.EnumerateArray().Skip(localOffset??0).Take(limit))
                 {
                     token.ThrowIfCancellationRequested();
                     if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() > headers.Count) throw Invalid();

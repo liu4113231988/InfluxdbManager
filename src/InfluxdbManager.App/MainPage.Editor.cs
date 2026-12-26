@@ -174,7 +174,7 @@ internal sealed partial class MainPage
         if(_busy.Value||_active.Value is not{} s)return;
         _suggestionsOpen.Value=true;UpdateEditorSuggestions(true);
         string db=_queryDatabase.Value,measurement=_measurement.Value,sql=_sql.Value;
-        if(string.IsNullOrWhiteSpace(db)||_fields.Value is not null&&_tags.Value is not null&&_measurements.Value.Count>0)return;
+        if(_metadataView.Value is not null||string.IsNullOrWhiteSpace(db)||_fields.Value is not null&&_tags.Value is not null&&_measurements.Value.Count>0)return;
         try{_completionRequest?.Cancel();}catch(ObjectDisposedException){}
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
         var source=new CancellationTokenSource(TimeSpan.FromSeconds(5));_completionRequest=source;long generation=_generation;
@@ -198,8 +198,8 @@ internal sealed partial class MainPage
                     _queryDatabase.Value!=db||_measurement.Value!=measurement||_sql.Value!=sql||_busy.Value||!_suggestionsOpen.Value)return;
                 _completionRequest=null;
                 if(measurements is not null&&_measurements.Value.Count==0)_measurements.Value=measurements;
-                if(fields is not null&&_fields.Value is null)_fields.Value=fields;
-                if(tags is not null&&_tags.Value is null)_tags.Value=tags;
+                if(fields is not null&&_fields.Value is null){_fields.Value=fields;_fieldMetaOffset.Value=0;}
+                if(tags is not null&&_tags.Value is null){_tags.Value=tags;_tagMetaOffset.Value=0;}
                 UpdateEditorSuggestions(true);
             });}catch(InvalidOperationException){}
         });

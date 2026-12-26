@@ -46,7 +46,8 @@ internal sealed partial class MainPage : Component
         QueryResultPage? Retention, QueryResultPage? Fields, QueryResultPage? Tags, QueryResultPage? Values, QueryResultPage? Series,
         QueryResultPage? Result, int RowOffset, int ColumnOffset, ResultCellSelection? Cell, string Status,
         string Sql = "", IReadOnlyList<QueryStreamChunk>? StreamPages = null, int StreamIndex = 0,
-        QueryStreamChunk? DiskChunk = null, int DiskIndex = 0, long? ElapsedMs = null);
+        QueryStreamChunk? DiskChunk = null, int DiskIndex = 0, long? ElapsedMs = null,
+        int FieldOffset=0,int TagOffset=0,int ValueOffset=0,int SeriesOffset=0);
 
     private sealed class WorkspaceSession(Guid? savedId, ConnectionProfile profile, InfluxHttpClient client) : IDisposable
     {
@@ -89,6 +90,7 @@ internal sealed partial class MainPage : Component
     private readonly State<string> _treeFilter = new("");
     private readonly State<int> _measurementOffset = new(0);
     private readonly State<string> _tagKey = new("");
+    private readonly State<int> _fieldMetaOffset=new(0),_tagMetaOffset=new(0),_valueMetaOffset=new(0),_seriesMetaOffset=new(0);
     private readonly State<bool> _queryMode = new(false);
     private readonly State<string> _queryDatabase = new("");
     private readonly State<string> _measurement = new("");
@@ -176,6 +178,7 @@ internal sealed partial class MainPage : Component
         _tagValues.Value = null;
         _series.Value = null;
         _tagKey.Value = "";
+        _fieldMetaOffset.Value=_tagMetaOffset.Value=_valueMetaOffset.Value=_seriesMetaOffset.Value=0;
     }
 
     private void ResetResult(bool dropCache = false)
@@ -399,7 +402,8 @@ internal sealed partial class MainPage : Component
             _retention.Value, _fields.Value, _tags.Value, _tagValues.Value, _series.Value, _result.Value,
             _rowOffset.Value, _columnOffset.Value, _cell.Value,
             _busy.Value ? "旧请求已取消，保留已收到的结果，可重新加载。" : _status.Value,
-            _sql.Value, _streamPages.Value, _streamIndex.Value, _diskChunk.Value, _diskIndex.Value, _resultElapsedMs.Value);
+            _sql.Value, _streamPages.Value, _streamIndex.Value, _diskChunk.Value, _diskIndex.Value, _resultElapsedMs.Value,
+            _fieldMetaOffset.Value,_tagMetaOffset.Value,_valueMetaOffset.Value,_seriesMetaOffset.Value);
     }
 
     private void LeaveWorkspace()
@@ -455,6 +459,7 @@ internal sealed partial class MainPage : Component
         _treeFilter.Value = state.Filter; _measurementOffset.Value = state.MeasurementOffset;
         _databases.Value = state.Databases; _measurements.Value = state.Measurements;
         _retention.Value = state.Retention; _fields.Value = state.Fields; _tags.Value = state.Tags; _tagValues.Value = state.Values; _series.Value = state.Series;
+        _fieldMetaOffset.Value=state.FieldOffset;_tagMetaOffset.Value=state.TagOffset;_valueMetaOffset.Value=state.ValueOffset;_seriesMetaOffset.Value=state.SeriesOffset;
         _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
         CloseEditorTransient();
         _sql.Value = state.Sql; _streamPages.Value = state.StreamPages ?? []; _streamIndex.Value = state.StreamIndex;
@@ -547,9 +552,9 @@ internal sealed partial class MainPage : Component
         StartQuery(QueryAction.Measurements);
     }
 
-    private void StartQuery(QueryAction action)
+    private void StartQuery(QueryAction action,int metadataOffset=0)
     {
-        if (_busy.Value || _active.Value is not { } session) return;
+        if (_busy.Value || _active.Value is not { } session || metadataOffset is <0 or >1_000_000) return;
         InvalidateRequest();
         // Refresh clears only data owned by the refreshed node, not unrelated session state.
         switch (action)
@@ -557,10 +562,10 @@ internal sealed partial class MainPage : Component
             case QueryAction.Databases: session.DatabasesLoaded=false;_databases.Value = []; break;
             case QueryAction.Measurements: session.MeasurementsLoaded=false;_measurements.Value = []; break;
             case QueryAction.Retention: _retention.Value = null; break;
-            case QueryAction.Fields: _fields.Value = null; break;
-            case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = ""; break;
-            case QueryAction.Values: _tagValues.Value = null; break;
-            case QueryAction.Series: _series.Value = null; break;
+            case QueryAction.Fields: _fields.Value = null;_fieldMetaOffset.Value=metadataOffset; break;
+            case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = "";_tagMetaOffset.Value=metadataOffset;_valueMetaOffset.Value=0; break;
+            case QueryAction.Values: _tagValues.Value = null;_valueMetaOffset.Value=metadataOffset; break;
+            case QueryAction.Series: _series.Value = null;_seriesMetaOffset.Value=metadataOffset; break;
             case QueryAction.Preview: CloseMetadataView();ResetResult(dropCache: true); break;
         }
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
@@ -570,10 +575,10 @@ internal sealed partial class MainPage : Component
         var generation = _generation;
         _busy.Value = true;
         _status.Value = action == QueryAction.Preview ? "正在读取最新 200 行…" : "正在加载元数据…";
-        _ = QueryAsync(session, _queryDatabase.Value, _measurement.Value, _tagKey.Value, _measurementOffset.Value, action, source, generation, dispatcher);
+        _ = QueryAsync(session, _queryDatabase.Value, _measurement.Value, _tagKey.Value, _measurementOffset.Value, metadataOffset, action, source, generation, dispatcher);
     }
 
-    private async Task QueryAsync(WorkspaceSession session, string db, string measurement, string tag, int measurementOffset, QueryAction action,
+    private async Task QueryAsync(WorkspaceSession session, string db, string measurement, string tag, int measurementOffset, int metadataOffset, QueryAction action,
         CancellationTokenSource source, long generation, IDispatcher dispatcher)
     {
         string status;
@@ -604,20 +609,20 @@ internal sealed partial class MainPage : Component
                     status = $"保留策略：{page.RowCount} 项";
                     break;
                 case QueryAction.Fields:
-                    page = await client.ListFieldKeysAsync(db, measurement, source.Token).ConfigureAwait(false);
-                    status = $"字段：{page.RowCount} 项";
+                    page = await client.ListFieldKeysPageAsync(db, measurement, metadataOffset, source.Token).ConfigureAwait(false);
+                    status = $"字段：{page.RowCount} 项（偏移 {metadataOffset}）";
                     break;
                 case QueryAction.Tags:
-                    page = await client.ListTagKeysAsync(db, measurement, source.Token).ConfigureAwait(false);
-                    status = $"标签键：{page.RowCount} 项";
+                    page = await client.ListTagKeysPageAsync(db, measurement, metadataOffset, source.Token).ConfigureAwait(false);
+                    status = $"标签键：{page.RowCount} 项（偏移 {metadataOffset}）";
                     break;
                 case QueryAction.Series:
-                    page = await client.ListSeriesAsync(db, measurement, source.Token).ConfigureAwait(false);
-                    status = $"序列：{page.RowCount} 项（最多 200 项）";
+                    page = await client.ListMeasurementSeriesPageAsync(db, measurement, metadataOffset, source.Token).ConfigureAwait(false);
+                    status = $"序列：{page.RowCount} 项（偏移 {metadataOffset}）";
                     break;
                 case QueryAction.Values:
-                    page = await client.ListTagValuesAsync(db, measurement, tag, source.Token).ConfigureAwait(false);
-                    status = $"标签值：{page.RowCount} 项（最多 200 项）";
+                    page = await client.ListTagValuesPageAsync(db, measurement, tag, metadataOffset, source.Token).ConfigureAwait(false);
+                    status = $"标签值：{page.RowCount} 项（偏移 {metadataOffset}）";
                     break;
                 default:
                     page = await client.ReadMeasurementPreviewAsync(db, measurement, 200, source.Token).ConfigureAwait(false);
@@ -955,7 +960,8 @@ internal sealed partial class MainPage : Component
     }
 
     private async Task ExportUiAsync(WorkspaceSession session, QueryResultSpool? cache, string db, IReadOnlyList<EditorStatement>? statements, TimeSpan timeout,
-        QueryExportFormat format, StorageProvider? provider, CancellationTokenSource source, long generation, IDispatcher dispatcher, SelectionSource? selection=null,IReadOnlyList<QueryStreamChunk>? preview=null)
+        QueryExportFormat format, StorageProvider? provider, CancellationTokenSource source, long generation, IDispatcher dispatcher, SelectionSource? selection=null,IReadOnlyList<QueryStreamChunk>? preview=null,
+        Func<CancellationToken,IAsyncEnumerable<QueryStreamChunk>>? metadataSource=null,string? metadataTitle=null)
     {
         string status;
         try
@@ -967,7 +973,7 @@ internal sealed partial class MainPage : Component
                 string ext = format == QueryExportFormat.Json ? "json" : "csv";
                 var options = new FilePickerOptions
                 {
-                    Title = selection is not null ? "导出所选行" : preview is not null ? "导出已读取预览（非完整查询）" : cache is null ? "重新查询编辑器全部 SQL 并完整导出" : "导出完整磁盘缓存",
+                    Title = metadataTitle ?? (selection is not null ? "导出所选行" : preview is not null ? "导出已读取预览（非完整查询）" : cache is null ? "重新查询编辑器全部 SQL 并完整导出" : "导出完整磁盘缓存"),
                     DefaultExtension = ext, SuggestedFileName = (selection is null?"InfluxdbManager-":"InfluxdbManager-selected-") + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "." + ext
                 };
                 var type = new FilePickerFileType(ext.ToUpperInvariant());
@@ -988,7 +994,7 @@ internal sealed partial class MainPage : Component
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                     throw new IOException("Application configuration/cache is not an export destination.");
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Task.Run(() => QueryExport.WriteAsync(selection is not null ? selection.ReadAsync(false,source.Token) : cache is not null ? cache.ReadAllAsync(source.Token) : preview is not null ? PreviewExport(preview,source.Token) :
+                var result = await Task.Run(() => QueryExport.WriteAsync(metadataSource is not null ? metadataSource(source.Token) : selection is not null ? selection.ReadAsync(false,source.Token) : cache is not null ? cache.ReadAllAsync(source.Token) : preview is not null ? PreviewExport(preview,source.Token) :
                     EditorExecution.ExecuteAsync(session.Client,db,statements!,session.Profile.Database is not null,timeout,source.Token), path, format,
                     overwrite: File.Exists(path), progress: stats =>
                     {
@@ -1000,11 +1006,11 @@ internal sealed partial class MainPage : Component
                                 _status.Value = $"导出中：{stats.Pages} 批 / {stats.Rows} 行";
                         });
                     }, token: source.Token), source.Token).ConfigureAwait(false);
-                status = $"{(selection is not null?"所选行":preview is not null?"预览":"")}导出完成：{result.Pages} 批 / {result.Rows} 行（{Path.GetFileName(path)}）";
+                status = $"{(metadataTitle is not null?"元数据":selection is not null?"所选行":preview is not null?"预览":"")}导出完成：{result.Pages} 批 / {result.Rows} 行（{Path.GetFileName(path)}）";
             }
         }
         catch (OperationCanceledException) { status = "已取消导出，原文件未被未完成结果替换。"; }
-        catch (InvalidDataException) { status = "导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
+        catch (InvalidDataException) { status = metadataTitle is not null?"元数据导出失败：重复页、列变化或超出 4 万行/容量限制，原文件保留。":"导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
         catch (InfluxClientException ex) { status = "查询导出中断（" + ex.Failure + "），原文件保留。"; }
         catch { status = "导出失败（容量、路径、文件权限、列结构或连接异常）；未完成文件不替换原文件。"; }
         try
