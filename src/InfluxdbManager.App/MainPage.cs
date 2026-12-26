@@ -27,6 +27,33 @@ internal sealed class MainPage : Component
     private readonly State<bool> _confirmDelete = new(false);
     private readonly State<string> _status = new("请选择或新建一个连接。");
     private readonly State<IReadOnlyList<string>> _databases = new(Array.Empty<string>());
+    private sealed record WorkspaceSnapshot(string Database, string Measurement, string Tag, string Filter, int MeasurementOffset,
+        IReadOnlyList<string> Databases, IReadOnlyList<string> Measurements,
+        QueryResultPage? Retention, QueryResultPage? Fields, QueryResultPage? Tags, QueryResultPage? Values, QueryResultPage? Series,
+        QueryResultPage? Result, int RowOffset, int ColumnOffset, (int Row, int Col)? Cell, string Status);
+
+    private sealed class WorkspaceSession(Guid? savedId, ConnectionProfile profile, InfluxHttpClient client) : IDisposable
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public Guid? SavedId { get; } = savedId;
+        public ConnectionProfile Profile { get; } = profile;
+        public InfluxHttpClient Client { get; } = client;
+        public WorkspaceSnapshot? Snapshot { get; set; }
+        public void Dispose() { Snapshot = null; Client.Dispose(); }
+    }
+
+    private enum QueryAction { Databases, Measurements, Retention, Fields, Tags, Values, Series, Preview }
+
+    private readonly State<IReadOnlyList<WorkspaceSession>> _sessions = new(Array.Empty<WorkspaceSession>());
+    private readonly State<WorkspaceSession?> _active = new((WorkspaceSession?)null);
+    private readonly State<QueryResultPage?> _retention = new((QueryResultPage?)null);
+    private readonly State<QueryResultPage?> _fields = new((QueryResultPage?)null);
+    private readonly State<QueryResultPage?> _tags = new((QueryResultPage?)null);
+    private readonly State<QueryResultPage?> _tagValues = new((QueryResultPage?)null);
+    private readonly State<QueryResultPage?> _series = new((QueryResultPage?)null);
+    private readonly State<string> _treeFilter = new("");
+    private readonly State<int> _measurementOffset = new(0);
+    private readonly State<string> _tagKey = new("");
     private readonly State<bool> _queryMode = new(false);
     private readonly State<string> _queryDatabase = new("");
     private readonly State<string> _measurement = new("");
@@ -55,7 +82,11 @@ internal sealed class MainPage : Component
         }
     }
 
-    protected override void OnUnmount() => InvalidateRequest();
+    protected override void OnUnmount()
+    {
+        InvalidateRequest();
+        foreach (var session in _sessions.Value) session.Dispose();
+    }
 
     private void InvalidateRequest()
     {
@@ -72,7 +103,20 @@ internal sealed class MainPage : Component
         _databases.Value = Array.Empty<string>();
         _confirmDelete.Value = false;
         _measurements.Value = Array.Empty<string>();
+        _measurementOffset.Value = 0;
+        _treeFilter.Value = "";
+        _retention.Value = null;
+        ResetMeasurementObjects();
         ResetResult();
+    }
+
+    private void ResetMeasurementObjects()
+    {
+        _fields.Value = null;
+        _tags.Value = null;
+        _tagValues.Value = null;
+        _series.Value = null;
+        _tagKey.Value = "";
     }
 
     private void ResetResult()
@@ -84,6 +128,7 @@ internal sealed class MainPage : Component
 
     private void New()
     {
+        LeaveWorkspace();
         ClearTest();
         _queryMode.Value = false;
         _selected.Value = null;
@@ -93,6 +138,7 @@ internal sealed class MainPage : Component
 
     private void Select(SavedConnection entry)
     {
+        LeaveWorkspace();
         ClearTest();
         _queryMode.Value = false;
         _selected.Value = entry.Id;
@@ -114,7 +160,7 @@ internal sealed class MainPage : Component
 
     private void Copy()
     {
-        if (_selected.Value is null) return;
+        if (_selected.Value is null || _queryMode.Value) return;
         var current = _draft.Value;
         ClearTest();
         _queryMode.Value = false;
@@ -142,7 +188,7 @@ internal sealed class MainPage : Component
 
     private void Save()
     {
-        if (_busy.Value || !_canSave.Value) return;
+        if (_busy.Value || !_canSave.Value || _queryMode.Value) return;
         ClearTest();
         var id = _selected.Value ?? Guid.NewGuid();
         var profile = _draft.Value.Profile();
@@ -150,6 +196,7 @@ internal sealed class MainPage : Component
         var at = next.FindIndex(x => x.Id == id);
         if (at < 0) next.Add(new(id, profile)); else next[at] = new(id, profile);
         if (!Persist(next)) return;
+        CloseSavedSessions(id, profile);
         _selected.Value = id;
         _draft.Value = _draft.Value with { Name = profile.Name, Address = profile.Address };
         _status.Value = "连接已保存（密码未保存）。";
@@ -157,7 +204,7 @@ internal sealed class MainPage : Component
 
     private void Remove()
     {
-        if (_selected.Value is not Guid id || !_canSave.Value || _busy.Value) return;
+        if (_selected.Value is not Guid id || !_canSave.Value || _busy.Value || _queryMode.Value) return;
         if (!_confirmDelete.Value)
         {
             _confirmDelete.Value = true;
@@ -166,13 +213,14 @@ internal sealed class MainPage : Component
         }
         ClearTest();
         if (!Persist(_items.Value.Where(x => x.Id != id))) return;
+        CloseSavedSessions(id, null);
         New();
-        _status.Value = "本地连接配置已删除。";
+        _status.Value = "本地连接配置已删除，关联查询会话已关闭。";
     }
 
     private void Move(int direction)
     {
-        if (_selected.Value is not Guid id || !_canSave.Value || _busy.Value) return;
+        if (_selected.Value is not Guid id || !_canSave.Value || _busy.Value || _queryMode.Value) return;
         var list = _items.Value.ToList();
         int at = list.FindIndex(x => x.Id == id);
         int to = at + direction;
@@ -254,29 +302,96 @@ internal sealed class MainPage : Component
         catch (InvalidOperationException) { }
     }
 
+    private void SaveWorkspace()
+    {
+        if (_active.Value is not { } session) return;
+        session.Snapshot = new(_queryDatabase.Value, _measurement.Value, _tagKey.Value, _treeFilter.Value, _measurementOffset.Value, _databases.Value, _measurements.Value,
+            _retention.Value, _fields.Value, _tags.Value, _tagValues.Value, _series.Value, _result.Value,
+            _rowOffset.Value, _columnOffset.Value, _cell.Value,
+            _busy.Value ? "旧请求已取消，可重新加载。" : _status.Value);
+    }
+
+    private void LeaveWorkspace()
+    {
+        if (!_queryMode.Value) return;
+        SaveWorkspace();
+        ClearTest();
+        _active.Value = null;
+        _queryMode.Value = false;
+    }
+
     private void OpenQuery()
     {
+        if (_busy.Value || _queryMode.Value) return;
+        if (_sessions.Value.Count >= 8) { _status.Value = "最多同时打开 8 个查询会话，请先关闭一个。"; return; }
+        var draft = _draft.Value;
+        try
+        {
+            var profile = draft.Profile();
+            var client = new InfluxHttpClient(profile, draft.Password, draft.AllowHttpAuth);
+            var session = new WorkspaceSession(_selected.Value, profile, client);
+            session.Snapshot = new(profile.Database ?? "", "", "", "", 0,
+                profile.Database is not null ? [profile.Database] : _databases.Value,
+                [], null, null, null, null, null, null, 0, 0, null,
+                "请选择数据库与测点。当前仅支持只读预览，最多 200 行。");
+            _sessions.Value = [.._sessions.Value, session];
+            _draft.Value = draft with { Password = "", AllowHttpAuth = false };
+            ActivateSession(session);
+        }
+        catch (ArgumentException) { _status.Value = "连接信息无效；HTTP 认证需显式允许。"; }
+        catch { _status.Value = "无法打开查询会话。"; }
+    }
+
+    private void ActivateSession(WorkspaceSession session)
+    {
+        if (!_sessions.Value.Contains(session) || ReferenceEquals(_active.Value, session)) return;
+        LeaveWorkspace();
         ClearTest();
+        _active.Value = session;
         _queryMode.Value = true;
-        _queryDatabase.Value = _draft.Value.Database;
-        _measurement.Value = "";
-        _status.Value = "请选择数据库与测点。当前仅支持只读预览，最多 200 行。";
+        var state = session.Snapshot!;
+        _queryDatabase.Value = state.Database; _measurement.Value = state.Measurement; _tagKey.Value = state.Tag;
+        _treeFilter.Value = state.Filter; _measurementOffset.Value = state.MeasurementOffset;
+        _databases.Value = state.Databases; _measurements.Value = state.Measurements;
+        _retention.Value = state.Retention; _fields.Value = state.Fields; _tags.Value = state.Tags; _tagValues.Value = state.Values; _series.Value = state.Series;
+        _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
+        _status.Value = state.Status;
+    }
+
+    private void CloseSession(WorkspaceSession session)
+    {
+        if (!_sessions.Value.Contains(session)) return;
+        if (ReferenceEquals(_active.Value, session)) LeaveWorkspace();
+        _sessions.Value = _sessions.Value.Where(s => !ReferenceEquals(s, session)).ToArray();
+        session.Dispose();
+        if (!_queryMode.Value) _status.Value = "查询会话已关闭。";
+    }
+
+    private void CloseSavedSessions(Guid id, ConnectionProfile? replacement)
+    {
+        foreach (var session in _sessions.Value.Where(s => s.SavedId == id && s.Profile != replacement).ToArray())
+            CloseSession(session);
     }
 
     private void BackToConnection()
     {
-        ClearTest();
-        _queryMode.Value = false;
-        _status.Value = "返回连接编辑。";
+        LeaveWorkspace();
+        _status.Value = "返回连接编辑；查询会话仍保持打开。";
     }
 
     private void SetQueryDatabase(string database)
     {
-        if (_busy.Value || database == _queryDatabase.Value) return;
-        ClearTest();
+        if (_busy.Value || database == _queryDatabase.Value || _active.Value is not { } session) return;
+        if (session.Profile.Database is { } scope && !string.Equals(scope, database, StringComparison.Ordinal)) return;
+        InvalidateRequest();
+        _measurements.Value = [];
+        _measurementOffset.Value = 0;
+        _retention.Value = null;
+        ResetMeasurementObjects();
+        ResetResult();
         _queryDatabase.Value = database;
         _measurement.Value = "";
-        _status.Value = "数据库已切换，旧结果已清除。";
+        _status.Value = "数据库已切换，旧元数据与结果已清除。";
     }
 
     private void SetMeasurement(string measurement)
@@ -284,27 +399,60 @@ internal sealed class MainPage : Component
         if (_busy.Value || measurement == _measurement.Value) return;
         InvalidateRequest();
         ResetResult();
+        ResetMeasurementObjects();
         _measurement.Value = measurement;
-        _status.Value = "测点已切换，旧结果已清除。";
+        _status.Value = "测点已切换，旧元数据与结果已清除。";
     }
 
-    private void StartQuery(bool listMeasurements)
+    private void SetTag(string tag)
     {
-        if (_busy.Value) return;
+        if (_busy.Value || tag == _tagKey.Value) return;
+        _tagValues.Value = null;
+        _tagKey.Value = tag;
+        StartQuery(QueryAction.Values);
+    }
+
+    private void CancelQuery()
+    {
         InvalidateRequest();
-        ResetResult();
-        if (listMeasurements) _measurements.Value = Array.Empty<string>();
+        _busy.Value = false;
+        _status.Value = "已取消。";
+    }
+
+    private void LoadMeasurementPage(int offset)
+    {
+        if (_busy.Value || offset < 0 || offset > 1_000_000) return;
+        _measurementOffset.Value = offset;
+        StartQuery(QueryAction.Measurements);
+    }
+
+    private void StartQuery(QueryAction action)
+    {
+        if (_busy.Value || _active.Value is not { } session) return;
+        InvalidateRequest();
+        // Refresh clears only data owned by the refreshed node, not unrelated session state.
+        switch (action)
+        {
+            case QueryAction.Databases: _databases.Value = []; break;
+            case QueryAction.Measurements: _measurements.Value = []; break;
+            case QueryAction.Retention: _retention.Value = null; break;
+            case QueryAction.Fields: _fields.Value = null; break;
+            case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = ""; break;
+            case QueryAction.Values: _tagValues.Value = null; break;
+            case QueryAction.Series: _series.Value = null; break;
+            case QueryAction.Preview: ResetResult(); break;
+        }
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
         var source = new CancellationTokenSource();
         _request = source;
         var generation = _generation;
         _busy.Value = true;
-        _status.Value = listMeasurements ? "正在加载测点…" : "正在读取最新 200 行…";
-        _ = QueryAsync(_draft.Value, _queryDatabase.Value, _measurement.Value, listMeasurements, source, generation, dispatcher);
+        _status.Value = action == QueryAction.Preview ? "正在读取最新 200 行…" : "正在加载元数据…";
+        _ = QueryAsync(session, _queryDatabase.Value, _measurement.Value, _tagKey.Value, _measurementOffset.Value, action, source, generation, dispatcher);
     }
 
-    private async Task QueryAsync(Draft draft, string db, string measurement, bool list,
+    private async Task QueryAsync(WorkspaceSession session, string db, string measurement, string tag, int measurementOffset, QueryAction action,
         CancellationTokenSource source, long generation, IDispatcher dispatcher)
     {
         string status;
@@ -312,18 +460,48 @@ internal sealed class MainPage : Component
         QueryResultPage? page = null;
         try
         {
-            using var client = new InfluxHttpClient(draft.Profile(), draft.Password, draft.AllowHttpAuth);
-            if (list)
+            var client = session.Client;
+            switch (action)
             {
-                var all = await client.ListMeasurementsAsync(db, source.Token).ConfigureAwait(false);
-                names = all.Take(200).ToArray();
-                status = $"测点列表：{names.Count} 项（最多 200 项，可手工输入其他测点名）";
-            }
-            else
-            {
-                page = await client.ReadMeasurementPreviewAsync(db, measurement, 200, source.Token).ConfigureAwait(false);
-                status = $"读取完成：{page.RowCount} 行 / {page.Columns.Count} 列" +
-                    (page.Columns.Count == 0 ? "（服务器未返回列结构）" : "");
+                case QueryAction.Databases:
+                    if (session.Profile.Database is { } scope)
+                    {
+                        await client.ProbeConfiguredDatabaseAsync(source.Token).ConfigureAwait(false);
+                        names = [scope];
+                    }
+                    else
+                        names = (await client.ListDatabasesAsync(source.Token).ConfigureAwait(false)).Take(200).ToArray();
+                    status = $"数据库列表：{names.Count} 项（预览最多 200 项）";
+                    break;
+                case QueryAction.Measurements:
+                    names = (await client.ListMeasurementsPageAsync(db, measurementOffset, source.Token).ConfigureAwait(false)).Take(200).ToArray();
+                    status = $"测点列表：{names.Count} 项（偏移 {measurementOffset}，每页最多 200 项）";
+                    break;
+                case QueryAction.Retention:
+                    page = await client.ListRetentionPoliciesAsync(db, source.Token).ConfigureAwait(false);
+                    status = $"保留策略：{page.RowCount} 项";
+                    break;
+                case QueryAction.Fields:
+                    page = await client.ListFieldKeysAsync(db, measurement, source.Token).ConfigureAwait(false);
+                    status = $"字段：{page.RowCount} 项";
+                    break;
+                case QueryAction.Tags:
+                    page = await client.ListTagKeysAsync(db, measurement, source.Token).ConfigureAwait(false);
+                    status = $"标签键：{page.RowCount} 项";
+                    break;
+                case QueryAction.Series:
+                    page = await client.ListSeriesAsync(db, measurement, source.Token).ConfigureAwait(false);
+                    status = $"序列：{page.RowCount} 项（最多 200 项）";
+                    break;
+                case QueryAction.Values:
+                    page = await client.ListTagValuesAsync(db, measurement, tag, source.Token).ConfigureAwait(false);
+                    status = $"标签值：{page.RowCount} 项（最多 200 项）";
+                    break;
+                default:
+                    page = await client.ReadMeasurementPreviewAsync(db, measurement, 200, source.Token).ConfigureAwait(false);
+                    status = $"读取完成：{page.RowCount} 行 / {page.Columns.Count} 列" +
+                        (page.Columns.Count == 0 ? "（服务器未返回列结构）" : "");
+                    break;
             }
         }
         catch (OperationCanceledException) { status = "查询已取消。"; }
@@ -334,12 +512,12 @@ internal sealed class MainPage : Component
                 InfluxFailure.HttpStatus when (int?)ex.StatusCode is 401 or 403 => "认证失败或无查询权限。",
                 InfluxFailure.Timeout => "查询超时。",
                 InfluxFailure.Network => "网络或 TLS 验证失败。",
-                InfluxFailure.ResponseTooLarge => "预览响应超出有界容量，请缩小查询范围。",
+                InfluxFailure.ResponseTooLarge => "响应超出有界容量，请缩小查询范围。",
                 InfluxFailure.ServerError => "服务器拒绝查询，请检查数据库、测点和权限。",
                 _ => "查询失败或响应格式不受支持。"
             };
         }
-        catch (ArgumentException) { status = "请检查连接、数据库和测点名称。HTTP 认证需显式允许。"; }
+        catch (ArgumentException) { status = "请检查数据库、测点或标签名称。"; }
         catch (InvalidOperationException) { status = "指定数据库不在当前连接的作用域内。"; }
         catch { status = "查询失败。"; }
         finally { source.Dispose(); }
@@ -347,12 +525,21 @@ internal sealed class MainPage : Component
         {
             dispatcher.Post(() =>
             {
-                if (generation != _generation) return;
+                if (generation != _generation || !ReferenceEquals(_active.Value, session)) return;
                 _request = null;
                 _busy.Value = false;
                 _status.Value = status;
-                if (names is not null) _measurements.Value = names;
-                if (page is not null) _result.Value = page;
+                switch (action)
+                {
+                    case QueryAction.Databases: if (names is not null) _databases.Value = names; break;
+                    case QueryAction.Measurements: if (names is not null) _measurements.Value = names; break;
+                    case QueryAction.Retention: _retention.Value = page; break;
+                    case QueryAction.Fields: _fields.Value = page; break;
+                    case QueryAction.Tags: _tags.Value = page; break;
+                    case QueryAction.Values: _tagValues.Value = page; break;
+                    case QueryAction.Series: _series.Value = page; break;
+                    case QueryAction.Preview: _result.Value = page; break;
+                }
             });
         }
         catch (ObjectDisposedException) { }
@@ -386,9 +573,6 @@ internal sealed class MainPage : Component
     private Node BuildQueryPanel()
     {
         bool busy = _busy.Value;
-        var names = _measurements.Value.Select(x => (Node)ActionButton("measurement-" + x, new ResultValue(ResultValueKind.String, x).DisplayText(80),
-            () => SetMeasurement(x), !busy, x == _measurement.Value)).ToList();
-        if (names.Count == 0) names.Add(new Text("加载测点或手动填写名称。") { Class = "note" });
         var grid = new List<Node>();
         var page = _result.Value;
         if (page is not null)
@@ -421,15 +605,14 @@ internal sealed class MainPage : Component
             : "选择单元格后可复制原始值。";
         return new Div { Class = "panel", Children = [
             new Text("查询预览（只读）") { Class = "section" },
-            new Text("当前连接：" + _draft.Value.Name) { Class = "note" },
-            ActionButton("back", "返回连接管理", BackToConnection),
-            Field("数据库", "query-db", _queryDatabase.Value, SetQueryDatabase, !busy && string.IsNullOrWhiteSpace(_draft.Value.Database)),
-            new Div { Class = "row", Children = [ActionButton("load-measurements", "加载测点", () => StartQuery(true), !busy)] },
-            new Div { Class = "database-list", Children = [..names] },
+            new Text("当前会话：" + _active.Value?.Profile.Name) { Class = "note" },
+            new Div { Class = "row", Children = [ActionButton("back", "返回连接管理", BackToConnection), ActionButton("close-session", "关闭当前会话", () => { if (_active.Value is { } session) CloseSession(session); })] },
+            Field("数据库", "query-db", _queryDatabase.Value, SetQueryDatabase, !busy && _active.Value?.Profile.Database is null),
+            new Div { Class = "row", Children = [ActionButton("load-measurements", "加载测点", () => LoadMeasurementPage(0), !busy)] },
             Field("测点名称", "query-measurement", _measurement.Value, SetMeasurement, !busy),
             new Div { Class = "row", Children = [
-                ActionButton("preview-query", "读取最新 200 行", () => StartQuery(false), !busy, true),
-                ActionButton("cancel-query", "取消", () => { ClearTest(); _status.Value = "已取消。"; }, busy),
+                ActionButton("preview-query", "读取最新 200 行", () => StartQuery(QueryAction.Preview), !busy, true),
+                ActionButton("cancel-query", "取消", CancelQuery, busy),
                 ActionButton("copy-cell", "复制原始值", () => _ = CopyCellAsync(), _cell.Value is not null)
             ] },
             new Div { Class = "status", Children = [new Text(_status.Value)] },
@@ -443,6 +626,72 @@ internal sealed class MainPage : Component
             new Div { Class = "grid-window", Children = [..grid] },
             new Text(details) { Class = "note" }
         ] };
+    }
+
+    private static IEnumerable<string> ColumnValues(QueryResultPage? page, string column)
+    {
+        if (page is null) yield break;
+        int index = Array.IndexOf(page.Columns.ToArray(), column);
+        if (index < 0) yield break;
+        for (int row = 0; row < page.RowCount; row++)
+            if (page.GetValue(row, index).Value is { } value)
+                yield return value;
+    }
+
+    private Node BuildObjectTree()
+    {
+        bool busy = _busy.Value;
+        var items = new List<Node>();
+        items.Add(new Text("数据库对象") { Class = "section" });
+        items.Add(ActionButton("load-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), !busy));
+        items.Add(Field("筛选当前列表", "tree-filter", _treeFilter.Value, v => _treeFilter.Value = v, !busy));
+        bool Matches(string value) => string.IsNullOrEmpty(_treeFilter.Value) || value.Contains(_treeFilter.Value, StringComparison.OrdinalIgnoreCase);
+        foreach (var db in _databases.Value.Where(Matches))
+            items.Add(ActionButton("db-" + db, "数据库 · " + new ResultValue(ResultValueKind.String, db).DisplayText(60),
+                () => SetQueryDatabase(db), !busy, db == _queryDatabase.Value));
+        if (!string.IsNullOrWhiteSpace(_queryDatabase.Value))
+        {
+            items.Add(new Text("已选库 · " + _queryDatabase.Value) { Class = "section" });
+            items.Add(ActionButton("load-rps", "保留策略（只读）", () => StartQuery(QueryAction.Retention), !busy));
+            foreach (var policy in ColumnValues(_retention.Value, "name"))
+                items.Add(new Text("  RP · " + new ResultValue(ResultValueKind.String, policy).DisplayText(64)) { Class = "note" });
+            items.Add(new Text("测点（数据库级列表；预览使用默认 RP）") { Class = "note" });
+            items.Add(new Div { Class = "row", Children = [
+                ActionButton("prev-measurements", "上一页", () => LoadMeasurementPage(_measurementOffset.Value - 200), !busy && _measurementOffset.Value > 0),
+                ActionButton("next-measurements", "下一页", () => LoadMeasurementPage(_measurementOffset.Value + 200), !busy && _measurements.Value.Count == 200 && _measurementOffset.Value < 1_000_000)
+            ] });
+            foreach (var x in _measurements.Value.Where(Matches))
+                items.Add(ActionButton("measurement-" + x, new ResultValue(ResultValueKind.String, x).DisplayText(80),
+                    () => SetMeasurement(x), !busy, x == _measurement.Value));
+            if (!string.IsNullOrWhiteSpace(_measurement.Value))
+            {
+                items.Add(new Text("已选测点 · " + _measurement.Value) { Class = "section" });
+                items.Add(ActionButton("load-fields", "加载字段", () => StartQuery(QueryAction.Fields), !busy));
+                if (_fields.Value is { } fieldPage)
+                {
+                    int keyIndex = Array.IndexOf(fieldPage.Columns.ToArray(), "fieldKey");
+                    int typeIndex = Array.IndexOf(fieldPage.Columns.ToArray(), "fieldType");
+                    if (keyIndex >= 0 && typeIndex >= 0)
+                        for (int r = 0; r < fieldPage.RowCount; r++)
+                            items.Add(new Text(fieldPage.GetValue(r, keyIndex).DisplayText(60) + " · " +
+                                fieldPage.GetValue(r, typeIndex).DisplayText(30)) { Class = "note" });
+                }
+                items.Add(ActionButton("load-series", "加载序列", () => StartQuery(QueryAction.Series), !busy));
+                foreach (var key in ColumnValues(_series.Value, "key"))
+                    items.Add(new Text(new ResultValue(ResultValueKind.String, key).DisplayText(100)) { Class = "note" });
+                items.Add(ActionButton("load-tags", "加载标签键", () => StartQuery(QueryAction.Tags), !busy));
+                foreach (var key in ColumnValues(_tags.Value, "tagKey"))
+                    items.Add(ActionButton("tag-" + key, "标签 · " + new ResultValue(ResultValueKind.String, key).DisplayText(60),
+                        () => SetTag(key), !busy, key == _tagKey.Value));
+                if (!string.IsNullOrEmpty(_tagKey.Value))
+                {
+                    items.Add(ActionButton("refresh-tag-values", "刷新标签值", () => StartQuery(QueryAction.Values), !busy));
+                    foreach (var value in ColumnValues(_tagValues.Value, "value"))
+                        items.Add(new Text("  " + new ResultValue(ResultValueKind.String, value).DisplayText(80)) { Class = "note" });
+                }
+            }
+        }
+        return new Div { Class = "scroll", Children = [..items] };
     }
 
     protected override string? GlobalStyleSheet => """
@@ -493,6 +742,10 @@ internal sealed class MainPage : Component
             buttons.Add(button);
         }
         if (buttons.Count == 0) buttons.Add(new Text("暂无保存的连接") { Class = "note" });
+        var sessions = _sessions.Value.Select(session => (Node)ActionButton("session-" + session.Id.ToString("N"),
+            session.Profile.Name + " · " + session.Id.ToString("N")[..4], () => ActivateSession(session), true,
+            ReferenceEquals(_active.Value, session))).ToList();
+        if (sessions.Count == 0) sessions.Add(new Text("暂无打开的会话") { Class = "note" });
         var databases = _databases.Value.Select(x => (Node)new Text(x)).ToList();
         if (databases.Count == 0) databases.Add(new Text("测试通过后在此显示数据库。") { Class = "note" });
         return new Div { Class = "page", Children = [
@@ -502,16 +755,18 @@ internal sealed class MainPage : Component
             ] },
             new Div { Class = "workspace", Children = [
                 new Div { Class = "side", Children = [
-                    new Text("我的连接") { Class = "section" },
+                    new Text("打开的会话") { Class = "section" },
+                    new Div { Class = "database-list", Children = [..sessions] },
+                    new Text(_queryMode.Value ? "对象浏览" : "我的连接") { Class = "section" },
                     new Div { Class = "row", Children = [
                         ActionButton("new", "新建", New, accent: true),
-                        ActionButton("copy", "复制", Copy, selected && !busy)
+                        ActionButton("copy", "复制", Copy, selected && !busy && !_queryMode.Value)
                     ] },
-                    new Div { Class = "scroll", Children = [.. buttons] },
+                    _queryMode.Value ? BuildObjectTree() : new Div { Class = "scroll", Children = [.. buttons] },
                     new Div { Class = "row", Children = [
-                        ActionButton("up", "上移", () => Move(-1), selected && !busy && _canSave.Value),
-                        ActionButton("down", "下移", () => Move(1), selected && !busy && _canSave.Value),
-                        ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value)
+                        ActionButton("up", "上移", () => Move(-1), selected && !busy && _canSave.Value && !_queryMode.Value),
+                        ActionButton("down", "下移", () => Move(1), selected && !busy && _canSave.Value && !_queryMode.Value),
+                        ActionButton("delete", _confirmDelete.Value ? "确认删除" : "删除", Remove, selected && !busy && _canSave.Value && !_queryMode.Value)
                     ] }
                 ] },
                 _queryMode.Value ? BuildQueryPanel() : new Div { Class = "panel", Children = [

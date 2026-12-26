@@ -43,7 +43,7 @@ internal static class ConnectionUiSmoke
             Click(root, "profile-" + entry.Id.ToString("N"));
             Require(((InputElement)Find(root.RootElement, "name")).Value == "中文连接", "Select did not load profile.");
 
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             try
@@ -53,6 +53,9 @@ internal static class ConnectionUiSmoke
                 Set(root, "password", "temporary-secret");
                 Set(root, "address", $"http://127.0.0.1:{port}/api");
                 Require(((InputElement)Find(root.RootElement, "password")).Value.Length == 0, "Address change retained credentials.");
+                Set(root, "user", "first-user");
+                Set(root, "password", "first-secret");
+                Click(root, "allow-http-auth");
                 Click(root, "test");
                 while (!root.RootElement.TextContent.Contains("成功获取 1 个数据库", StringComparison.Ordinal))
                 {
@@ -63,9 +66,12 @@ internal static class ConnectionUiSmoke
                 }
                 Require(root.RootElement.TextContent.Contains("testdb"), "Database preview missing.");
                 Click(root, "open-query");
-                Set(root, "query-db", "testdb");
+                Click(root, "db-testdb");
                 Click(root, "load-measurements");
                 WaitFor(root, dispatcher, timeout.Token, "测点列表：1 项");
+                Set(root, "tree-filter", "no-match");
+                Require(FindOrNull(root.RootElement, "measurement-fixture") is null, "Metadata filter did not hide non-match.");
+                Set(root, "tree-filter", "fixture");
                 Click(root, "measurement-fixture");
                 Click(root, "preview-query");
                 WaitFor(root, dispatcher, timeout.Token, "读取完成：30 行 / 7 列");
@@ -75,7 +81,61 @@ internal static class ConnectionUiSmoke
                 Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Grid paging lost values.");
                 Click(root, "result-25-6");
                 Require(root.RootElement.TextContent.Contains("第 26 行"), "Cell selection missing.");
+                Click(root, "load-rps");
+                WaitFor(root, dispatcher, timeout.Token, "保留策略：1 项");
+                Require(root.RootElement.TextContent.Contains("RP · autogen"), "Retention policy tree missing.");
+                Click(root, "load-fields");
+                WaitFor(root, dispatcher, timeout.Token, "字段：1 项");
+                Require(root.RootElement.TextContent.Contains("value · integer"), "Field tree missing.");
+                Click(root, "load-series");
+                WaitFor(root, dispatcher, timeout.Token, "序列：1 项");
+                Require(root.RootElement.TextContent.Contains("fixture,site=alpha"), "Series tree missing.");
+                Click(root, "load-tags");
+                WaitFor(root, dispatcher, timeout.Token, "标签键：1 项");
+                Click(root, "tag-site");
+                WaitFor(root, dispatcher, timeout.Token, "标签值：1 项");
+                Require(root.RootElement.TextContent.Contains("alpha"), "Tag values tree missing.");
+                var firstSession = SessionIds(root).Single();
                 Click(root, "back");
+                Click(root, "new");
+                Set(root, "name", "第二连接");
+                using var secondListener = new TcpListener(IPAddress.Loopback, 0);
+                secondListener.Start();
+                try
+                {
+                    int secondPort = ((IPEndPoint)secondListener.LocalEndpoint).Port;
+                    var secondServer = ServeSecondAsync(secondListener, timeout.Token);
+                    Set(root, "address", $"http://127.0.0.1:{secondPort}/second");
+                    Set(root, "database", "second_db");
+                    Set(root, "user", "second-user");
+                    Set(root, "password", "second-secret");
+                    Click(root, "allow-http-auth");
+                    Click(root, "open-query");
+                    var secondSession = SessionIds(root).Single(x => x != firstSession);
+                    Require(SessionIds(root).Length == 2, "Two independent sessions were not opened.");
+                    Set(root, "query-measurement", "other");
+                    Click(root, "preview-query");
+                    WaitFor(root, dispatcher, timeout.Token, "读取完成：1 行 / 2 列");
+                    Require(Find(root.RootElement, "result-0-1").TextContent.Contains("second-only"), "Second result mismatch.");
+                    secondServer.GetAwaiter().GetResult();
+                    // Switch while a request against the second listener is pending; first session result is restored.
+                    Click(root, "preview-query");
+                    Click(root, firstSession);
+                    Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "First result / paging was not restored.");
+                    Require(root.RootElement.TextContent.Contains("alpha") && !root.RootElement.TextContent.Contains("second-only"), "Session metadata leaked.");
+                    Click(root, "refresh-tag-values");
+                    WaitFor(root, dispatcher, timeout.Token, "标签值：1 项");
+                    Require(root.RootElement.TextContent.Contains("alpha") && Find(root.RootElement, "result-25-6").TextContent.Contains("last25"),
+                        "First session reused wrong connection or lost result.");
+                    Click(root, secondSession);
+                    Click(root, "close-session");
+                    Require(SessionIds(root).SequenceEqual(new[]{firstSession}), "Close affected other sessions.");
+                    Click(root, firstSession);
+                    Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Closing other session deleted result.");
+                    Click(root, "close-session");
+                    Require(SessionIds(root).Length == 0, "Session close failed.");
+                }
+                finally { secondListener.Stop(); }
                 server.GetAwaiter().GetResult();
                 Set(root, "database", "scope");
                 Require(!root.RootElement.TextContent.Contains("testdb"), "Stale database preview retained.");
@@ -99,6 +159,25 @@ internal static class ConnectionUiSmoke
             root.Mount(new MainPage(store));
             root.RunUntilIdle();
             Require(root.RootElement.TextContent.Contains("中文连接"), "Restart did not reload profile.");
+            Click(root, "profile-" + entry.Id.ToString("N"));
+            Click(root, "open-query");
+            Click(root, "back");
+            Require(SessionIds(root).Length == 1, "Back closed the session.");
+            Set(root, "address", "http://localhost:9999");
+            Click(root, "save");
+            Require(SessionIds(root).Length == 0, "Editing saved endpoint retained stale connection session.");
+            for (int i = 0; i < 8; i++)
+            {
+                Click(root, "open-query");
+                Click(root, "back");
+            }
+            Click(root, "open-query");
+            Require(SessionIds(root).Length == 8 && root.RootElement.TextContent.Contains("最多同时打开 8 个"),
+                "Session cap not enforced.");
+            Click(root, "delete");
+            Click(root, "delete");
+            Require(store.Load().Items.Count == 0 && SessionIds(root).Length == 0, "Deleting saved connection retained sessions.");
+
         }
         finally
         {
@@ -157,23 +236,69 @@ internal static class ConnectionUiSmoke
         return null;
     }
 
+    private static string[] SessionIds(UIRoot root) => Walk(root.RootElement)
+        .Select(e => e.Id).Where(id => id?.StartsWith("session-", StringComparison.Ordinal) == true)
+        .Select(id => id!).ToArray();
+
+    private static IEnumerable<Element> Walk(Element element)
+    {
+        yield return element;
+        foreach (var child in element.Children)
+            foreach (var next in Walk(child)) yield return next;
+    }
+
+    private static async Task ServeSecondAsync(TcpListener listener, CancellationToken token)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(token);
+        await using var stream = connection.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        var request = await reader.ReadLineAsync(token);
+        await RequireAuthAsync(reader, token, "second-user:second-secret");
+        Require(Uri.UnescapeDataString(request ?? "").StartsWith("GET /second/query?db=second_db&q=SELECT * FROM \"other\"", StringComparison.Ordinal),
+            "Second session targeted the wrong database or path.");
+        const string json = """{"results":[{"series":[{"columns":["time","value"],"values":[["2026-01-01T00:00:00Z","second-only"]]}]}]}""";
+        await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(json)}\r\nConnection: close\r\n\r\n{json}"), token);
+    }
+
+    private static async Task RequireAuthAsync(StreamReader reader, CancellationToken token, string value)
+    {
+        bool found = false;
+        string expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+        for (var line = await reader.ReadLineAsync(token); !string.IsNullOrEmpty(line); line = await reader.ReadLineAsync(token))
+            if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
+                found = string.Equals(line["Authorization:".Length..].Trim(), expected, StringComparison.Ordinal);
+        Require(found, "Wrong or missing session credentials.");
+    }
+
     private static async Task ServeAsync(TcpListener listener, CancellationToken token)
     {
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 10; i++)
         {
             using var connection = await listener.AcceptTcpClientAsync(token);
             await using var stream = connection.GetStream();
             using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
             var first = await reader.ReadLineAsync(token);
-            for (var line = await reader.ReadLineAsync(token); !string.IsNullOrEmpty(line); line = await reader.ReadLineAsync(token)) { }
+            await RequireAuthAsync(reader, token, "first-user:first-secret");
             Require(first?.StartsWith(i == 0 ? "GET /api/ping " : "GET /api/query?", StringComparison.Ordinal) == true,
                 "UI targeted wrong URL.");
+            if (i >= 2)
+            {
+                string decoded = Uri.UnescapeDataString(first ?? "");
+                Require(decoded.StartsWith("GET /api/query?db=testdb&q=", StringComparison.Ordinal), "First connection database scope changed.");
+                string expectedQuery = i switch { 2 => "SHOW MEASUREMENTS", 3 => "SELECT * FROM", 4 => "SHOW RETENTION POLICIES", 5 => "SHOW FIELD KEYS", 6 => "SHOW SERIES", 7 => "SHOW TAG KEYS", _ => "SHOW TAG VALUES" };
+                Require(decoded.Contains("&q=" + expectedQuery, StringComparison.Ordinal), "Unexpected metadata request.");
+            }
             string json = i switch
             {
                 2 => """{"results":[{"series":[{"columns":["name"],"values":[["fixture"]]}]}]}""",
                 3 => """{"results":[{"series":[{"columns":["time","value","nullable","c3","c4","c5","last"],"values":[""" +
                     string.Join(",", Enumerable.Range(0, 30).Select(n => $"[\"2026-01-01T00:00:00Z\",9223372036854775807,null,3,4,5,\"last{n}\"]")) +
                     "]}]}]}",
+                4 => """{"results":[{"series":[{"columns":["name","duration","default"],"values":[["autogen","0s",true]]}]}]}""",
+                5 => """{"results":[{"series":[{"columns":["fieldKey","fieldType"],"values":[["value","integer"]]}]}]}""",
+                6 => """{"results":[{"series":[{"columns":["key"],"values":[["fixture,site=alpha"]]}]}]}""",
+                7 => """{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
+                8 or 9 => """{"results":[{"series":[{"columns":["key","value"],"values":[["site","alpha"]]}]}]}""",
                 _ => """{"results":[{"series":[{"columns":["name"],"values":[["testdb"]]}]}]}"""
             };
             string response = i == 0

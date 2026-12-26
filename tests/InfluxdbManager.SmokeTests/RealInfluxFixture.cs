@@ -18,6 +18,19 @@ internal static class RealInfluxFixture
         Require(measurements.Contains("fixture_measurement"), "Scoped measurement metadata missing.");
         var listed = await reader.ListMeasurementsAsync("allowed_db");
         Require(listed.Contains("fixture_measurement"), "Measurement list missing.");
+        Require((await reader.ListMeasurementsPageAsync("allowed_db", 1)).Count == 0, "Measurement offset ignored.");
+        var rps = await reader.ListRetentionPoliciesAsync("allowed_db");
+        Require(HasValue(rps, "name", "autogen"), "Default retention policy missing.");
+        var fields = await reader.ListFieldKeysAsync("allowed_db", "fixture_measurement");
+        Require(HasValue(fields, "fieldKey", "value") && HasValue(fields, "fieldType", "integer"), "Field metadata missing.");
+        var tags = await reader.ListTagKeysAsync("allowed_db", "fixture_measurement");
+        Require(HasValue(tags, "tagKey", "site"), "Tag metadata missing.");
+        var series = await reader.ListSeriesAsync("allowed_db", "fixture_measurement");
+        Require(HasValue(series, "key", "fixture_measurement,site=alpha"), "Series missing.");
+        var values = await reader.ListTagValuesAsync("allowed_db", "fixture_measurement", "site");
+        Require(HasValue(values, "value", "alpha"), "Tag value missing.");
+        try { await reader.ListFieldKeysAsync("forbidden_db", "not_visible"); throw new Exception("Metadata scope violation."); }
+        catch (InvalidOperationException) { }
         var page = await reader.ReadMeasurementPreviewAsync("allowed_db", "fixture_measurement");
         int column = Array.IndexOf(page.Columns.ToArray(), "value");
         Require(page.RowCount == 1 && column >= 0 && page.GetValue(0, column).Value == "1", "Real server preview mismatch.");
@@ -29,7 +42,13 @@ internal static class RealInfluxFixture
         using var wrong = new InfluxHttpClient(new("fixture", url, "allowed_db", "fixture_reader"), "incorrect", true);
         try { await wrong.ProbeConfiguredDatabaseAsync(); throw new Exception("Invalid password was accepted."); }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
-        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader metadata and bounded preview, denied database and invalid password.");
+        Console.WriteLine("PASS: real InfluxDB 1.12.3 administrator database list, reader RP, measurement pagination, field/tag/series metadata and bounded preview, denied database and invalid password.");
+    }
+
+    private static bool HasValue(QueryResultPage page, string column, string value)
+    {
+        int i = Array.IndexOf(page.Columns.ToArray(), column);
+        return i >= 0 && Enumerable.Range(0, page.RowCount).Any(r => page.GetValue(r, i).Value == value);
     }
 
     private static void Require(bool condition, string message)

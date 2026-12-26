@@ -117,11 +117,49 @@ public sealed class InfluxHttpClient : IDisposable
             "&q=" + Uri.EscapeDataString("SHOW MEASUREMENTS LIMIT 1"), ParseDatabasesAsync, cancellationToken);
     }
 
-    public Task<IReadOnlyList<string>> ListMeasurementsAsync(string database, CancellationToken token = default)
+    public Task<IReadOnlyList<string>> ListMeasurementsAsync(string database, CancellationToken token = default) =>
+        ListMeasurementsPageAsync(database, 0, token);
+
+    public Task<IReadOnlyList<string>> ListMeasurementsPageAsync(string database, int offset, CancellationToken token = default)
     {
         ValidateDatabase(database);
+        if (offset is < 0 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(offset));
+        string query = "SHOW MEASUREMENTS LIMIT 200" + (offset == 0 ? "" : " OFFSET " +
+            offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" +
-            Uri.EscapeDataString("SHOW MEASUREMENTS LIMIT 200"), ParseDatabasesAsync, token);
+            Uri.EscapeDataString(query), ParseDatabasesAsync, token);
+    }
+
+    // The database is provided independently from the query. Identifiers are escaped once,
+    // never interpolated as executable syntax. SHOW inspection is scoped to one database.
+    public Task<QueryResultPage> ListRetentionPoliciesAsync(string database, CancellationToken token = default) =>
+        MetadataAsync(database, "SHOW RETENTION POLICIES ON " + QuoteIdentifier(database), token);
+
+    public Task<QueryResultPage> ListFieldKeysAsync(string database, string measurement, CancellationToken token = default) =>
+        MetadataAsync(database, "SHOW FIELD KEYS FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
+
+    public Task<QueryResultPage> ListTagKeysAsync(string database, string measurement, CancellationToken token = default) =>
+        MetadataAsync(database, "SHOW TAG KEYS FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
+
+    public Task<QueryResultPage> ListSeriesAsync(string database, string measurement, CancellationToken token = default) =>
+        MetadataAsync(database, "SHOW SERIES FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
+
+    public Task<QueryResultPage> ListTagValuesAsync(string database, string measurement, string tagKey, CancellationToken token = default) =>
+        MetadataAsync(database, "SHOW TAG VALUES FROM " + QuoteIdentifier(measurement) + " WITH KEY = " +
+            QuoteIdentifier(tagKey) + " LIMIT 200", token);
+
+    private Task<QueryResultPage> MetadataAsync(string database, string query, CancellationToken token)
+    {
+        ValidateDatabase(database);
+        return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" + Uri.EscapeDataString(query),
+            (response, _, ct) => ParsePreviewAsync(response, 200, ct), token);
+    }
+
+    private static string QuoteIdentifier(string identifier)
+    {
+        if (string.IsNullOrWhiteSpace(identifier) || identifier.Length > 256 || identifier.Any(char.IsControl))
+            throw new ArgumentException("Invalid identifier.");
+        return "\"" + identifier.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
     }
 
     /// <summary>Only generates a fixed read-only query, never accepts raw executable InfluxQL.</summary>
@@ -129,11 +167,9 @@ public sealed class InfluxHttpClient : IDisposable
         CancellationToken token = default)
     {
         ValidateDatabase(database);
-        if (string.IsNullOrWhiteSpace(measurement) || measurement.Length > 256 || measurement.Any(char.IsControl))
-            throw new ArgumentException("Invalid measurement.");
         if (limit < 1 || limit > QueryResultPage.MaxRows)
             throw new ArgumentOutOfRangeException(nameof(limit));
-        string identifier = "\"" + measurement.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        string identifier = QuoteIdentifier(measurement);
         string query = "SELECT * FROM " + identifier + " ORDER BY time DESC LIMIT " +
             limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return SendAsync("query?db=" + Uri.EscapeDataString(database) + "&q=" + Uri.EscapeDataString(query),
