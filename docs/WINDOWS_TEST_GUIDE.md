@@ -1,6 +1,6 @@
 # Windows x64 首版候选实机验收
 
-当前推荐 [c7a1e93 对象右键/删除弹窗 Windows x64 Native AOT 候选包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954/artifacts/17912985094)；内层 ZIP SHA256 `05dbed52a9bd0e96bc4f3922f04651054f03f2557cb151bae6fdd92001797a35`。
+当前推荐 [336c32c 菜单/密码/Measurement/完整逻辑结果集 Windows x64 Native AOT 候选包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51951719183/artifacts/17913228287)；内层 ZIP SHA256 `9fa94a62dc871f4d1b524c3964a0c8b1a1843411e417c17d10a8729dd1022ad8`。
 
 本指南用于用户拿到候选 ZIP 后在真实 Windows 环境测试。候选未正式发布，请在独立测试库和临时连接中验证，勿对生产库做写入或删除测试。建议顺序如下；发现异常时反馈步骤、实际结果、期望结果以及截图，不提供密码或 Token。
 
