@@ -435,6 +435,7 @@ internal sealed partial class MainPage : Component
         ResetResult(dropCache: true);
         _queryDatabase.Value = database;
         _managementDraft.Value = new();
+        ResetAdvanced();
         _measurement.Value = "";
         _status.Value = "数据库已切换，旧元数据与结果已清除。";
     }
@@ -446,6 +447,7 @@ internal sealed partial class MainPage : Component
         ResetResult(dropCache: true);
         ResetMeasurementObjects();
         _measurement.Value = measurement;
+        ClearAdvancedResults();
         _pendingManagement.Value = null;
         _status.Value = "测点已切换，旧元数据与结果已清除。";
     }

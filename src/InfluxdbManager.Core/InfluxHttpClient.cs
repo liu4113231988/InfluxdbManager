@@ -155,6 +155,86 @@ public sealed class InfluxHttpClient : IDisposable
     public Task<QueryResultPage> ListSeriesAsync(string database, string measurement, CancellationToken token = default) =>
         MetadataAsync(database, "SHOW SERIES FROM " + QuoteIdentifier(measurement) + " LIMIT 200", token);
 
+    /// <summary>Database-wide read-only Series browsing. This API cannot construct a deletion.</summary>
+    public Task<QueryResultPage> ListDatabaseSeriesPageAsync(string database,int offset=0,CancellationToken token=default)
+    {
+        if(offset is <0 or >1_000_000) throw new ArgumentOutOfRangeException(nameof(offset));
+        return MetadataAsync(database,"SHOW SERIES LIMIT 200"+(offset==0?"":" OFFSET "+
+            offset.ToString(System.Globalization.CultureInfo.InvariantCulture)),token);
+    }
+
+    public Task<QueryResultPage> ListSeriesPageAsync(SeriesSelection selection,int offset=0,CancellationToken token=default)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        if(offset is <0 or >1_000_000) throw new ArgumentOutOfRangeException(nameof(offset));
+        return MetadataAsync(selection.Database,"SHOW SERIES"+selection.FromWhere+" LIMIT 200"+
+            (offset==0?"":" OFFSET "+offset.ToString(System.Globalization.CultureInfo.InvariantCulture)),token);
+    }
+
+    public async Task<IReadOnlyList<ContinuousQueryInfo>> ListContinuousQueriesAsync(string database,CancellationToken token=default)
+    {
+        ValidateDatabase(database);
+        // InfluxDB's SHOW CONTINUOUS QUERIES enumerates server databases. Do not issue it for a restricted profile.
+        if(_database is not null) throw new InvalidOperationException("CQ discovery requires an unrestricted profile.");
+        var chunks=await ReadMetadataChunksAsync(null,"SHOW CONTINUOUS QUERIES",token).ConfigureAwait(false);
+        var result=new List<ContinuousQueryInfo>();
+        var names=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var chunk in chunks)
+        {
+            var page=chunk.Page;
+            int name=Array.IndexOf(page.Columns.ToArray(),"name"), query=Array.IndexOf(page.Columns.ToArray(),"query");
+            int db=Array.IndexOf(page.Columns.ToArray(),"database");
+            if(page.RowCount==0) continue;
+            if(name<0 || query<0 || chunk.Partial || page.Columns.Distinct(StringComparer.Ordinal).Count()!=page.Columns.Count) throw Invalid();
+            string? Value(int row,string column)
+            { int col=Array.IndexOf(page.Columns.ToArray(),column); return col<0?null:page.GetValue(row,col).Value; }
+            for(int r=0;r<page.RowCount;r++)
+            {
+                var owner=db<0?chunk.SeriesName:page.GetValue(r,db).Value;
+                if(owner is null || db>=0 && page.GetValue(r,db).Kind!=ResultValueKind.String) throw Invalid();
+                if(owner!=database) continue;
+                var cqName=page.GetValue(r,name).Value;
+                var sql=page.GetValue(r,query).Value;
+                if(page.GetValue(r,name).Kind!=ResultValueKind.String||page.GetValue(r,query).Kind!=ResultValueKind.String||
+                    string.IsNullOrEmpty(cqName)||string.IsNullOrEmpty(sql)||!names.Add(cqName)) throw Invalid();
+                if(result.Count>=1000) throw TooLarge();
+                result.Add(new(database,cqName,sql,Value(r,"every"),Value(r,"for"),Value(r,"lastRun")));
+            }
+        }
+        return result.AsReadOnly();
+    }
+
+    public async Task<IReadOnlyList<QueryStreamChunk>> PreviewRollupAsync(RollupDefinition rollup,DateTimeOffset start,DateTimeOffset end,CancellationToken token=default)
+    {
+        ArgumentNullException.ThrowIfNull(rollup);
+        ValidateDatabase(rollup.Database);
+        string query=rollup.Backfill(start,end,true);
+        var chunks=await ReadMetadataChunksAsync(rollup.Database,query,token).ConfigureAwait(false);
+        if(chunks.Count>20 || chunks.Sum(c=>c.Page.RowCount)>200) throw TooLarge();
+        return chunks;
+    }
+
+    private Task<IReadOnlyList<QueryStreamChunk>> ReadMetadataChunksAsync(string? database,string query,CancellationToken token) =>
+        SendAsync("query?"+(database is null?"":"db="+Uri.EscapeDataString(database)+"&")+"q="+Uri.EscapeDataString(query),
+            async(response,_,ct)=>
+            {
+                const int limit=8*1024*1024;
+                if(response.Content.Headers.ContentLength>limit) throw TooLarge();
+                await using var stream=await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var memory=new MemoryStream();
+                var buffer=new byte[8192];
+                while(true)
+                {
+                    int read=await stream.ReadAsync(buffer,ct).ConfigureAwait(false);
+                    if(read==0) break;
+                    if(memory.Length+read>limit) throw TooLarge();
+                    memory.Write(buffer,0,read);
+                }
+                var chunks=InfluxQueryStream.Parse(memory.ToArray(),ct).Take(1001).ToArray();
+                if(chunks.Length>1000 || chunks.Any(c=>c.Partial)) throw TooLarge();
+                return (IReadOnlyList<QueryStreamChunk>)Array.AsReadOnly(chunks);
+            },token);
+
     public Task<QueryResultPage> ListTagValuesAsync(string database, string measurement, string tagKey, CancellationToken token = default) =>
         MetadataAsync(database, "SHOW TAG VALUES FROM " + QuoteIdentifier(measurement) + " WITH KEY = " +
             QuoteIdentifier(tagKey) + " LIMIT 200", token);
@@ -312,10 +392,10 @@ public sealed class InfluxHttpClient : IDisposable
 
     private async Task<T> SendAsync<T>(string path,
         Func<HttpResponseMessage, long, CancellationToken, Task<T>> parse, CancellationToken callerToken,
-        HttpContent? content = null)
+        HttpContent? content = null, TimeSpan? requestTimeout = null)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
-        budget.CancelAfter(_timeout);
+        budget.CancelAfter(requestTimeout ?? _timeout);
         using var request = new HttpRequestMessage(content is null ? HttpMethod.Get : HttpMethod.Post, new Uri(_baseUri, path));
         request.Content = content;
         request.Headers.Authorization = _authorization;
@@ -349,12 +429,12 @@ public sealed class InfluxHttpClient : IDisposable
 
     /// <summary>Execute one factory-created management command by POST, without retries.
     /// A transport failure or timeout does not establish whether the server applied the command.</summary>
-    public async Task ExecuteManagementAsync(ManagementCommand command, CancellationToken token = default)
+    public async Task<ManagementResult> ExecuteManagementAsync(ManagementCommand command, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(command);
         ValidateDatabase(command.Database);
-        if (command.ServerScoped && _database is not null)
-            throw new InvalidOperationException("Database creation/deletion requires an unrestricted profile.");
+        if (command.RequiresUnrestricted && _database is not null)
+            throw new InvalidOperationException("This management command requires an unrestricted profile.");
         token.ThrowIfCancellationRequested();
         if (_miniInflux && command.RequiresExtendedRetentionOptions)
             throw new InfluxClientException(InfluxFailure.Unsupported, "MiniInflux does not support these retention options.");
@@ -377,13 +457,39 @@ public sealed class InfluxHttpClient : IDisposable
                     throw new InfluxClientException(InfluxFailure.TargetExists, "The retention policy already exists.");
             }
         }
+        if(command.Selection is { } selection)
+        {
+            // Only typed, observed tag keys are allowed. Recheck against server at the last possible moment.
+            var keys=await ListTagKeysAsync(selection.Database,selection.Measurement,token).ConfigureAwait(false);
+            int key=Array.IndexOf(keys.Columns.ToArray(),"tagKey");
+            if(key<0 || selection.Tags.Any(t=>!Enumerable.Range(0,keys.RowCount).Any(r=>keys.GetValue(r,key).Value==t.Key)))
+                throw new InfluxClientException(InfluxFailure.TargetMissing,"A selected tag key does not exist.");
+            if((await ListSeriesPageAsync(selection,0,token).ConfigureAwait(false)).RowCount==0)
+                throw new InfluxClientException(InfluxFailure.TargetMissing,"No Series match the selected predicates.");
+        }
+        if(command.Rollup is { } rollup)
+        {
+            var policies=await ListRetentionPoliciesAsync(command.Database,token).ConfigureAwait(false);
+            int name=Array.IndexOf(policies.Columns.ToArray(),"name");
+            bool Exists(string rp)=>name>=0 && Enumerable.Range(0,policies.RowCount).Any(r=>policies.GetValue(r,name).Value==rp);
+            if(!Exists(rollup.SourcePolicy)||!Exists(rollup.TargetPolicy))
+                throw new InfluxClientException(InfluxFailure.TargetMissing,"Source or target retention policy is absent.");
+        }
+        if(command.CqOperation!=0)
+        {
+            if(!(await ListDatabasesAsync(token).ConfigureAwait(false)).Contains(command.Database,StringComparer.Ordinal))
+                throw new InfluxClientException(InfluxFailure.TargetMissing,"Database does not exist.");
+            bool exists=(await ListContinuousQueriesAsync(command.Database,token).ConfigureAwait(false)).Any(c=>c.Name==command.Target);
+            if(command.CqOperation==1 && exists) throw new InfluxClientException(InfluxFailure.TargetExists,"Continuous query already exists.");
+            if(command.CqOperation==2 && !exists) throw new InfluxClientException(InfluxFailure.TargetMissing,"Continuous query no longer exists.");
+        }
         var fields = new List<KeyValuePair<string, string>> { new("q", command.Sql) };
         if (!command.ServerScoped) fields.Add(new("db", command.Database));
         using var form = new FormUrlEncodedContent(fields);
-        await SendAsync("query", ParseMutationAsync, token, form).ConfigureAwait(false);
+        return await SendAsync("query", ParseMutationAsync, token, form, command.IsBackfill ? TimeSpan.FromMinutes(10) : null).ConfigureAwait(false);
     }
 
-    private static async Task<bool> ParseMutationAsync(HttpResponseMessage response, long _, CancellationToken token)
+    private static async Task<ManagementResult> ParseMutationAsync(HttpResponseMessage response, long _, CancellationToken token)
     {
         if (response.Content.Headers.ContentLength > MetadataLimit) throw TooLarge();
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -406,9 +512,27 @@ public sealed class InfluxHttpClient : IDisposable
                 results.GetArrayLength() != 1 || results[0].ValueKind != JsonValueKind.Object) throw Invalid();
             var result = results[0];
             CheckServerError(result);
+            if(result.TryGetProperty("partial",out var partial) && partial.ValueKind!=JsonValueKind.False) throw Invalid();
             if (result.TryGetProperty("statement_id", out var id) &&
                 (id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out int number) || number != 0)) throw Invalid();
-            return true;
+            long? written=null;
+            if(result.TryGetProperty("series",out var series) && series.ValueKind==JsonValueKind.Array)
+            {
+                foreach(var item in series.EnumerateArray())
+                {
+                    if(!item.TryGetProperty("columns",out var cols)||cols.ValueKind!=JsonValueKind.Array ||
+                       !item.TryGetProperty("values",out var rows)||rows.ValueKind!=JsonValueKind.Array) continue;
+                    int index=Array.FindIndex(cols.EnumerateArray().ToArray(),c=>c.ValueKind==JsonValueKind.String&&c.GetString()=="written");
+                    if(index<0) continue;
+                    foreach(var row in rows.EnumerateArray())
+                    {
+                        if(row.ValueKind!=JsonValueKind.Array||row.GetArrayLength()<=index||
+                           row[index].ValueKind!=JsonValueKind.Number||!row[index].TryGetInt64(out long count)||count<0) throw Invalid();
+                        try { written=checked((written??0)+count); } catch(OverflowException) { throw Invalid(); }
+                    }
+                }
+            }
+            return new(written);
         }
         catch (JsonException) { throw Invalid(); }
     }

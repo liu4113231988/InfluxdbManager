@@ -19,6 +19,8 @@ internal sealed partial class MainPage
     private void ResetManagement()
     {
         _managementMode.Value = false;
+        _advancedMode.Value = false;
+        ResetAdvanced();
         _managementDraft.Value = new();
         _pendingManagement.Value = null;
         _confirmManagementText.Value = "";
@@ -61,15 +63,19 @@ internal sealed partial class MainPage
             var command = create();
             if (command.RequiresExtendedRetentionOptions && session.Profile.MiniInflux)
                 throw new NotSupportedException("MiniInflux 不支持副本数/分片时长设置。");
-            if (command.ServerScoped && session.Profile.Database is not null)
-                throw new ArgumentException("限定库连接不能创建或删除数据库。");
+            if (command.RequiresUnrestricted && session.Profile.Database is not null)
+                throw new ArgumentException("限定库连接不能执行此服务器级管理命令。");
             if (!command.ServerScoped && command.Database != _queryDatabase.Value)
                 throw new ArgumentException("目标库已变更。");
             _pendingManagement.Value = new(session, command);
-            _status.Value = command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
+            _status.Value = command.IsBackfill ? "回填会写入目标 RP，相同时间/标签/字段可能覆盖已有值；请核对完整时间范围。" :
+                command.CqOperation==1 ? "连续查询创建后会周期性写入目标测点，相同时间/标签/字段可能覆盖已有值，请核对目标。" :
+                command.CqOperation==2 ? "删除 CQ 调度，不删除已生成的目标数据。" :
+                command.Selection is not null ? "将跨 RP 删除所有满足 AND 标签条件的 Series，请核对条件。" :
+                command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
         }
         catch (NotSupportedException) { _status.Value = "MiniInflux 不支持此副本数或分片组时长设置。"; }
-        catch (ArgumentException) { _status.Value = "参数无效，请核对名称、时长和副本数。时长示例 30d、12h、INF（永久）。"; }
+        catch (ArgumentException) { _status.Value = "参数无效，请核对目标名称、标签条件、聚合时间桶、时长和副本数。RP 时长示例 30d、12h、INF。"; }
     }
 
     private void ConfirmManagement(PendingManagement pending)
@@ -78,14 +84,14 @@ internal sealed partial class MainPage
             !ReferenceEquals(_active.Value, pending.Session)) return;
         var command = pending.Command;
         if (!command.ServerScoped && command.Database != _queryDatabase.Value) return;
-        if (command.Destructive && !string.Equals(_confirmManagementText.Value, command.Target, StringComparison.Ordinal)) return;
+        if (NeedsTypedConfirmation(command) && !string.Equals(_confirmManagementText.Value, command.Target, StringComparison.Ordinal)) return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
         InvalidateRequest();
         _mutating.Value = true; _busy.Value = true;
         var source = new CancellationTokenSource();
         _request = source;
-        _status.Value = "正在执行管理命令；不要关闭程序。";
+        _status.Value = command.IsBackfill ? "正在执行回填（最长等待 10 分钟）；请勿关闭或重复执行，超时不代表服务器未写入。" : "正在执行管理命令；不要关闭程序。";
         _ = ExecuteManagementAsync(pending, source, _generation, dispatcher);
     }
 
@@ -97,11 +103,13 @@ internal sealed partial class MainPage
         IReadOnlyList<string>? databases = null;
         IReadOnlyList<string>? measurements = null;
         QueryResultPage? policies = null;
+        IReadOnlyList<ContinuousQueryInfo>? cqs = null;
         try
         {
-            await pending.Session.Client.ExecuteManagementAsync(command, source.Token).ConfigureAwait(false);
+            var result = await pending.Session.Client.ExecuteManagementAsync(command, source.Token).ConfigureAwait(false);
             acknowledged = true;
             status = "服务器已确认命令成功。";
+            if(command.IsBackfill) status += result.Written is long count ? $" 服务器报告写入 {count} 行。" : " 服务器未返回写入行数，请查询目标核对。";
             try
             {
                 if (command.ServerScoped)
@@ -110,6 +118,7 @@ internal sealed partial class MainPage
                 {
                     policies = await pending.Session.Client.ListRetentionPoliciesAsync(command.Database, source.Token).ConfigureAwait(false);
                     measurements = await pending.Session.Client.ListMeasurementsPageAsync(command.Database, 0, source.Token).ConfigureAwait(false);
+                    if(command.CqOperation!=0) cqs=await pending.Session.Client.ListContinuousQueriesAsync(command.Database,source.Token).ConfigureAwait(false);
                 }
             }
             catch { status += " 元数据刷新失败，请手动刷新。"; }
@@ -119,9 +128,9 @@ internal sealed partial class MainPage
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.Unsupported)
         { status = "服务器未提供副本/分片组时长管理能力，未发送变更命令。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetMissing)
-        { status = "无法确认目标数据库存在，未发送变更命令。请先刷新或创建数据库。"; }
+        { status = "目标库、策略、Series 或 CQ 不存在/已变化，未发送变更命令。请刷新核对。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetExists)
-        { status = "保留策略已存在，未发送创建命令。请刷新并使用修改策略。"; }
+        { status = "目标对象已存在，未发送创建命令。请刷新核对。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.ServerError)
         { status = "服务器拒绝命令（可能不支持或参数无效），请刷新确认实际状态。"; }
         catch
@@ -146,12 +155,16 @@ internal sealed partial class MainPage
                         _queryDatabase.Value = command.Database;
                 }
                 _managementDraft.Value = new();
+                ClearAdvancedResults();
+                if(cqs is not null) _continuousQueries.Value=cqs;
                 _status.Value = status;
             });
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
     }
+
+    private static bool NeedsTypedConfirmation(ManagementCommand command) => command.Destructive || command.CqOperation==1;
 
     private Node BuildManagementPanel()
     {
@@ -178,22 +191,24 @@ internal sealed partial class MainPage
             // Full command and connection are shown in the confirmation, never just an ambiguous name.
             confirmNodes.Add(new Text("待确认：库 " + command.Database + " · 对象 " + command.Target) { Class = "section" });
             confirmNodes.Add(new Text(command.Sql) { Class = "status" });
-            if (command.Destructive)
-                confirmNodes.Add(Field("输入完整对象名确认不可逆操作", "manage-confirm-name", _confirmManagementText.Value,
+            if (NeedsTypedConfirmation(command))
+                confirmNodes.Add(Field("输入完整对象名确认变更", "manage-confirm-name", _confirmManagementText.Value,
                     v => _confirmManagementText.Value = v, enabled));
             confirmNodes.Add(new Div { Class = "row", Children = [
                 ActionButton("manage-confirm", "确认执行", () => ConfirmManagement(pending), enabled &&
-                    (!command.Destructive || _confirmManagementText.Value == command.Target), true),
+                    (!NeedsTypedConfirmation(command) || _confirmManagementText.Value == command.Target), true),
                 ActionButton("manage-cancel", "取消命令", () => { _pendingManagement.Value = null; _confirmManagementText.Value = ""; }, enabled)
             ] });
             return new Div { Class = "panel", Children = [..confirmNodes] };
         }
+        if(_advancedMode.Value) return BuildAdvancedManagementPanel();
         var nodes = new List<Node> {
             new Text("数据库与对象管理") { Class = "section" },
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
             new Text("当前库：" + (dbSelected ? db : "未选择")) { Class = "note" },
             new Div { Class = "row", Children = [
                 ActionButton("back-to-query", "返回只读查询", () => { if (!_busy.Value) ResetManagement(); }, enabled),
+                ActionButton("manage-advanced","Series / CQ / 回填", () => { if(!_busy.Value) { ClearAdvancedResults(); _advancedMode.Value=true; } },enabled),
                 ActionButton("manage-reload-dbs", "刷新数据库", () => StartQuery(QueryAction.Databases), enabled),
                 ActionButton("manage-reload-rps", "刷新保留策略", () => StartQuery(QueryAction.Retention), enabled && dbSelected),
                 ActionButton("manage-reload-measurements", "刷新测点", () => LoadMeasurementPage(0), enabled && dbSelected)

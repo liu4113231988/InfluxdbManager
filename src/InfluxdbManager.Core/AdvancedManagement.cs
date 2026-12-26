@@ -1,0 +1,91 @@
+using System.Globalization;
+
+namespace InfluxdbManager.Core;
+
+/// <summary>Literal equality only, deliberately limited to values interpreted identically by both parsers.</summary>
+public sealed record SeriesTagEquals
+{
+    public string Key { get; }
+    public string Value { get; }
+    public SeriesTagEquals(string key, string value)
+    {
+        SafeAtom(key); SafeAtom(value);
+        if (key.Equals("time",StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Time is not a tag filter.");
+        Key=key; Value=value;
+    }
+    internal static void SafeAtom(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length>256 ||
+            text.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '-' or '.' or ':' or '@')))
+            throw new ArgumentException("Ambiguous target or literal.");
+    }
+    internal string Predicate => InfluxHttpClient.QuoteIdentifier(Key) + " = '" + Value + "'";
+}
+
+public sealed class SeriesSelection
+{
+    public string Database { get; }
+    public string Measurement { get; }
+    public IReadOnlyList<SeriesTagEquals> Tags { get; }
+    public SeriesSelection(string database, string measurement, IEnumerable<SeriesTagEquals>? tags = null)
+    {
+        SeriesTagEquals.SafeAtom(database); SeriesTagEquals.SafeAtom(measurement);
+        var items=(tags ?? []).Take(9).ToArray();
+        if(items.Length>8 || items.Any(t=>t is null) || items.Select(t=>t.Key).Distinct(StringComparer.Ordinal).Count()!=items.Length)
+            throw new ArgumentException("Invalid tag predicates.");
+        Database=database; Measurement=measurement; Tags=Array.AsReadOnly(items);
+    }
+    internal string FromWhere => " FROM " + InfluxHttpClient.QuoteIdentifier(Measurement) +
+        (Tags.Count==0 ? "" : " WHERE " + string.Join(" AND ",Tags.Select(t=>t.Predicate)));
+}
+
+public enum RollupAggregate { Mean, Sum, Min, Max, Count, First, Last }
+
+/// <summary>One source, one destination, same explicitly selected database; aggregate retains all tags.</summary>
+public sealed class RollupDefinition
+{
+    public string Database { get; }
+    public string SourcePolicy { get; }
+    public string SourceMeasurement { get; }
+    public string Field { get; }
+    public string TargetPolicy { get; }
+    public string TargetMeasurement { get; }
+    public string TargetField { get; }
+    public int BucketSeconds { get; }
+    public RollupAggregate Aggregate { get; }
+    public RollupDefinition(string database,string sourcePolicy,string sourceMeasurement,string field,
+        string targetPolicy,string targetMeasurement,string targetField,int bucketSeconds,RollupAggregate aggregate)
+    {
+        foreach(var name in new[]{database,sourcePolicy,sourceMeasurement,field,targetPolicy,targetMeasurement,targetField})
+            SeriesTagEquals.SafeAtom(name);
+        if (sourcePolicy==targetPolicy && sourceMeasurement==targetMeasurement)
+            throw new ArgumentException("Source and target measurements must differ.");
+        if (bucketSeconds is <1 or >604800 || !Enum.IsDefined(aggregate))
+            throw new ArgumentException("Invalid rollup interval or aggregate.");
+        Database=database;SourcePolicy=sourcePolicy;SourceMeasurement=sourceMeasurement;Field=field;
+        TargetPolicy=targetPolicy;TargetMeasurement=targetMeasurement;TargetField=targetField;BucketSeconds=bucketSeconds;Aggregate=aggregate;
+    }
+    private string Source => Qualified(SourcePolicy,SourceMeasurement);
+    private string Target => Qualified(TargetPolicy,TargetMeasurement);
+    private string Qualified(string rp,string m) => string.Join(".",new[]{Database,rp,m}.Select(InfluxHttpClient.QuoteIdentifier));
+    private string Expr => Aggregate.ToString().ToUpperInvariant() + "(" + InfluxHttpClient.QuoteIdentifier(Field) +
+        ") AS " + InfluxHttpClient.QuoteIdentifier(TargetField);
+    private string Group => " GROUP BY time(" + BucketSeconds.ToString(CultureInfo.InvariantCulture) + "s),* fill(none)";
+    internal string Body => "SELECT "+Expr+" INTO "+Target+" FROM "+Source+Group;
+    internal string Backfill(DateTimeOffset start,DateTimeOffset end,bool preview)
+    {
+        long a=start.ToUnixTimeSeconds(),b=end.ToUnixTimeSeconds();
+        if (start.ToUnixTimeMilliseconds()%1000!=0 || end.ToUnixTimeMilliseconds()%1000!=0 ||
+            start.Ticks%TimeSpan.TicksPerSecond!=0 || end.Ticks%TimeSpan.TicksPerSecond!=0 ||
+            a<0 || b<=a || end>DateTimeOffset.UtcNow || (b-a)>31L*86400 || (b-a)/BucketSeconds>10000 ||
+            a%BucketSeconds!=0 || b%BucketSeconds!=0)
+            throw new ArgumentException("Backfill requires historical UTC bucket-aligned whole seconds, up to 31 days and 10000 buckets.");
+        var from=checked(a*1_000_000_000L).ToString(CultureInfo.InvariantCulture);
+        var to=checked(b*1_000_000_000L).ToString(CultureInfo.InvariantCulture);
+        return "SELECT "+Expr+(preview?"":" INTO "+Target)+" FROM "+Source+
+            " WHERE time >= "+from+" AND time < "+to+Group+(preview?" LIMIT 20 SLIMIT 10":"");
+    }
+}
+
+public sealed record ContinuousQueryInfo(string Database,string Name,string Query,string? Every=null,string? For=null,string? LastRun=null);
+public sealed record ManagementResult(long? Written);

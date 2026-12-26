@@ -6,6 +6,7 @@ public static class FoundationSmoke
     {
         InfluxHttpSmoke.VerifyAsync().GetAwaiter().GetResult();
         ManagementSmoke.VerifyAsync().GetAwaiter().GetResult();
+        AdvancedManagementSmoke.Verify();
         QueryStreamSmoke.VerifyAsync().GetAwaiter().GetResult();
         QueryExportSmoke.VerifyAsync().GetAwaiter().GetResult();
         ConnectionStoreSmoke.Verify();

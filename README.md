@@ -2,7 +2,7 @@
 
 基于 .NET 10 LTS 和 AwAUI 的新版 InfluxDB 1.x 桌面管理工具，目标兼容 InfluxDB 1.12.x 及 MiniInflux，首期仅支持 **Windows x64 Native AOT**。
 
-目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，包含完整磁盘分页与 CSV/JSON 流式导出，以及数据库、保留策略、测点和明确测点全部 Series 的管理面板。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
+目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，包含完整磁盘分页与 CSV/JSON 流式导出，以及数据库、保留策略、测点和明确测点全部 Series 的管理面板，以及库级/测点级 Series 分页与标签筛选删除、CQ 定义管理和历史聚合回填。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
 
 这是独立的新工程，[InfluxDBStudio](https://github.com/liu4113231988/InfluxDBStudio) 保持原样；当前不是可替换旧应用的正式版本。
 

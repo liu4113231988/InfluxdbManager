@@ -27,6 +27,23 @@ internal static class RealManagementFixture
         }
         catch (InfluxClientException ex) when (ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) { }
         Require((await admin.ReadMeasurementPreviewAsync("allowed_db","fixture_measurement")).RowCount == 1, "Denied mutation altered sentinel.");
+        try
+        {
+            await reader.ExecuteManagementAsync(ManagementCommand.DropFilteredSeries(new("allowed_db","fixture_measurement",[new("site","alpha")])));
+            throw new Exception("Reader filtered DROP allowed.");
+        }
+        catch(InfluxClientException ex) when(ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) {}
+        var deniedRollup=new RollupDefinition("allowed_db","autogen","fixture_measurement","value","autogen","denied_output","avg",60,RollupAggregate.Mean);
+        var deniedEnd=DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60*60);
+        try
+        {
+            await reader.ExecuteManagementAsync(ManagementCommand.Backfill(deniedRollup,deniedEnd.AddMinutes(-1),deniedEnd));
+            throw new Exception("Reader backfill allowed.");
+        }
+        catch(InfluxClientException ex) when(ex.Failure is InfluxFailure.HttpStatus or InfluxFailure.ServerError) {}
+        Require((await admin.ReadMeasurementPreviewAsync("allowed_db","fixture_measurement")).RowCount==1 &&
+            (await admin.ReadMeasurementPreviewAsync("allowed_db","denied_output")).RowCount==0,"Denied advanced mutation altered data.");
+
         string db = "manager_fixture_" + Guid.NewGuid().ToString("N");
         try
         {
@@ -89,6 +106,7 @@ internal static class RealManagementFixture
             await admin.ExecuteManagementAsync(ManagementCommand.DropMeasurement(db,"second"));
             Require((await admin.ReadMeasurementPreviewAsync(db,"second")).RowCount == 0 &&
                     (await admin.ReadMeasurementPreviewAsync(db,"keep")).RowCount == 1, "DROP MEASUREMENT target isolation failed.");
+            await VerifyAdvancedAsync(admin,raw,url,db,mini);
             await admin.ExecuteManagementAsync(ManagementCommand.AlterRetentionPolicy(db,"autogen","INF",1,makeDefault:true));
             await admin.ExecuteManagementAsync(ManagementCommand.DropRetentionPolicy(db,"fixture_rp"));
             Require(!Has(await admin.ListRetentionPoliciesAsync(db),"name","fixture_rp"), "DROP RP not persisted.");
@@ -97,6 +115,73 @@ internal static class RealManagementFixture
         Require(!(await admin.ListDatabasesAsync()).Contains(db) &&
             (await admin.ReadMeasurementPreviewAsync("allowed_db","fixture_measurement")).RowCount == 1, "DROP DATABASE isolation failed.");
         Console.WriteLine($"PASS: {(mini ? "MiniInflux v0.11.0" : "InfluxDB 1.12.3")} typed POST database/RP/default/measurement/series lifecycle, reader denial, exact Int64 and sentinel isolation.");
+    }
+
+    private static async Task VerifyAdvancedAsync(InfluxHttpClient admin,HttpClient raw,string url,string db,bool mini)
+    {
+        async Task Write(string data,string rp="fixture_rp")
+        {
+            using var response=await raw.PostAsync(url+"/write?db="+db+"&rp="+rp+"&precision=ns",new StringContent(data));
+            response.EnsureSuccessStatusCode();
+        }
+        await Write(string.Join("\n",Enumerable.Range(0,205).Select(i=>$"many,site=s{i:D3} value=1i")));
+        var all=new SeriesSelection(db,"many");
+        Require((await admin.ListDatabaseSeriesPageAsync(db)).RowCount==200 && (await admin.ListDatabaseSeriesPageAsync(db,200)).RowCount>=5,"Database Series pagination failed.");
+        Require((await admin.ListSeriesPageAsync(all)).RowCount==200 &&
+            (await admin.ListSeriesPageAsync(all,200)).RowCount==5,"Series paging failed.");
+        await Write("exact,site=a,zone=x value=1i\nexact,site=a,zone=y value=2i\nexact,site=b,zone=x value=3i");
+        await Write("exact,site=a,zone=x value=4i\nexact,site=b,zone=x value=5i","autogen");
+        var filter=new SeriesSelection(db,"exact",[new("site","a"),new("zone","x")]);
+        Require((await admin.ListSeriesPageAsync(filter)).RowCount==1,"Filtered Series preview mismatch.");
+        await admin.ExecuteManagementAsync(ManagementCommand.DropFilteredSeries(filter));
+        Require((await admin.ListSeriesPageAsync(filter)).RowCount==0 &&
+                (await admin.ListSeriesPageAsync(new(db,"exact"))).RowCount==2,"Filtered DROP SERIES affected wrong tags.");
+        long bucket=DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60*60-120;
+        long ns=bucket*1_000_000_000L;
+        await Write($"samples,site=a value=2i {ns+1_000_000_000}\nsamples,site=a value=4i {ns+2_000_000_000}\nsamples,site=b value=8i {ns+3_000_000_000}\nsamples,site=a value=99i {ns+60_000_000_000}");
+        var cq=new RollupDefinition(db,"fixture_rp","samples","value","autogen","cq_output","avg",60,RollupAggregate.Mean);
+        var create=ManagementCommand.CreateContinuousQuery("fixture_cq",cq,60,120);
+        await admin.ExecuteManagementAsync(create);
+        var listed=await admin.ListContinuousQueriesAsync(db);
+        Require(listed.Any(c=>c.Name=="fixture_cq"&&c.Query.Contains("cq_output")),"CQ creation/list mismatch.");
+        try { await admin.ExecuteManagementAsync(create); throw new Exception("Duplicate CQ accepted."); }
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetExists) {}
+        await admin.ExecuteManagementAsync(ManagementCommand.DropContinuousQuery(db,"fixture_cq"));
+        Require(!(await admin.ListContinuousQueriesAsync(db)).Any(c=>c.Name=="fixture_cq"),"CQ drop failed.");
+        // Real scheduler exercise: create a 1-second CQ and write a new point after setup.
+        var scheduled=new RollupDefinition(db,"fixture_rp","scheduled_source","value","autogen","scheduled_output","avg",1,RollupAggregate.Mean);
+        await admin.ExecuteManagementAsync(ManagementCommand.CreateContinuousQuery("scheduled_cq",scheduled,1,20));
+        try
+        {
+            long stamp=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()*1_000_000;
+            await Write($"scheduled_source,site=scheduled value=17i {stamp}");
+            bool saw=false;
+            for(int attempt=0;attempt<24&&!saw;attempt++)
+            {
+                await Task.Delay(1000);
+                await foreach(var part in admin.ExecuteReadOnlyAsync(db,"SELECT avg FROM \"autogen\".\"scheduled_output\""))
+                {
+                    int col=Array.IndexOf(part.Page.Columns.ToArray(),"avg");
+                    if(col>=0)for(int row=0;row<part.Page.RowCount;row++)if(part.Page.GetValue(row,col).Value=="17")saw=true;
+                }
+            }
+            Require(saw,"CQ was defined but scheduler output not observed.");
+        }
+        finally { await admin.ExecuteManagementAsync(ManagementCommand.DropContinuousQuery(db,"scheduled_cq")); }
+
+        var rollup=new RollupDefinition(db,"fixture_rp","samples","value","autogen","backfilled","avg",60,RollupAggregate.Mean);
+        var start=DateTimeOffset.FromUnixTimeSeconds(bucket);var end=start.AddMinutes(1);
+        var preview=await admin.PreviewRollupAsync(rollup,start,end);
+        Require(preview.Sum(c=>c.Page.RowCount)==2,"Backfill preview did not preserve both tag series.");
+        var result=await admin.ExecuteManagementAsync(ManagementCommand.Backfill(rollup,start,end));
+        var rows=new List<string>();
+        await foreach(var chunk in admin.ExecuteReadOnlyAsync(db,"SELECT avg FROM \"autogen\".\"backfilled\" GROUP BY site"))
+        {
+            int col=Array.IndexOf(chunk.Page.Columns.ToArray(),"avg");
+            if(col>=0) for(int r=0;r<chunk.Page.RowCount;r++) rows.Add(chunk.Page.GetValue(r,col).Value!);
+        }
+        Require(rows.OrderBy(x=>x).SequenceEqual(new[]{"3","8"}),"Backfill wrong output (includes end or lost tags): "+string.Join(",",rows));
+        Console.WriteLine("PASS: "+(mini?"MiniInflux":"InfluxDB")+" 205-Series pagination, AND-filtered cross-RP drop, CQ create/list/duplicate/scheduled execution/drop and two-series half-open backfill. Written="+result.Written);
     }
 
     private static string Value(QueryResultPage page,string col,string name)

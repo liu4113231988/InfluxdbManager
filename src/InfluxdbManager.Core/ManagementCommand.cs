@@ -5,9 +5,9 @@ namespace InfluxdbManager.Core;
 /// <summary>Only factory-generated, single, explicitly targeted InfluxQL mutations.</summary>
 public sealed class ManagementCommand
 {
-    private ManagementCommand(string database, string target, string sql, bool serverScoped, bool destructive, bool extended = false, bool createsRetention = false)
+    private ManagementCommand(string database, string target, string sql, bool serverScoped, bool destructive, bool extended = false, bool createsRetention = false, SeriesSelection? selection = null, RollupDefinition? rollup = null, int cqOperation = 0, bool backfill = false)
     {
-        Database = database; Target = target; Sql = sql; ServerScoped = serverScoped; Destructive = destructive; RequiresExtendedRetentionOptions = extended; CreatesRetentionPolicy = createsRetention;
+        Database = database; Target = target; Sql = sql; ServerScoped = serverScoped; Destructive = destructive; RequiresExtendedRetentionOptions = extended; CreatesRetentionPolicy = createsRetention; Selection=selection; Rollup=rollup; CqOperation=cqOperation; IsBackfill=backfill;
     }
     public string Database { get; }
     public string Target { get; }
@@ -16,6 +16,42 @@ public sealed class ManagementCommand
     public bool Destructive { get; }
     public bool RequiresExtendedRetentionOptions { get; }
     public bool CreatesRetentionPolicy { get; }
+    public SeriesSelection? Selection { get; }
+    public RollupDefinition? Rollup { get; }
+    public int CqOperation { get; } // 0 = none, 1 = create, 2 = drop
+    public bool IsBackfill { get; }
+    public bool RequiresUnrestricted => ServerScoped || CqOperation != 0;
+
+    public static ManagementCommand DropFilteredSeries(SeriesSelection target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if(target.Tags.Count==0) throw new ArgumentException("At least one literal tag condition is required.");
+        return new(target.Database,target.Measurement,"DROP SERIES"+target.FromWhere,false,true,selection:target);
+    }
+
+    public static ManagementCommand CreateContinuousQuery(string name,RollupDefinition rollup,int everySeconds=0,int forSeconds=0)
+    {
+        SeriesTagEquals.SafeAtom(name); ArgumentNullException.ThrowIfNull(rollup);
+        if(everySeconds<0 || forSeconds<0 || everySeconds>604800 || forSeconds>31*86400 ||
+            ((everySeconds==0)!=(forSeconds==0)) ||
+            (forSeconds>0 && (forSeconds<everySeconds || forSeconds<rollup.BucketSeconds)))
+            throw new ArgumentException("Invalid RESAMPLE cadence/window.");
+        string resample=everySeconds==0?"":" RESAMPLE EVERY "+everySeconds.ToString(CultureInfo.InvariantCulture)+"s FOR "+forSeconds.ToString(CultureInfo.InvariantCulture)+"s";
+        return new(rollup.Database,name,"CREATE CONTINUOUS QUERY "+QuoteTarget(name)+" ON "+QuoteTarget(rollup.Database)+resample+
+            " BEGIN "+rollup.Body+" END",false,false,rollup:rollup,cqOperation:1);
+    }
+
+    public static ManagementCommand DropContinuousQuery(string database,string name)
+    {
+        SeriesTagEquals.SafeAtom(database); SeriesTagEquals.SafeAtom(name);
+        return new(database,name,"DROP CONTINUOUS QUERY "+QuoteTarget(name)+" ON "+QuoteTarget(database),false,true,cqOperation:2);
+    }
+
+    public static ManagementCommand Backfill(RollupDefinition rollup,DateTimeOffset start,DateTimeOffset end)
+    {
+        ArgumentNullException.ThrowIfNull(rollup);
+        return new(rollup.Database,rollup.TargetMeasurement,rollup.Backfill(start,end,false),false,true,rollup:rollup,backfill:true);
+    }
 
     public static ManagementCommand CreateDatabase(string database) =>
         new(database, database, "CREATE DATABASE " + QuoteTarget(database), true, false);

@@ -77,3 +77,12 @@
 - 两个真实可重复隔离 fixture：官方 InfluxDB 1.12.3（SHA256 同前）、MiniInflux v0.11.0 原生 Linux x64 包（固定 SHA256，脚本 `tests/fixtures/miniinflux-0.11.0.sh`）。只使用动态 loopback 端口、全新临时数据目录、合成凭据和测试库。实际验证管理员创建/删除数据库、RP 创建/修改/设置默认/删除、缺失库创建 RP 拒绝、重复 RP 拒绝、跨 RP DROP SERIES、测点删除且其余数据完好、InfluxDB reader / MiniInflux read Token 拒绝 DDL，原有 sentinel 数据不变；两后端真实有界预览与 chunked query 保留纳秒时间戳及大于 2^53 的 Int64。此前 InfluxDB 多 Series 450 行/完整导出回归仍通过。
 - 本地 Release/核心及实际 AwAUI 控件回环验证：目标名不匹配、切库作废确认、取消无请求、执行中阻止切换、HTTP 200 statement error、正确 Bearer 头且 token 不写配置、确认后 POST 和成功刷新。Windows [CI #51920264287](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51920264287)（代码提交 `079f13e735525330a4c9162258755eb3580d77c9`）两条 job 均通过，锁定 restore、Release、Core、AwAUI managed 事件、Windows x64 Native AOT 自检通过；正式 App 日志无 IL2026/IL3050，独立 DataGrid 探针为已知 8 条上游 IL2026、无实际 IL3050。另验证 203 库名单筛选能定位前 200 项以外的库。真机 DPI/IME/菜单交互仍待验收。未发布正式版本。
 - 下一步继续 P4-02b（精确 Series 条件、分页和浏览）及 P4-04（CQ 列表/创建/删除、Backfill），再推进权限、诊断/运行查询及完整编辑器；更新 FEATURE_PARITY、MIGRATION_PLAN、PROGRESS。
+
+## 2026-12-26 · Series 条件管理、CQ 与历史聚合回填（P4-02b / P4-04a）
+
+- 管理面板新增 Series/CQ/回填入口。Series 库级（只读）和指定测点支持 LIMIT/OFFSET 每页 200，指定测点可以填写两个字面 Tag 等号 AND 条件（Core 最多 8 个）。过滤结果显示匹配项，必须预览后才允许删除；删除确认明确整个过滤条件、跨 RP、非仅当前页，需输入完整测点名。Core 再核对实际 Tag Key 和至少一项匹配，拒绝空条件、歧义字符、重复键、非标签条件和跨库/无目标命令。服务器目录实时变化，不承诺快照；复杂转义和严格单 Series 完整 key 匹配保留后续。
+- CQ：非限定连接服务端读取 SHOW CONTINUOUS QUERIES，分别解析 InfluxDB 每库 series 与 MiniInflux database 列，只显示选择库；搜索、有界列表、显示及复制服务器定义。类型化 CREATE/DROP CQ，明确同库源/目标 RP、测点、Field、输出名、时间桶、聚合和可选 RESAMPLE EVERY/FOR，保留所有 Tags；禁止同 RP 同测点回写循环，前置策略存在/数据库/CQ 重名检查。持续写入或删除调度均明确确认，不把任意 SQL 放开。限定连接不枚举跨库 CQ。
+- Backfill：复用安全聚合定义，严格 UTC 整桶半开时间窗（开始含、结束不含；历史范围 ≤31 天、≤10000 桶），只读聚合样本预览最多 10 Series × 20 行，修改目标/条件立即作废预览；显示具体 INTO 命令并完整目标名确认。写入可能覆盖目标相同时间/Tag/Field；服务端返回 written 时显示实际计数。请求最多等待 10 分钟，传输失败/超时不能推断未写入且不重试。非事务性批量写入。仅通用单 Field 聚合路径，任意旧 CQ 定义复用、多字段、偏移/时区等待补。
+- 实际隔离 InfluxDB 1.12.3 / MiniInflux v0.11.0：205 Series 分页（含库级列表）、两标签 AND 筛选预览及跨 RP DROP 验证，仅匹配 Series 删除、其他保留；两后端 reader/Token DDL 和回填拒绝、sentinel 不变。CQ 真实创建/读取/重复名拒绝、1 秒 MEAN 连续查询由服务器调度生成值 17、删除后目录不再列出。真实回填两个 Tag 分组，预览只读，目标 written=2，实际值 3/8，截止时间点的数据不进入结果。仍保留原始 450 行流式查询、磁盘缓存、导出、纳秒/Int64 和库/RP 管理的回归。未操作生产数据。
+- 本地 Release 0 warning/0 error，Core 非法条件/时间窗/重名及类型化 SQL 回归；AwAUI 实际组件回环：库级浏览禁止删除、条件变化旧预览失效、错误确认无 POST、跨库 CQ 不展示、取消 CQ 不创建、回填改目标作废预览、再次预览确认后 POST 精确目标及显示 written。Windows CI 等待核查后补记。尚未进行真实 Windows 桌面布局/剪贴板验收，未发布版本。
+- 下一步优先用户与权限管理（InfluxDB runtime user/grant 与 MiniInflux token 区分能力）、诊断/统计/运行查询及 KILL，然后继续旧配置导入、编辑器和复杂查询增强。同步维护功能对照、迁移计划与验证记录。

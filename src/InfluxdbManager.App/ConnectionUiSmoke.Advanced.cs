@@ -1,0 +1,116 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using AwAUI.Threading;
+using AwAUI.UI;
+using InfluxdbManager.Core;
+
+namespace InfluxdbManager.App;
+
+internal static partial class ConnectionUiSmoke
+{
+    internal static void VerifyAdvancedManagement()
+    {
+        string dir=Path.Combine(Path.GetTempPath(),"influx-advanced-ui-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var original=Reactive.CurrentThreadDispatcher;var dispatcher=new TestDispatcher();var root=new UIRoot(dispatcher);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var posts=new ConcurrentQueue<string>();
+        var server=ServeAdvancedAsync(listener,posts,timeout.Token);
+        try
+        {
+            root.Mount(new MainPage(new ConnectionStore(Path.Combine(dir,"connections.json"))));root.RunUntilIdle();
+            Set(root,"name","advanced fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/advanced");
+            Click(root,"open-query");Click(root,"load-databases");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
+            Click(root,"db-a");Click(root,"load-measurements");WaitFor(root,dispatcher,timeout.Token,"测点列表：1 项");
+            Click(root,"measurement-m");Click(root,"manage-objects");Click(root,"manage-advanced");
+            Click(root,"series-db");WaitFor(root,dispatcher,timeout.Token,"库级 Series（只读）：1 项");
+            Click(root,"series-drop-filtered");Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Database-wide drop enabled.");
+            Set(root,"series-key","site");Set(root,"series-value","alpha");
+            Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
+            Set(root,"series-value","beta");Click(root,"series-drop-filtered");
+            Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Changed filter retained confirmation.");
+            Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
+            Click(root,"series-drop-filtered");
+            Require(root.RootElement.TextContent.Contains("WHERE \"site\" = 'beta'"),"Filtered delete confirmation stale.");
+            Set(root,"manage-confirm-name","wrong");Click(root,"manage-confirm");
+            Require(posts.IsEmpty,"Wrong name submitted a mutation.");
+            Set(root,"manage-confirm-name","m");Click(root,"manage-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
+            Require(posts.Count==1&&posts.First().Contains("WHERE \"site\" = 'beta'"),"Wrong filtered POST.");
+
+            Click(root,"cq-load");WaitFor(root,dispatcher,timeout.Token,"连续查询：1 项");
+            Require(FindOrNull(root.RootElement,"cq-other") is null,"Cross-database CQ leaked.");
+            Click(root,"cq-my_cq");Require(root.RootElement.TextContent.Contains("stored query"),"CQ DDL not shown.");
+            Set(root,"rollup-source","m");Set(root,"rollup-field","value");Set(root,"rollup-target","rollup");
+            Set(root,"cq-name","new_cq");Click(root,"cq-create");
+            Require(root.RootElement.TextContent.Contains("CREATE CONTINUOUS QUERY \"new_cq\" ON \"a\""),"CQ confirmation not shown.");
+            Click(root,"manage-cancel");
+            Require(posts.Count==1,"Cancel wrote CQ.");
+            Set(root,"backfill-start","2023-11-14T22:14:00Z");Set(root,"backfill-end","2023-11-14T22:15:00Z");
+            Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"只读回填预览：1 行");
+            Set(root,"rollup-target","second_rollup");Click(root,"backfill-execute");
+            Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Changed target retained preview.");
+            Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"只读回填预览：1 行");
+            Click(root,"backfill-execute");
+            Require(root.RootElement.TextContent.Contains("INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill confirmation target wrong.");
+            Set(root,"manage-confirm-name","second_rollup");Click(root,"manage-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器报告写入 1 行");
+            Require(posts.Count==2&&posts.Last().Contains("INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill POST not pinned.");
+            Click(root,"advanced-back");Click(root,"back-to-query");Click(root,"close-session");
+        }
+        finally
+        {
+            timeout.Cancel();listener.Stop();root.Unmount();Reactive.CurrentThreadDispatcher=original;
+            try{server.GetAwaiter().GetResult();}catch(OperationCanceledException){}catch(SocketException) when(timeout.IsCancellationRequested){}
+            Directory.Delete(dir,true);
+        }
+    }
+
+    private static async Task ServeAdvancedAsync(TcpListener listener,ConcurrentQueue<string> posts,CancellationToken token)
+    {
+        while(!token.IsCancellationRequested)
+        {
+            using var client=await listener.AcceptTcpClientAsync(token);await using var stream=client.GetStream();
+            using var reader=new StreamReader(stream,Encoding.ASCII,leaveOpen:true);
+            string first=Uri.UnescapeDataString(await reader.ReadLineAsync(token)??"");
+            int length=0;
+            for(var line=await reader.ReadLineAsync(token);!string.IsNullOrEmpty(line);line=await reader.ReadLineAsync(token))
+                if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))length=int.Parse(line.Split(':')[1]);
+            string response;
+            if(first=="POST /advanced/query HTTP/1.1")
+            {
+                var chars=new char[length];int at=0;
+                while(at<length){int n=await reader.ReadAsync(chars.AsMemory(at),token);if(n==0)throw new EndOfStreamException();at+=n;}
+                var body=Uri.UnescapeDataString(new string(chars).Replace("+"," "));
+                Require(body.EndsWith("&db=a"),"Wrong mutation database.");
+                posts.Enqueue(body);
+                response=body.StartsWith("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'beta'") ?
+                    """{"results":[{"statement_id":0}]}""" :
+                    body.StartsWith("q=SELECT MEAN(\"value\") AS \"value\" INTO \"a\".\"autogen\".\"second_rollup\"") ?
+                    """{"results":[{"series":[{"name":"result","columns":["time","written"],"values":[["t",1]]}]}]}""" :
+                    throw new InvalidOperationException("Unexpected POST: "+body);
+            }
+            else
+            {
+                Require(first.StartsWith("GET /advanced/query?"),"Unexpected read path.");
+                response=first switch
+                {
+                    var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["a"]]}]}]}""",
+                    var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
+                    var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>"""{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES LIMIT 200")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'beta'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=beta"]]}]}]}""",
+                    var q when q.Contains("q=SHOW RETENTION POLICIES ON \"a\"")=>"""{"results":[{"series":[{"columns":["name","duration","replicaN","default"],"values":[["autogen","0s",1,true]]}]}]}""",
+                    var q when q.Contains("q=SHOW CONTINUOUS QUERIES")=>"""{"results":[{"series":[{"name":"a","columns":["name","query"],"values":[["my_cq","stored query"]]},{"name":"b","columns":["name","query"],"values":[["other","private"]]}]}]}""",
+                    var q when q.Contains("q=SELECT MEAN(\"value\") AS \"value\" FROM \"a\".\"autogen\".\"m\"")&&!q.Contains(" INTO ")=>"""{"results":[{"series":[{"name":"m","tags":{"site":"x"},"columns":["time","value"],"values":[["t",3]]}]}]}""",
+                    _=>throw new InvalidOperationException("Unexpected GET: "+first)
+                };
+            }
+            await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(response)}\r\nConnection: close\r\n\r\n{response}"),token);
+        }
+    }
+}
