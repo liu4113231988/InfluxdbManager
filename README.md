@@ -2,7 +2,7 @@
 
 基于 .NET 10 LTS 和 AwAUI 的新版 InfluxDB 1.x 桌面管理工具，目标兼容 InfluxDB 1.12.x 及 MiniInflux，首期仅支持 **Windows x64 Native AOT**。
 
-目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，包含完整磁盘分页与 CSV/JSON 流式导出，尚非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
+目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测点预览（最多 200 行）及单语句 InfluxQL 流式有界预览，包含完整磁盘分页与 CSV/JSON 流式导出，以及数据库、保留策略、测点和明确测点全部 Series 的管理面板。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
 
 这是独立的新工程，[InfluxDBStudio](https://github.com/liu4113231988/InfluxDBStudio) 保持原样；当前不是可替换旧应用的正式版本。
 
@@ -25,3 +25,14 @@ if ($p.ExitCode -ne 0) { throw "Native smoke test failed: $($p.ExitCode)" }
 ```
 
 CI 只验证 Windows；不自动发布正式 Release。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
+
+## 真实数据库回归（Linux 隔离测试环境，非 Linux 发布）
+
+构建 Release 后，传入已下载的官方 InfluxDB 1.12.3 Linux amd64 包及 MiniInflux v0.11.0 Linux x64 包：
+
+```bash
+bash tests/fixtures/influxdb-1.12.3.sh /path/to/influxdb-1.12.3_linux_amd64.tar.gz
+bash tests/fixtures/miniinflux-0.11.0.sh /path/to/MiniInflux-v0.11.0-linux-x64.tar.gz
+```
+
+脚本校验固定 SHA256，使用新临时目录、动态回环端口和合成凭据，禁止针对现有生产实例运行破坏性测试。MiniInflux 请明确选择兼容后端；命名 Token 仅当前会话使用。支持范围及不支持的 RP/权限选项见功能对照表。
