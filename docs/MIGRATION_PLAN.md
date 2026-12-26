@@ -36,7 +36,7 @@
 - [ ] P2-01 主窗口设计：左树、中央可关闭/切换查询标签、右/下结果和日志、可拖分割、窗口状态、状态栏；中文 UI，布局适配小屏。
   - [x] P2-01a 经典工作台：原生顶部菜单、紧凑工具栏、左侧活动连接/数据库/测点可收合分层对象、右侧上方查询编辑器/下方独立结果集、原生双向拖动分割、底部状态栏；框架实际布局/拖拽/菜单/会话回归通过，Windows 真机待复验。
   - [ ] P2-01b 独立多查询标签、日志面板、窗口布局持久化和实际 DPI/IME 验收。
-  - [x] P2-01d 经典紧凑 SVG 图标分组工具栏、选中对象关联可用性及悬停说明；旧版三类对象右键、实际软件布局与操作测试。
+  - [x] P2-01d 经典紧凑 SVG 图标分组工具栏、选中对象关联可用性及悬停说明；旧版三类对象右键、实际软件布局与操作测试，[Windows CI #51948658954](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954) 全绿。
   - [x] P2-01c 对照旧版截图：独立连接弹窗、原生 SVG 图标工具栏，左树仅活动连接，自动加载目标数据库/测点、紧凑刷新/分页，保留独立编辑器/结果。实际组件与软件渲染验证，[Windows CI #51945210516](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516) 全部通过。
 - [ ] P2-02 数据库/RP/Measurement/Tag/Field/Series 按需加载、刷新、搜索、缓存失效、虚拟化；权限有限的库不加载其他库。
   - [x] P2-02a 当前会话/选库/选测点的分层对象浏览，RP、测点分页 LIMIT/OFFSET（200/页）、Field 类型、Tag 键/值、Series 按需加载与刷新；当前列表本地筛选，选库/测点后清除从属旧数据。指定库不枚举其他库。
@@ -93,7 +93,7 @@
 - [ ] P5-04 同机 WinForms vs AwAUI AOT 性能基准：冷启动、首屏、空闲内存、10万/100万行、峰值内存、滚动、取消、导出。项目目标（以实测确认）：冷启动和空闲内存降低；UI 批次更新 p95 ≤ 50ms，滚动交互不因全部数据重新渲染；取消输入到界面反馈 ≤ 200ms；完整导出吞吐不显著退化（同环境下降不超过 10%）；完整结果内存不随总行数无界增长。任何未达标项需说明并修复/调整。
 - [ ] P5-05 Native AOT build gate：禁止新 IL3050 与自有代码 IL2026，第三方警告逐条解释并验证；检查依赖漏洞、许可证、原生动态库、Windows 10/11 x64 无 .NET 运行时机器。
 - [ ] P5-06 发布准备：win-x64 AOT ZIP/必要原生依赖、SHA256、迁移说明、已知限制、旧版回退；仅用户指示时创建版本、Tag 和 Release。暂不发布 Linux/macOS/ARM64。
-  - [x] P5-06a 候选 CI AOT ZIP、实际托管 Windows 主窗口启动/退出及 SHA256 独立验证；[上轮功能候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 非正式 Release；[新版布局候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543/artifacts/17905973249) 已通过 Windows CI 与独立 SHA256 验证，本轮更推荐 [02414ce 连接弹窗与工作台优化测试候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516/artifacts/17911321562)，已独立核验完整性。
+  - [x] P5-06a 候选 CI AOT ZIP、实际托管 Windows 主窗口启动/退出及 SHA256 独立验证；[上轮功能候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51931397540/artifacts/17905562379) 非正式 Release；[新版布局候选 artifact](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51933149543/artifacts/17905973249) 已通过 Windows CI 与独立 SHA256 验证，本轮更推荐 [02414ce 连接弹窗与工作台优化测试候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516/artifacts/17911321562)，已独立核验完整性；最新 [c7a1e93 对象右键/工具栏及删除弹窗候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954/artifacts/17912985094) 已通过两条 Windows CI 与独立校验。
   - [ ] P5-06b 实际 Windows 10/11 无运行时环境与交互验收、许可确认及正式 Release。
 
 ## 旧功能对照表（基线，未完成项不得隐藏）

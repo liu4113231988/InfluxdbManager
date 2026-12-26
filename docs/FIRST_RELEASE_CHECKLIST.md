@@ -27,4 +27,4 @@
 
 - 对照旧版实际截图的新连接（管理列表/设置）模态窗口、主机端口 SSL/完整 URL、独立 Ping/Test、原生图标工具栏与自动只读对象加载已完成；[Windows CI #51945210516](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516) 全部通过，推荐 [02414ce Windows x64 Native AOT 测试包](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51945210516/artifacts/17911321562)，内层 ZIP 7,752,226 字节，SHA256 `bcd8f5573690aedf0a64daed1b2b125e1aa4622d88403bebe78d2b3ac06ebb0a`，独立验证完整、无 PDB。非正式 Release，须继续用户桌面验收。
 
-- 三类对象原生右键、上下文工具栏和独立元数据结果已完成，新的 Windows 候选 CI 待核验；真机验证右键、悬停、限定库禁用与删除二次弹窗：不要求手工输入对象名，但仍显示对象及风险、取消/关闭不发送。
+- 三类对象原生右键、上下文工具栏和独立元数据结果已完成，[Windows CI #51948658954](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954) 全通过，[c7a1e93 新候选](https://github.com/liu4113231988/InfluxdbManager/actions/runs/51948658954/artifacts/17912985094) 内层 ZIP 7,799,631 字节，SHA256 `05dbed52a9bd0e96bc4f3922f04651054f03f2557cb151bae6fdd92001797a35`（独立校验，无 PDB，非正式 Release）；真机验证右键、悬停、限定库禁用与删除二次弹窗：不要求手工输入对象名，但仍显示对象及风险、取消/关闭不发送。
