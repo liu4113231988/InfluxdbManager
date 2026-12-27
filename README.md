@@ -27,7 +27,7 @@ $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--
 if ($p.ExitCode -ne 0) { throw "Native smoke test failed: $($p.ExitCode)" }
 ```
 
-CI 验证 Windows 原生构建、自检、实际启动/关闭、独立 GridProbe 和候选 ZIP。ZIP 仅包含 EXE、必要第三方许可及 BUILD_INFO.txt（精确提交、版本、构建类型及 Actions 地址）；README、开发文档与 [Windows 测试指南](docs/WINDOWS_TEST_GUIDE.md) 留在仓库，发布说明留在 Releases 页面；正式版请从 Releases 下载匹配的 SHA256SUMS.txt，候选包须使用本次构建的 SHA256SUMS.txt，不混用。仅明确以 Release v<版本> 提交且两个验证 job 都成功时发布对应标签及已核验 ZIP；普通推送不会发版。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
+CI 验证 Windows 原生构建、自检、实际启动/关闭、独立 GridProbe 和候选 ZIP。正式发行 ZIP 自下一版本起仅包含 InfluxdbManager.exe；适用的第三方许可作为同一 Release 的 THIRD-PARTY-NOTICES.zip 独立附件提供。CI 测试候选仍附第三方许可及 BUILD_INFO.txt（精确提交、版本、构建类型及 Actions 地址），每次 CI 从已验证候选生成并核验正式格式预览。README、开发文档与 [Windows 测试指南](docs/WINDOWS_TEST_GUIDE.md) 留在仓库，发布说明留在 Releases 页面；正式版请从 Releases 下载匹配的 SHA256SUMS.txt，候选包须使用本次构建的 SHA256SUMS.txt，不混用。仅明确以 Release v<版本> 提交且 Windows、GridProbe、发行包验证三个 job 都成功时发布对应标签及已核验 ZIP；普通推送不会发版。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
 
 ## 真实数据库回归（Linux 隔离测试环境，非 Linux 发布）
 

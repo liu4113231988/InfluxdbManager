@@ -141,10 +141,99 @@ jobs:
         run: ./artifacts/grid-probe/InfluxdbManager.GridProbe.exe
 
 
+  # Assemble and verify the same release-shaped assets on ordinary CI pushes.
+  # Only the separate publish job has permission to create a release.
+  verify-distribution:
+    needs: [windows-x64, grid-probe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+      name: ${{ steps.verify.outputs.name }}
+      notices: ${{ steps.verify.outputs.notices }}
+      package_sha: ${{ steps.verify.outputs.package_sha }}
+      notices_sha: ${{ steps.verify.outputs.notices_sha }}
+      exe_sha: ${{ steps.verify.outputs.exe_sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: InfluxdbManager-win-x64-aot-candidate
+          path: artifacts/verified-candidate
+      - name: Verify candidate and produce executable-only distribution
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib, pathlib, re, struct, subprocess, zipfile, os, xml.etree.ElementTree as ET
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          version = ET.parse('Directory.Build.props').findtext('.//Version')
+          assert version and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version), 'Invalid release version'
+          tag='v'+version
+          commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          assert commit==os.environ['GITHUB_SHA'], 'Commit mismatch'
+          subject=subprocess.check_output(['git','log','-1','--format=%s'],text=True).strip()
+          release_intent=os.environ['GITHUB_EVENT_NAME']=='push' and os.environ['GITHUB_REF']=='refs/heads/main' and subject=='Release '+tag
+          if release_intent:
+              assert (pathlib.Path('docs/releases')/(tag+'.md')).is_file(), 'Release notes missing'
+          root=pathlib.Path('artifacts/verified-candidate')
+          src=root/'InfluxdbManager-win-x64-aot-candidate.zip'
+          assert sha(src.read_bytes())==(root/'SHA256SUMS.txt').read_text(encoding='utf-8-sig').split()[0], 'Candidate hash mismatch'
+          with zipfile.ZipFile(src) as z:
+              assert z.testzip() is None, 'Invalid candidate ZIP'
+              files=[i.filename for i in z.infolist() if not i.is_dir()]
+              required={'InfluxdbManager.exe','BUILD_INFO.txt',
+                        'THIRD-PARTY/AwAUI-LICENSE.txt','THIRD-PARTY/AwAUI-Unicode-LICENSE.txt','THIRD-PARTY/InfluxDBStudio-LICENSE.txt',
+                        'THIRD-PARTY/DotNet-LICENSE.txt','THIRD-PARTY/DotNet-ThirdPartyNotices.txt','THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt','THIRD-PARTY/NOTICE.txt'}
+              assert required<=set(files) and len(files)==len(set(files)), 'Invalid candidate inventory'
+              assert all(x in {'InfluxdbManager.exe','BUILD_INFO.txt'} or x.startswith('THIRD-PARTY/') for x in files), 'Unexpected candidate files'
+              assert all(not x.lower().endswith(('.pdb','.md')) and '..' not in pathlib.PurePosixPath(x).parts and '\\' not in x for x in files), 'Unexpected candidate paths'
+              build_info=dict(line.split('=',1) for line in z.read('BUILD_INFO.txt').decode('utf-8-sig').splitlines())
+              assert build_info=={'Version':version,'Commit':commit,
+                                  'Run':f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+                                  'BuildType':'release-intent' if release_intent else 'test-candidate','Platform':'win-x64-native-aot'}, 'Packaged build identity mismatch'
+              exe=z.read('InfluxdbManager.exe')
+              pe=struct.unpack_from('<I',exe,0x3c)[0]
+              assert exe[:2]==b'MZ' and exe[pe:pe+4]==b'PE\x00\x00' and struct.unpack_from('<H',exe,pe+4)[0]==0x8664, 'Not AMD64 Windows PE'
+              licenses={x.removeprefix('THIRD-PARTY/'):z.read(x) for x in files if x.startswith('THIRD-PARTY/')}
+          out=pathlib.Path('artifacts/release');out.mkdir(parents=True,exist_ok=True)
+          name=f'InfluxdbManager-{tag}-win-x64.zip'
+          notices='THIRD-PARTY-NOTICES.zip'
+          # The application archive is exactly one file. The tested executable
+          # is unchanged; the applicable notices accompany it as a separate asset.
+          with zipfile.ZipFile(out/name,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              z.writestr('InfluxdbManager.exe',exe)
+          with zipfile.ZipFile(out/notices,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              for path,content in sorted(licenses.items()):
+                  z.writestr(path,content)
+          with zipfile.ZipFile(out/name) as z:
+              assert z.testzip() is None and z.namelist()==['InfluxdbManager.exe'] and z.read('InfluxdbManager.exe')==exe, 'Executable-only ZIP verification failed'
+          with zipfile.ZipFile(out/notices) as z:
+              assert z.testzip() is None and set(z.namelist())==set(licenses) and all(z.read(x)==data for x,data in licenses.items()), 'Notices ZIP verification failed'
+          package_sha=sha((out/name).read_bytes())
+          notices_sha=sha((out/notices).read_bytes())
+          exe_sha=sha(exe)
+          (out/'SHA256SUMS.txt').write_text(f'{package_sha}  {name}\n{notices_sha}  {notices}\n',encoding='ascii')
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
+              f.write(f'tag={tag}\nname={name}\nnotices={notices}\npackage_sha={package_sha}\nnotices_sha={notices_sha}\nexe_sha={exe_sha}\n')
+          print('Verified executable-only distribution',tag,name,package_sha,'EXE',exe_sha,'notices',notices_sha)
+          PYTHON
+      - name: Upload verified distribution preview (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfluxdbManager-win-x64-distribution-preview
+          path: artifacts/release
+          retention-days: 14
+          if-no-files-found: error
+
   # Publication is opt-in, never triggered by an ordinary main-branch push.
   publish-release:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v') }}
-    needs: [windows-x64, grid-probe]
+    needs: [verify-distribution]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -153,72 +242,52 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: InfluxdbManager-win-x64-aot-candidate
-          path: artifacts/verified-candidate
-      - name: Validate exact candidate, version and license inventory
-        id: verify
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PYTHON'
-          import hashlib, pathlib, re, struct, subprocess, zipfile, os, shutil, xml.etree.ElementTree as ET
-          version = ET.parse('Directory.Build.props').findtext('.//Version')
-          assert version and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version), 'Invalid release version'
-          tag='v'+version
-          assert subprocess.check_output(['git','log','-1','--format=%s'],text=True).strip()=='Release '+tag, 'Release marker/version mismatch'
-          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA'], 'Commit mismatch'
-          notes=pathlib.Path('docs/releases')/(tag+'.md')
-          assert notes.is_file(), 'Release notes missing'
-          root=pathlib.Path('artifacts/verified-candidate')
-          src=root/'InfluxdbManager-win-x64-aot-candidate.zip'
-          digest=hashlib.sha256(src.read_bytes()).hexdigest()
-          assert digest==(root/'SHA256SUMS.txt').read_text(encoding='utf-8-sig').split()[0], 'Candidate hash mismatch'
-          with zipfile.ZipFile(src) as z:
-              assert z.testzip() is None, 'Invalid candidate ZIP'
-              names=set(z.namelist())
-              required={'InfluxdbManager.exe','BUILD_INFO.txt',
-                        'THIRD-PARTY/AwAUI-LICENSE.txt','THIRD-PARTY/AwAUI-Unicode-LICENSE.txt','THIRD-PARTY/InfluxDBStudio-LICENSE.txt',
-                        'THIRD-PARTY/DotNet-LICENSE.txt','THIRD-PARTY/DotNet-ThirdPartyNotices.txt','THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt','THIRD-PARTY/NOTICE.txt'}
-              assert required<=names, f'Missing files: {required-names}'
-              build_info=dict(line.split('=',1) for line in z.read('BUILD_INFO.txt').decode('utf-8-sig').splitlines())
-              assert build_info=={'Version':version,'Commit':os.environ['GITHUB_SHA'],
-                                  'Run':f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
-                                  'BuildType':'release-intent','Platform':'win-x64-native-aot'}, 'Packaged build identity mismatch'
-              files={i.filename for i in z.infolist() if not i.is_dir()}
-              assert all(x in {'InfluxdbManager.exe','BUILD_INFO.txt'} or x.startswith('THIRD-PARTY/') for x in files), 'Unexpected package files'
-              assert not any(x.lower().endswith(('.pdb','.md')) for x in files), 'Unexpected debug symbols or documentation'
-              exe=z.read('InfluxdbManager.exe')
-              pe=struct.unpack_from('<I',exe,0x3c)[0]
-              assert exe[:2]==b'MZ' and exe[pe:pe+4]==b'PE\x00\x00' and struct.unpack_from('<H',exe,pe+4)[0]==0x8664, 'Not AMD64 Windows PE'
-          out=pathlib.Path('artifacts/release');out.mkdir(parents=True,exist_ok=True)
-          name=f'InfluxdbManager-{tag}-win-x64.zip'
-          shutil.copyfile(src,out/name)
-          (out/'SHA256SUMS.txt').write_text(f'{digest}  {name}\n',encoding='ascii')
-          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f:
-              f.write(f'tag={tag}\nname={name}\nnotes={notes}\n')
-          print('Verified release candidate',tag,name,digest)
-          PYTHON
+          name: InfluxdbManager-win-x64-distribution-preview
+          path: artifacts/release
       - name: Publish exact tested commit and verified assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.verify.outputs.tag }}
-          ASSET: ${{ steps.verify.outputs.name }}
-          NOTES: ${{ steps.verify.outputs.notes }}
+          TAG: ${{ needs.verify-distribution.outputs.tag }}
+          ASSET: ${{ needs.verify-distribution.outputs.name }}
+          NOTICES: ${{ needs.verify-distribution.outputs.notices }}
+          PACKAGE_SHA: ${{ needs.verify-distribution.outputs.package_sha }}
+          NOTICES_SHA: ${{ needs.verify-distribution.outputs.notices_sha }}
+          EXE_SHA: ${{ needs.verify-distribution.outputs.exe_sha }}
         run: |
           set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib, os, pathlib, subprocess, zipfile, xml.etree.ElementTree as ET
+          root=pathlib.Path('artifacts/release')
+          version=ET.parse('Directory.Build.props').findtext('.//Version')
+          tag='v'+version
+          assert tag==os.environ['TAG']
+          assert subprocess.check_output(['git','log','-1','--format=%s'],text=True).strip()=='Release '+tag, 'Release marker/version mismatch'
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==os.environ['GITHUB_SHA'], 'Commit mismatch'
+          assert (pathlib.Path('docs/releases')/(tag+'.md')).is_file(), 'Release notes missing'
+          asset=os.environ['ASSET']
+          notices=os.environ['NOTICES']
+          assert asset==f'InfluxdbManager-{tag}-win-x64.zip' and notices=='THIRD-PARTY-NOTICES.zip'
+          assert {x.name for x in root.iterdir()}=={asset,notices,'SHA256SUMS.txt'}
+          for name,expected in [(asset,os.environ['PACKAGE_SHA']),(notices,os.environ['NOTICES_SHA'])]:
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest()==expected, 'Verified asset changed'
+          assert (root/'SHA256SUMS.txt').read_text()==f"{os.environ['PACKAGE_SHA']}  {asset}\n{os.environ['NOTICES_SHA']}  {notices}\n"
+          with zipfile.ZipFile(root/asset) as z:
+              assert z.testzip() is None and z.namelist()==['InfluxdbManager.exe']
+              assert hashlib.sha256(z.read('InfluxdbManager.exe')).hexdigest()==os.environ['EXE_SHA']
+          PYTHON
           # Create an immutable, new tag only; do not overwrite a pre-existing tag or release.
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists" >&2; exit 1
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
-          gh release create "$TAG" "artifacts/release/$ASSET" artifacts/release/SHA256SUMS.txt --verify-tag --draft --title "InfluxdbManager $TAG" --notes-file "$NOTES"
+          gh release create "$TAG" "artifacts/release/$ASSET" "artifacts/release/$NOTICES" artifacts/release/SHA256SUMS.txt --verify-tag --draft --title "InfluxdbManager $TAG" --notes-file "docs/releases/$TAG.md"
           gh release view "$TAG" --json isDraft,tagName,assets > artifacts/release/receipt.json
           python3 - <<'PYTHON'
           import json,os,pathlib
           receipt=json.loads(pathlib.Path('artifacts/release/receipt.json').read_text())
-          expected={os.environ['ASSET'], 'SHA256SUMS.txt'}
+          expected={os.environ['ASSET'],os.environ['NOTICES'],'SHA256SUMS.txt'}
           assert receipt['isDraft'] and receipt['tagName']==os.environ['TAG']
           assert {a['name'] for a in receipt['assets']}==expected
           for a in receipt['assets']:

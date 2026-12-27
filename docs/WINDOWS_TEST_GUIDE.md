@@ -1,8 +1,8 @@
 # Windows x64 实机验收
 
-- **正式版**：从 [GitHub Releases](https://github.com/liu4113231988/InfluxdbManager/releases) 下载目标版本 Windows x64 ZIP 及同一发行页的 SHA256SUMS.txt。
+- **正式版**：从 [GitHub Releases](https://github.com/liu4113231988/InfluxdbManager/releases) 下载目标版本 Windows x64 ZIP 及同一发行页的 SHA256SUMS.txt。自后续版本起程序 ZIP 仅包含 EXE，THIRD-PARTY-NOTICES.zip 为独立的随附许可文件，不需要解压到程序目录才能运行。
 - **测试候选**：使用本次交付的 ZIP 或对应 Actions artifact 内层 ZIP，以及该次构建的 SHA256SUMS.txt；不要从正式发行页下载旧包来验证候选功能。
-- 使用 PowerShell `Get-FileHash -Algorithm SHA256 <ZIP路径>` 与相应校验文件比对，解压后查看 BUILD_INFO.txt（版本、精确提交、Actions 地址和构建类型；旧发行包可能没有该文件）。正式发行资格以 Releases 页面为准，不以候选文件名或版本号判断。
+- 使用 PowerShell `Get-FileHash -Algorithm SHA256 <ZIP路径>` 与相应校验文件比对，测试候选解压后查看 BUILD_INFO.txt（版本、精确提交、Actions 地址和构建类型）；后续正式版不包含该文件，通过 GitHub Release 标签和对应 Actions 核对版本及提交。正式发行资格以 Releases 页面为准，不以候选文件名或版本号判断。
 
 本指南用于用户拿到对应 ZIP 后在真实 Windows 环境验收。只测试该构建已包含的功能。请在独立测试库和临时连接中验证，勿对生产库做写入或删除测试。建议顺序如下；发现异常时反馈步骤、实际结果、期望结果以及截图，不提供密码或 Token。
 
