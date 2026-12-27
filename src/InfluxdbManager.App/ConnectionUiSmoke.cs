@@ -84,8 +84,7 @@ internal static partial class ConnectionUiSmoke
                 Click(root, "preview-query");
                 WaitFor(root, dispatcher, timeout.Token, "读取完成：30 行 / 7 列");
                 Require(Find(root.RootElement, "result-0-1").TextContent.Contains("9223372036854775807"), "Query lost Int64.");
-                Click(root, "next-rows");
-                Click(root, "next-cols");
+                Set(root,"result-row-jump","26");Click(root,"result-row-go");
                 Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "Grid paging lost values.");
                 Click(root, "result-25-6");
                 Require(root.RootElement.TextContent.Contains("第 26 行"), "Cell selection missing.");

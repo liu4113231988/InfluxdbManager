@@ -71,7 +71,7 @@ internal sealed partial class MainPage
     {
         var s=_active.Value;return ReferenceEquals(s?.SortPage,page)&&s?.SortColumn==column?(s.SortDescending?" ▼":" ▲"):"";
     }
-    private string ResultColumnStyle(QueryResultPage page,int column)
+    private int ResultColumnWidth(QueryResultPage page,int column)
     {
         static int Estimate(string text)
         {
@@ -84,7 +84,7 @@ internal sealed partial class MainPage
         for(int r=0;r<Math.Min(page.RowCount,24);r++)
             pixels=Math.Max(pixels,Estimate(DisplayResultCell(page,r,column)));
         if(page.Columns[column].Equals("time",StringComparison.OrdinalIgnoreCase))pixels=Math.Max(pixels,256);
-        return "width:"+Math.Clamp(pixels,95,420).ToString(System.Globalization.CultureInfo.InvariantCulture)+"px;";
+        return Math.Clamp(pixels,95,420);
     }
     private Node BuildResultTools(QueryResultPage? page,bool busy)
     {

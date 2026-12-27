@@ -25,7 +25,7 @@ internal sealed partial class MainPage
         return _active.Value is{} s?new(s):null;
     }
     private void SelectTreeTarget(ObjectTarget t)=>_treeSelection.Value=t;
-    private void CloseMetadataView(){ResetFullDirectory();_rpQueryTarget=null;_metadataView.Value=null;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;}
+    private void CloseMetadataView(){bool restore=_metadataView.Value is not null;ResetFullDirectory();_rpQueryTarget=null;_metadataView.Value=null;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;if(restore)SyncResultScroll();}
 
     // Opening the menu selects only the displayed node. It does not activate a connection,
     // switch a database, replace a query, fetch anything, or prepare any mutation.

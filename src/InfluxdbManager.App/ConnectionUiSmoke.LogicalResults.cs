@@ -85,11 +85,10 @@ internal static partial class ConnectionUiSmoke
                 Find(root.RootElement,"result-set-label").TextContent.Contains("INDEX"),"Transport chunks were exposed as multiple result sets.");
             Set(root,"disk-jump","500");ClickFrame("disk-go");WaitLayout("第 500 / 500 页");
             WaitRow(99801);
-            ClickFrame("prev-rows");WaitLayout("第 499 / 500 页");
-            WaitRow(99776);
-            ClickFrame("next-rows");WaitLayout("第 500 / 500 页");
-            for(int i=0;i<7;i++)ClickFrame("next-rows");
-            WaitRow(100000);
+            Set(root,"disk-jump","499");ClickFrame("disk-go");WaitLayout("第 499 / 500 页");
+            WaitRow(99601);
+            Set(root,"disk-jump","500");ClickFrame("disk-go");WaitLayout("第 500 / 500 页");
+            Set(root,"result-row-jump","100000");ClickFrame("result-row-go");WaitRow(100000);
             ClickFrame("page-size-100");Require(Find(root.RootElement,"logical-page-number").TextContent.Contains("1,000"),"Page size 100 ineffective.");
             Set(root,"disk-jump","1000");ClickFrame("disk-go");WaitLayout("第 1,000 / 1,000 页");
             WaitRow(99901);

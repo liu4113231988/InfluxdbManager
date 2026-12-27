@@ -133,6 +133,9 @@ internal static partial class ConnectionUiSmoke
                 "SHOW FIELD KEYS FROM \"m\" LIMIT 200"=>"""{"results":[{"series":[{"columns":["fieldKey","fieldType"],"values":[["value","integer"]]}]}]}""",
                 "SHOW TAG KEYS FROM \"m\" LIMIT 200"=>"""{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
                 "SELECT value FROM m"=>"""{"results":[{"series":[{"name":"m","columns":["time","value"],"values":[["2026-12-26T00:00:00.123456789Z",9007199254740993]]}]}]}""",
+                "SELECT * FROM m LIMIT 100"=>"{\"results\":[{\"series\":[{\"name\":\"wide\",\"columns\":["+
+                    string.Join(",",Enumerable.Range(0,256).Select(c=>$"\"field{c}\""))+"],\"values\":["+
+                    string.Join(",",Enumerable.Range(0,100).Select(r=>"["+string.Join(",",Enumerable.Range(0,256).Select(c=>r*1000+c))+"]"))+"]}]}]}",
                 "SELECT count(value) FROM m"=>"""{"results":[{"series":[{"name":"m","columns":["time","count"],"values":[["2026-12-26T00:00:00.123456789Z",1]]}]}]}""",
                 _=>throw new InvalidOperationException("Unexpected editor query: "+sql)
             };

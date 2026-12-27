@@ -190,6 +190,39 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Connection list did not open over workspace.");
             ClickLayout("manager-close");
             Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&FindOrNull(root.RootElement,"result-0-1") is not null,"Closing manager lost workspace.");
+            Require(FindOrNull(root.RootElement,"result-horizontal-scrollbar-thumb") is null,"Unneeded horizontal scrollbar visible for narrow result.");
+            // Wide result: actual horizontal thumb hit path, not a column page.
+            window.Resize(new Size(1280,800),1);Frame();
+            Set(root,"sql-editor","SELECT * FROM m LIMIT 100");ClickLayout("run-sql");WaitLayout("查询完成：1 个结果集 / 100 行");
+            var wideGrid=Find(root.RootElement,"result-grid");
+            var wideScroll=wideGrid.ScrollController??throw new Exception("Result scroll missing.");
+            Require(wideScroll.MaxOffset.X>20000,"Wide result extent missing: "+wideScroll.MaxOffset.X);
+            Require(new[]{"prev-rows","next-rows","prev-cols","next-cols"}.All(id=>FindOrNull(root.RootElement,id) is null),"Obsolete row/column controls still present.");
+            var rail=Find(root.RootElement,"result-horizontal-scrollbar");
+            var track=rail.GetBoundingClientRect();var thumb=Bounds("result-horizontal-scrollbar-thumb");
+            Require(track.Height>=10&&thumb.Width>0,"Horizontal scrollbar not visible.");
+            Point start=new(thumb.X+thumb.Width/2,thumb.Y+thumb.Height/2),end=new(track.Right-1,start.Y);
+            RawPointerEvent H(RawPointerEventType type,Point position,PointerButtons button,PointerButtons buttons)=>
+                new(type,PointerType.Mouse,1,position,button,buttons,KeyModifiers.None,TimeSpan.Zero,0,0,0,true);
+            root.Input.DispatchPointer(H(RawPointerEventType.Down,start,PointerButtons.Left,PointerButtons.Left),rail);Frame();
+            root.Input.DispatchPointer(H(RawPointerEventType.Move,end,PointerButtons.None,PointerButtons.Left),rail);Frame();
+            root.Input.DispatchPointer(H(RawPointerEventType.Up,end,PointerButtons.Left,PointerButtons.None),rail);Frame();
+            Require(wideScroll.OffsetX>=wideScroll.MaxOffset.X-2&&Find(root.RootElement,"result-0-255").TextContent=="255","Horizontal drag cannot reach final column: offset="+wideScroll.OffsetX+" max="+wideScroll.MaxOffset.X+" cell="+FindOrNull(root.RootElement,"result-0-255")?.TextContent+" track="+track+" thumb="+thumb);
+            Require(Walk(wideGrid).Count(e=>e.Classes.Contains("grid-cell"))<800,"Horizontal virtualization rendered too many cells.");
+            var lastHeader=Bounds("result-sort-255");var lastCell=Bounds("result-0-255");
+            Require(Math.Abs(lastHeader.X-lastCell.X)<2,"Horizontal header/data alignment failed.");
+            ClickLayout("result-0-255");Require(root.RootElement.TextContent.Contains("field255：255"),"Wrong final-column cell.");
+            var verticalRail=Find(root.RootElement,"result-vertical-scrollbar");var vTrack=verticalRail.GetBoundingClientRect();var vThumb=Bounds("result-vertical-scrollbar-thumb");
+            var vStart=new Point(vThumb.X+vThumb.Width/2,vThumb.Y+vThumb.Height/2);var vEnd=new Point(vStart.X,vTrack.Bottom-1);
+            root.Input.DispatchPointer(H(RawPointerEventType.Down,vStart,PointerButtons.Left,PointerButtons.Left),verticalRail);Frame();
+            root.Input.DispatchPointer(H(RawPointerEventType.Move,vEnd,PointerButtons.None,PointerButtons.Left),verticalRail);Frame();
+            root.Input.DispatchPointer(H(RawPointerEventType.Up,vEnd,PointerButtons.Left,PointerButtons.None),verticalRail);Frame();
+            Require(Find(root.RootElement,"result-99-255").TextContent=="99255","Diagonal scroll lost last cell.");
+            var beforeHeight=Bounds("result-pane").Height;Drag("query-splitter",0,-350);
+            Require(Bounds("result-pane").Height>beforeHeight+75&&Bounds("sql-editor").Height>=47,"Editor minimum/splitter still prevents expanding results.");
+            Require(!root.RootElement.TextContent.Contains("Native AOT · 只读查询"),"Redundant status note still present.");
+            Console.WriteLine($"WIDE_GRID extent={wideScroll.MaxOffset.X:F0}, last column and row reached, result height={Bounds("result-pane").Height:F0}.");
+
         }
         finally
         {

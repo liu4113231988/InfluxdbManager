@@ -8,8 +8,15 @@ internal sealed partial class MainPage
     // The entire *logical* page owns the scroll extent. Only the viewport-sized
     // range is realized; raw pages retain exact identity for copy/selection/export.
     private const int ResultRowHeight=28;
-    private readonly ScrollController _resultScroll=new(){ScrollAnchoring=false};
+    private readonly ScrollController _resultScroll=new(){ScrollAnchoring=false,ScrollbarWidth=ScrollbarWidth.None};
     private bool _syncingScroll,_scrollReading;
+    private readonly State<float> _resultViewportWidth=new(0);
+    private void ObserveResultViewport(UIRoot root)
+    {
+        if(_result.Value is null||_metadataView.Value is not null)return;
+        float width=_resultScroll.ViewportSize.Width;
+        if(width>0&&Math.Abs(_resultViewportWidth.Value-width)>0.5f)_resultViewportWidth.Value=width;
+    }
     private long _scrollSyncVersion;
     private long? _pendingScrollRow;
     private int RenderWindow=>Math.Clamp((int)Math.Ceiling(_resultScroll.ViewportSize.Height/ResultRowHeight)+3,RowWindow,128);
@@ -80,10 +87,42 @@ internal sealed partial class MainPage
         return pages;
     }
 
+    // Stable column widths sampled once per result group/time mode; retain the
+    // full horizontal extent with spacers while realizing only visible columns.
+    private sealed record ResultColumnLayout(object Identity,ResultTimeMode Mode,int[] Starts);
+    private (int Start,int End,ResultColumnLayout Layout) VisibleResultColumns(QueryResultPage page)
+    {
+        object identity=(object?)CurrentResultGroup??page;
+        var tab=_active.Value!.Tab;var mode=tab.TimeMode??_settings.Value.TimeMode;
+        var layout=tab.ColumnLayout;
+        if(layout is null||!ReferenceEquals(layout.Identity,identity)||layout.Mode!=mode)
+        {
+            var starts=new int[page.Columns.Count+1];
+            for(int c=0;c<page.Columns.Count;c++)starts[c+1]=starts[c]+ResultColumnWidth(page,c);
+            tab.ColumnLayout=layout=new(identity,mode,starts);
+        }
+        int first=0,end=page.Columns.Count;
+        double width=_resultViewportWidth.Value;
+        if(width<=0&&page.Columns.Count>16)width=1280;
+        if(width>0)
+        {
+            double left=Math.Max(0,_columnOffset.Value-64),right=_columnOffset.Value+width+200;
+            while(first<end&&layout.Starts[first+1]<left)first++;
+            first=Math.Max(0,first-1);
+            end=first;
+            while(end<page.Columns.Count&&layout.Starts[end]<right)end++;
+            end=Math.Min(page.Columns.Count,Math.Max(first+1,end));
+        }
+        return(first,end,layout);
+    }
+    private static void AddColumnSpacer(List<Node> row,int width)
+    {
+        if(width>0)row.Add(new Div{AriaHidden=true,Style=$"width:{width}px;min-width:{width}px;flex-shrink:0;"});
+    }
     private void SyncResultScroll()
     {
         if(Root is not {} root||_result.Value is null)return;
-        long version=++_scrollSyncVersion;long start=DisplayedRowStart;long pageStart=LogicalPageStart;
+        long version=++_scrollSyncVersion;long start=DisplayedRowStart;long pageStart=LogicalPageStart;double x=_columnOffset.Value;
         _syncingScroll=true;
         root.RequestAfterLayout(()=>
         {
@@ -91,7 +130,7 @@ internal sealed partial class MainPage
             try
             {
                 if(_result.Value is not null&&start==DisplayedRowStart&&pageStart==LogicalPageStart&&_resultScroll.ViewportSize.Height>0)
-                    _resultScroll.JumpTo(_resultScroll.OffsetX,(start-pageStart)*ResultRowHeight);
+                    {_resultScroll.JumpTo(x,(start-pageStart)*ResultRowHeight);_columnOffset.Value=_resultScroll.OffsetX;}
             }
             finally{_syncingScroll=false;}
             if(!_busy.Value&&_resultScroll.ViewportSize.Height>0&&_resultScroll.MaxOffset.Y>0)
@@ -101,8 +140,9 @@ internal sealed partial class MainPage
 
     private void OnResultScroll(ScrollEvent e)
     {
-        if(!ReferenceEquals(e.Controller,_resultScroll)||Math.Abs(e.Delta.Y)<0.5)return;
-        HandleResultScroll(e.Offset.Y);
+        if(!ReferenceEquals(e.Controller,_resultScroll)||_syncingScroll||_metadataView.Value is not null)return;
+        if(Math.Abs(_columnOffset.Value-e.Offset.X)>0.25)_columnOffset.Value=e.Offset.X;
+        if(Math.Abs(e.Delta.Y)>=0.5)HandleResultScroll(e.Offset.Y);
     }
     private void HandleResultScroll(double y)
     {
