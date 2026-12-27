@@ -234,6 +234,16 @@ public sealed partial class InfluxHttpClient : IDisposable
         string query=rollup.Backfill(start,end,true);
         var chunks=await ReadMetadataChunksAsync(rollup.Database,query,token).ConfigureAwait(false);
         if(chunks.Count>20 || chunks.Sum(c=>c.Page.RowCount)>200) throw TooLarge();
+        if(chunks.Any(c=>c.Partial))throw Invalid();
+        // Some parsers may omit projections. Refuse a preview if the observed
+        // non-empty result does not contain every requested output exactly once.
+        foreach(var chunk in chunks.Where(c=>c.Page.RowCount>0))
+        {
+            var columns=chunk.Page.Columns;
+            if(columns.Count!=rollup.Fields.Count+1||columns.Count(c=>c=="time")!=1||
+                rollup.Fields.Any(f=>columns.Count(c=>c==f.TargetField)!=1))
+                throw new InfluxClientException(InfluxFailure.Unsupported,"Rollup preview did not expose all requested fields.");
+        }
         return chunks;
     }
 

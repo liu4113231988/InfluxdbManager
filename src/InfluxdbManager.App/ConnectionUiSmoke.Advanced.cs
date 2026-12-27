@@ -41,24 +41,39 @@ internal static partial class ConnectionUiSmoke
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
             Require(posts.Count==1&&posts.First().Contains("WHERE \"site\" = 'beta'"),"Wrong filtered POST.");
 
-            Click(root,"cq-load");WaitFor(root,dispatcher,timeout.Token,"连续查询：1 项");
+            Click(root,"cq-load");WaitFor(root,dispatcher,timeout.Token,"连续查询：2 项");
             Require(FindOrNull(root.RootElement,"cq-other") is null,"Cross-database CQ leaked.");
-            Click(root,"cq-my_cq");Require(root.RootElement.TextContent.Contains("stored query"),"CQ DDL not shown.");
+            Click(root,"cq-my_cq");Require(root.RootElement.TextContent.Contains("stored query")&&Find(root.RootElement,"cq-use-backfill").IsDisabled,"Unsupported CQ definition should be visible but not reusable.");
             Set(root,"rollup-source","m");Set(root,"rollup-field","value");Set(root,"rollup-target","rollup");
+            Click(root,"rollup-field-add");Set(root,"rollup-extra-field-0","quality");Set(root,"rollup-extra-output-0","value");
             Set(root,"cq-name","new_cq");Click(root,"cq-create");
-            Require(root.RootElement.TextContent.Contains("CREATE CONTINUOUS QUERY \"new_cq\" ON \"a\""),"CQ confirmation not shown.");
+            Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Duplicate output alias accepted.");
+            Set(root,"rollup-extra-output-0","total");
+            var trigger=Walk(Find(root.RootElement,"rollup-aggregate-0")).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
+            root.Input.Click(trigger);root.RunUntilIdle();Click(root,"rollup-extra-agg-0-Sum");
+            Click(root,"cq-create");
+            Require(root.RootElement.TextContent.Contains("CREATE CONTINUOUS QUERY \"new_cq\" ON \"a\"")&&
+                root.RootElement.TextContent.Contains("SUM(\"quality\") AS \"total\""),"Multi-field CQ confirmation not shown.");
             Click(root,"manage-cancel");
             Require(posts.Count==1,"Cancel wrote CQ.");
             Set(root,"backfill-start","2023-11-14T22:14:00Z");Set(root,"backfill-end","2023-11-14T22:15:00Z");
+            Click(root,"cq-reusable_cq");Click(root,"cq-use-backfill");
+            string Value(string id)=>((InputElement)Find(root.RootElement,id)).Value;
+            Require(Value("rollup-source")=="m"&&Value("rollup-extra-field-0")=="quality"&&Value("rollup-extra-output-0")=="total"&&
+                Value("backfill-start")==""&&Value("backfill-end")==""&&posts.Count==1,"CQ reuse lost typed fields, retained old dates, or wrote data.");
+            Set(root,"backfill-start","2023-11-14T22:14:00Z");Set(root,"backfill-end","2023-11-14T22:15:00Z");
+            Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"当前后端不支持该操作");
+            Require(Find(root.RootElement,"backfill-execute").IsDisabled&&posts.Count==1,"Missing preview projection enabled write.");
             Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"只读回填预览：1 行");
-            Set(root,"rollup-target","second_rollup");Click(root,"backfill-execute");
-            Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Changed target retained preview.");
+            Set(root,"rollup-extra-output-0","quality_total");Click(root,"backfill-execute");
+            Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Changed aggregate retained preview.");
+            Set(root,"rollup-extra-output-0","total");Set(root,"rollup-target","second_rollup");
             Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"只读回填预览：1 行");
             Click(root,"backfill-execute");
-            Require(root.RootElement.TextContent.Contains("INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill confirmation target wrong.");
+            Require(root.RootElement.TextContent.Contains("INTO \"a\".\"autogen\".\"second_rollup\"")&&root.RootElement.TextContent.Contains("SUM(\"quality\") AS \"total\""),"Backfill confirmation target or field wrong.");
             Set(root,"manage-confirm-name","second_rollup");Click(root,"manage-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器报告写入 1 行");
-            Require(posts.Count==2&&posts.Last().Contains("INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill POST not pinned.");
+            Require(posts.Count==2&&posts.Last().Contains("SUM(\"quality\") AS \"total\" INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill POST not pinned.");
             Click(root,"advanced-back");Click(root,"back-to-query");Click(root,"close-session");
         }
         finally
@@ -71,6 +86,7 @@ internal static partial class ConnectionUiSmoke
 
     private static async Task ServeAdvancedAsync(TcpListener listener,ConcurrentQueue<string> posts,CancellationToken token)
     {
+        int previews=0;
         while(!token.IsCancellationRequested)
         {
             using var client=await listener.AcceptTcpClientAsync(token);await using var stream=client.GetStream();
@@ -89,7 +105,7 @@ internal static partial class ConnectionUiSmoke
                 posts.Enqueue(body);
                 response=body.StartsWith("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'beta'") ?
                     """{"results":[{"statement_id":0}]}""" :
-                    body.StartsWith("q=SELECT MEAN(\"value\") AS \"value\" INTO \"a\".\"autogen\".\"second_rollup\"") ?
+                    body.StartsWith("q=SELECT MEAN(\"value\") AS \"value\", SUM(\"quality\") AS \"total\" INTO \"a\".\"autogen\".\"second_rollup\"") ?
                     """{"results":[{"series":[{"name":"result","columns":["time","written"],"values":[["t",1]]}]}]}""" :
                     throw new InvalidOperationException("Unexpected POST: "+body);
             }
@@ -105,8 +121,8 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'beta'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=beta"]]}]}]}""",
                     var q when q.Contains("q=SHOW RETENTION POLICIES ON \"a\"")=>"""{"results":[{"series":[{"columns":["name","duration","replicaN","default"],"values":[["autogen","0s",1,true]]}]}]}""",
-                    var q when q.Contains("q=SHOW CONTINUOUS QUERIES")=>"""{"results":[{"series":[{"name":"a","columns":["name","query"],"values":[["my_cq","stored query"]]},{"name":"b","columns":["name","query"],"values":[["other","private"]]}]}]}""",
-                    var q when q.Contains("q=SELECT MEAN(\"value\") AS \"value\" FROM \"a\".\"autogen\".\"m\"")&&!q.Contains(" INTO ")=>"""{"results":[{"series":[{"name":"m","tags":{"site":"x"},"columns":["time","value"],"values":[["t",3]]}]}]}""",
+                    var q when q.Contains("q=SHOW CONTINUOUS QUERIES")=>"""{"results":[{"series":[{"name":"a","columns":["name","query"],"values":[["my_cq","stored query"],["reusable_cq","CREATE CONTINUOUS QUERY reusable_cq ON a BEGIN SELECT mean(value) AS value, sum(quality) AS total INTO a.autogen.rollup FROM a.autogen.m GROUP BY time(1m), * fill(none) END"]]},{"name":"b","columns":["name","query"],"values":[["other","private"]]}]}]}""",
+                    var q when q.Contains("q=SELECT MEAN(\"value\") AS \"value\", SUM(\"quality\") AS \"total\" FROM \"a\".\"autogen\".\"m\"")&&!q.Contains(" INTO ")=>++previews==1?"""{"results":[{"series":[{"name":"m","tags":{"site":"x"},"columns":["time","value"],"values":[["t",3]]}]}]}""":"""{"results":[{"series":[{"name":"m","tags":{"site":"x"},"columns":["time","value","total"],"values":[["t",3,30]]}]}]}""",
                     _=>throw new InvalidOperationException("Unexpected GET: "+first)
                 };
             }

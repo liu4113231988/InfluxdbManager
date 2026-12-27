@@ -41,35 +41,59 @@ public sealed class SeriesSelection
 
 public enum RollupAggregate { Mean, Sum, Min, Max, Count, First, Last }
 
-/// <summary>One source, one destination, same explicitly selected database; aggregate retains all tags.</summary>
+/// <summary>A single typed aggregate expression. Never accepts raw SQL.</summary>
+public sealed record RollupField
+{
+    public string Field { get; }
+    public string TargetField { get; }
+    public RollupAggregate Aggregate { get; }
+    public RollupField(string field,string targetField,RollupAggregate aggregate)
+    {
+        SeriesTagEquals.SafeAtom(field);SeriesTagEquals.SafeAtom(targetField);
+        if(field.Equals("time",StringComparison.OrdinalIgnoreCase)||targetField.Equals("time",StringComparison.OrdinalIgnoreCase)||!Enum.IsDefined(aggregate))
+            throw new ArgumentException("Invalid rollup field or aggregate.");
+        Field=field;TargetField=targetField;Aggregate=aggregate;
+    }
+    internal string Expr => Aggregate.ToString().ToUpperInvariant()+"("+InfluxHttpClient.QuoteIdentifier(Field)+") AS "+InfluxHttpClient.QuoteIdentifier(TargetField);
+}
+
+/// <summary>One source, one destination, same explicitly selected database; aggregates retain all tags.</summary>
 public sealed class RollupDefinition
 {
+    public const int MaxFields=8;
     public string Database { get; }
     public string SourcePolicy { get; }
     public string SourceMeasurement { get; }
-    public string Field { get; }
+    public string Field => Fields[0].Field;
     public string TargetPolicy { get; }
     public string TargetMeasurement { get; }
-    public string TargetField { get; }
+    public string TargetField => Fields[0].TargetField;
     public int BucketSeconds { get; }
-    public RollupAggregate Aggregate { get; }
+    public RollupAggregate Aggregate => Fields[0].Aggregate;
+    public IReadOnlyList<RollupField> Fields {get;}
     public RollupDefinition(string database,string sourcePolicy,string sourceMeasurement,string field,
         string targetPolicy,string targetMeasurement,string targetField,int bucketSeconds,RollupAggregate aggregate)
+        :this(database,sourcePolicy,sourceMeasurement,targetPolicy,targetMeasurement,bucketSeconds,[new(field,targetField,aggregate)]){}
+    public RollupDefinition(string database,string sourcePolicy,string sourceMeasurement,
+        string targetPolicy,string targetMeasurement,int bucketSeconds,IEnumerable<RollupField> fields)
     {
-        foreach(var name in new[]{database,sourcePolicy,sourceMeasurement,field,targetPolicy,targetMeasurement,targetField})
+        foreach(var name in new[]{database,sourcePolicy,sourceMeasurement,targetPolicy,targetMeasurement})
             SeriesTagEquals.SafeAtom(name);
         if (sourcePolicy==targetPolicy && sourceMeasurement==targetMeasurement)
             throw new ArgumentException("Source and target measurements must differ.");
-        if (bucketSeconds is <1 or >604800 || !Enum.IsDefined(aggregate))
-            throw new ArgumentException("Invalid rollup interval or aggregate.");
-        Database=database;SourcePolicy=sourcePolicy;SourceMeasurement=sourceMeasurement;Field=field;
-        TargetPolicy=targetPolicy;TargetMeasurement=targetMeasurement;TargetField=targetField;BucketSeconds=bucketSeconds;Aggregate=aggregate;
+        ArgumentNullException.ThrowIfNull(fields);
+        var items=fields.Take(MaxFields+1).ToArray();
+        if(bucketSeconds is <1 or >604800||items.Length is <1 or >MaxFields||items.Any(f=>f is null)||
+            items.Select(f=>f.TargetField).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=items.Length)
+            throw new ArgumentException("Invalid rollup interval, field count or duplicate target field.");
+        Database=database;SourcePolicy=sourcePolicy;SourceMeasurement=sourceMeasurement;
+        TargetPolicy=targetPolicy;TargetMeasurement=targetMeasurement;BucketSeconds=bucketSeconds;
+        Fields=Array.AsReadOnly(items);
     }
     private string Source => Qualified(SourcePolicy,SourceMeasurement);
     private string Target => Qualified(TargetPolicy,TargetMeasurement);
     private string Qualified(string rp,string m) => string.Join(".",new[]{Database,rp,m}.Select(InfluxHttpClient.QuoteIdentifier));
-    private string Expr => Aggregate.ToString().ToUpperInvariant() + "(" + InfluxHttpClient.QuoteIdentifier(Field) +
-        ") AS " + InfluxHttpClient.QuoteIdentifier(TargetField);
+    private string Expr => string.Join(", ",Fields.Select(f=>f.Expr));
     private string Group => " GROUP BY time(" + BucketSeconds.ToString(CultureInfo.InvariantCulture) + "s),* fill(none)";
     internal string Body => "SELECT "+Expr+" INTO "+Target+" FROM "+Source+Group;
     internal string Backfill(DateTimeOffset start,DateTimeOffset end,bool preview)

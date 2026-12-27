@@ -102,7 +102,7 @@ internal sealed partial class MainPage
                 command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
         }
         catch (NotSupportedException) { _status.Value = "MiniInflux 不支持此副本数或分片组时长设置。"; }
-        catch (ArgumentException) { _status.Value = "参数无效，请核对目标名称、标签条件、聚合时间桶、时长和副本数。RP 时长示例 30d、12h、INF。"; }
+        catch (ArgumentException) { _status.Value = "参数无效，请核对目标名称、标签条件、聚合字段与唯一别名、时间桶、时长和副本数。RP 时长示例 30d、12h、INF。"; }
     }
 
     private void ConfirmManagement(PendingManagement pending)

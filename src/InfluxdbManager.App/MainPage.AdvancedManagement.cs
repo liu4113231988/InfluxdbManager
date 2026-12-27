@@ -8,10 +8,11 @@ namespace InfluxdbManager.App;
 internal sealed partial class MainPage
 {
     private sealed record FilterDraft(string Key="",string Value="",string Key2="",string Value2="");
+    private sealed record RollupFieldDraft(string Field="",string Output="",RollupAggregate Aggregate=RollupAggregate.Mean);
     private sealed record RollupDraft(string SourceRp="autogen",string Source="",string Field="",
         string TargetRp="autogen",string Target="",string OutputField="value",string Bucket="60",
         RollupAggregate Aggregate=RollupAggregate.Mean,string Name="",string Every="",string For="",
-        string Start="",string End="");
+        string Start="",string End="",IReadOnlyList<RollupFieldDraft>? Extra=null);
     private sealed record PreparedBackfill(ManagementCommand Command,IReadOnlyList<QueryStreamChunk> Preview);
     private enum AdvancedFocus { All,Cq,Backfill }
     private readonly State<AdvancedFocus> _advancedFocus=new(AdvancedFocus.All);
@@ -60,8 +61,43 @@ internal sealed partial class MainPage
     private RollupDefinition BuildRollup()
     {
         var d=_rollupDraft.Value;
-        return new(_queryDatabase.Value,d.SourceRp,d.Source,d.Field,d.TargetRp,d.Target,d.OutputField,Positive(d.Bucket),d.Aggregate);
+        var fields=new[]{new RollupField(d.Field,d.OutputField,d.Aggregate)}.Concat((d.Extra??[]).Select(f=>new RollupField(f.Field,f.Output,f.Aggregate)));
+        return new(_queryDatabase.Value,d.SourceRp,d.Source,d.TargetRp,d.Target,Positive(d.Bucket),fields);
     }
+    private void AddRollupField()
+    {
+        if((_rollupDraft.Value.Extra?.Count??0)<RollupDefinition.MaxFields-1)
+            EditRollup(d=>d with{Extra=[..(d.Extra??[]),new RollupFieldDraft()]});
+    }
+    private void EditRollupField(int index,Func<RollupFieldDraft,RollupFieldDraft> edit)
+    {
+        EditRollup(d=>
+        {
+            var fields=(d.Extra??[]).ToArray();
+            if((uint)index>=(uint)fields.Length)return d;
+            fields[index]=edit(fields[index]);return d with{Extra=fields};
+        });
+    }
+    private void RemoveRollupField(int index)=>EditRollup(d=>d with{Extra=(d.Extra??[]).Where((_,i)=>i!=index).ToArray()});
+
+    private void UseCqForBackfill(ContinuousQueryInfo selected)
+    {
+        if(_busy.Value||_chosenCq.Value!=selected||selected.Database!=_queryDatabase.Value||
+            !StoredRollupParser.TryParse(selected,out var rollup))
+        {
+            _status.Value="此 CQ 不属于可安全转换的聚合子集，未修改表单或执行 SQL。";return;
+        }
+        var first=rollup.Fields[0];
+        // Reset the date range and all CQ-specific creation settings. Copy only
+        // the typed aggregate definition, never raw executable server text.
+        EditRollup(_=>new(rollup.SourcePolicy,rollup.SourceMeasurement,first.Field,
+            rollup.TargetPolicy,rollup.TargetMeasurement,first.TargetField,
+            rollup.BucketSeconds.ToString(CultureInfo.InvariantCulture),first.Aggregate,
+            Extra:rollup.Fields.Skip(1).Select(f=>new RollupFieldDraft(f.Field,f.TargetField,f.Aggregate)).ToArray()));
+        _advancedFocus.Value=AdvancedFocus.Backfill;
+        _status.Value="已采用所选 CQ 聚合定义；请设置历史 UTC 时间范围并重新预览。尚未写入。";
+    }
+
     private static DateTimeOffset Utc(string value)
     {
         if(!DateTimeOffset.TryParseExact(value,"yyyy-MM-dd'T'HH:mm:ss'Z'",CultureInfo.InvariantCulture,
@@ -142,7 +178,7 @@ internal sealed partial class MainPage
             });
         }
         catch(Exception ex) when(ex is ArgumentException or OverflowException)
-        {_status.Value="回填参数无效：请输入 UTC ISO 时间、对齐完整时间桶（最多 31 天/10000 桶），源与目标不能相同。";}
+        {_status.Value="回填参数无效：检查字段名称及唯一目标别名、UTC ISO 时间、完整时间桶（最多 31 天/10000 桶）和不同的源/目标。";}
     }
 
     private void BeginAdvancedLoad(Func<InfluxHttpClient,CancellationToken,Task<Action>> load)
@@ -162,7 +198,7 @@ internal sealed partial class MainPage
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.HttpStatus&&(int?)ex.StatusCode is 401 or 403)
         {publish=()=>_status.Value="认证失败或没有读取权限；未发送写入。";}
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.Unsupported)
-        {publish=()=>_status.Value="当前后端不支持该操作；未发送写入。";}
+        {publish=()=>_status.Value="当前后端不支持该操作，或预览未返回全部聚合字段；未发送写入。";}
         catch(Exception ex) when(ex is InfluxClientException or ArgumentException or InvalidOperationException or OperationCanceledException)
         {publish=()=>_status.Value="读取失败、权限不足或服务器不支持；没有执行写入。";}
         catch{publish=()=>_status.Value="读取失败；没有执行写入。";}
@@ -232,22 +268,39 @@ internal sealed partial class MainPage
             items.Add(new Text(new ResultValue(ResultValueKind.String,selected.Query).DisplayText(8192)){Class="status"});
             items.Add(ActionButton("cq-copy","复制完整 CQ 定义",()=>_=CopyCqAsync(selected),enabled));
             items.Add(new Text($"Every={selected.Every??"服务器默认"} · For={selected.For??"服务器默认"} · Last={selected.LastRun??"未提供"}"){Class="note"});
+            bool reusable=StoredRollupParser.TryParse(selected,out _);
+            items.Add(ActionButton("cq-use-backfill","按此 CQ 历史回填…",()=>UseCqForBackfill(selected),enabled&&cqAllowed&&reusable));
+            if(!reusable)items.Add(new Text("此定义不属于受支持的聚合回填子集；可复制原定义，不自动执行原 SQL。"){Class="note"});
             items.Add(ActionButton("cq-drop","删除所选 CQ",()=>PrepareManagement(()=>ManagementCommand.DropContinuousQuery(selected.Database,selected.Name)),enabled&&cqAllowed));
         }
         int rollupStart=items.Count;
         items.AddRange([
             new Text("聚合定义（CQ 与回填共用）"){Class="section"},
-            new Text("同库、明确源/目标 RP；保留全部 Tags。目标测量必须与源不同，避免循环写入。"){Class="note"},
+            new Text("同库、明确源/目标 RP，保留全部 Tags。源/目标 RP 与测量组合不能完全相同。最多 8 个聚合字段，目标 Field 名称不得重复。"){Class="note"},
             Field("源保留策略","rollup-source-rp",d.SourceRp,v=>EditRollup(x=>x with{SourceRp=v}),enabled&&dbSelected),
             Field("源测量","rollup-source",d.Source,v=>EditRollup(x=>x with{Source=v}),enabled&&dbSelected),
             ActionButton("rollup-use-measurement","采用左侧测量",()=>EditRollup(x=>x with{Source=_measurement.Value}),enabled&&measurement),
-            Field("源 Field","rollup-field",d.Field,v=>EditRollup(x=>x with{Field=v}),enabled&&dbSelected),
+            Field("源 Field 1","rollup-field",d.Field,v=>EditRollup(x=>x with{Field=v}),enabled&&dbSelected),
             Field("目标保留策略","rollup-target-rp",d.TargetRp,v=>EditRollup(x=>x with{TargetRp=v}),enabled&&dbSelected),
             Field("目标测量","rollup-target",d.Target,v=>EditRollup(x=>x with{Target=v}),enabled&&dbSelected),
-            Field("目标 Field 名称","rollup-output",d.OutputField,v=>EditRollup(x=>x with{OutputField=v}),enabled&&dbSelected),
+            Field("目标 Field 1","rollup-output",d.OutputField,v=>EditRollup(x=>x with{OutputField=v}),enabled&&dbSelected),
             Field("聚合时间桶（秒）","rollup-bucket",d.Bucket,v=>EditRollup(x=>x with{Bucket=v}),enabled&&dbSelected),
             new Div{Class="row",Children=[..Enum.GetValues<RollupAggregate>().Select(a=>(Node)ActionButton("rollup-agg-"+a,a.ToString(),()=>EditRollup(x=>x with{Aggregate=a}),enabled&&dbSelected,d.Aggregate==a))]},
         ]);
+        var extra=d.Extra??[];
+        for(int i=0;i<extra.Count;i++)
+        {
+            int index=i;var field=extra[i];
+            items.Add(new Div{Class="row",Children=[
+                new Text($"聚合字段 {i+2}"){Class="section"},
+                Menu("rollup-aggregate-"+i,field.Aggregate.ToString(),enabled&&dbSelected,
+                    Enum.GetValues<RollupAggregate>().Select(a=>(Node)MenuAction($"rollup-extra-agg-{index}-{a}",a.ToString(),()=>EditRollupField(index,f=>f with{Aggregate=a}))).ToArray()),
+                ActionButton("rollup-field-remove-"+i,"移除",()=>RemoveRollupField(index),enabled&&dbSelected)
+            ]});
+            items.Add(Field("源 Field","rollup-extra-field-"+i,field.Field,v=>EditRollupField(index,f=>f with{Field=v}),enabled&&dbSelected));
+            items.Add(Field("目标 Field","rollup-extra-output-"+i,field.Output,v=>EditRollupField(index,f=>f with{Output=v}),enabled&&dbSelected));
+        }
+        items.Add(ActionButton("rollup-field-add",$"＋ 添加聚合字段（{extra.Count+1}/{RollupDefinition.MaxFields}）",AddRollupField,enabled&&dbSelected&&extra.Count<RollupDefinition.MaxFields-1));
         int cqFormStart=items.Count;
         items.AddRange([
             Field("CQ 名称","cq-name",d.Name,v=>EditRollup(x=>x with{Name=v}),enabled&&cqAllowed),

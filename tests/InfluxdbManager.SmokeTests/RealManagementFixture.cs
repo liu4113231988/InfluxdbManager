@@ -138,31 +138,37 @@ internal static class RealManagementFixture
                 (await admin.ListSeriesPageAsync(new(db,"exact"))).RowCount==2,"Filtered DROP SERIES affected wrong tags.");
         long bucket=DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60*60-120;
         long ns=bucket*1_000_000_000L;
-        await Write($"samples,site=a value=2i {ns+1_000_000_000}\nsamples,site=a value=4i {ns+2_000_000_000}\nsamples,site=b value=8i {ns+3_000_000_000}\nsamples,site=a value=99i {ns+60_000_000_000}");
-        var cq=new RollupDefinition(db,"fixture_rp","samples","value","autogen","cq_output","avg",60,RollupAggregate.Mean);
+        await Write($"samples,site=a value=2i,quality=10i {ns+1_000_000_000}\nsamples,site=a value=4i,quality=20i {ns+2_000_000_000}\nsamples,site=b value=8i,quality=7i {ns+3_000_000_000}\nsamples,site=a value=99i,quality=999i {ns+60_000_000_000}");
+        var cq=new RollupDefinition(db,"fixture_rp","samples","autogen","cq_output",60,[new("value","avg",RollupAggregate.Mean),new("quality","total",RollupAggregate.Sum),new("value","n",RollupAggregate.Count)]);
         var create=ManagementCommand.CreateContinuousQuery("fixture_cq",cq,60,120);
         await admin.ExecuteManagementAsync(create);
         var listed=await admin.ListContinuousQueriesAsync(db);
         Require(listed.Any(c=>c.Name=="fixture_cq"&&c.Query.Contains("cq_output")),"CQ creation/list mismatch.");
+        var stored=listed.Single(c=>c.Name=="fixture_cq");
+        Require(StoredRollupParser.TryParse(stored,out var fromCq)&&fromCq.Fields.SequenceEqual(cq.Fields)&&
+            fromCq.SourcePolicy==cq.SourcePolicy&&fromCq.TargetPolicy==cq.TargetPolicy&&fromCq.BucketSeconds==60&&
+            fromCq.TargetMeasurement=="cq_output","Real stored CQ parser did not preserve aggregate definition: "+stored.Query);
         try { await admin.ExecuteManagementAsync(create); throw new Exception("Duplicate CQ accepted."); }
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetExists) {}
         await admin.ExecuteManagementAsync(ManagementCommand.DropContinuousQuery(db,"fixture_cq"));
         Require(!(await admin.ListContinuousQueriesAsync(db)).Any(c=>c.Name=="fixture_cq"),"CQ drop failed.");
         // Real scheduler exercise: create a 1-second CQ and write a new point after setup.
-        var scheduled=new RollupDefinition(db,"fixture_rp","scheduled_source","value","autogen","scheduled_output","avg",1,RollupAggregate.Mean);
+        var scheduled=new RollupDefinition(db,"fixture_rp","scheduled_source","autogen","scheduled_output",1,[new("value","avg",RollupAggregate.Mean),new("quality","total",RollupAggregate.Sum)]);
         await admin.ExecuteManagementAsync(ManagementCommand.CreateContinuousQuery("scheduled_cq",scheduled,1,20));
         try
         {
             long stamp=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()*1_000_000;
-            await Write($"scheduled_source,site=scheduled value=17i {stamp}");
+            await Write($"scheduled_source,site=scheduled value=17i,quality=31i {stamp}");
             bool saw=false;
             for(int attempt=0;attempt<24&&!saw;attempt++)
             {
                 await Task.Delay(1000);
-                await foreach(var part in admin.ExecuteReadOnlyAsync(db,"SELECT avg FROM \"autogen\".\"scheduled_output\""))
+                await foreach(var part in admin.ExecuteReadOnlyAsync(db,"SELECT avg,total FROM \"autogen\".\"scheduled_output\" GROUP BY site"))
                 {
                     int col=Array.IndexOf(part.Page.Columns.ToArray(),"avg");
-                    if(col>=0)for(int row=0;row<part.Page.RowCount;row++)if(part.Page.GetValue(row,col).Value=="17")saw=true;
+                    int total=Array.IndexOf(part.Page.Columns.ToArray(),"total");
+                    if(col>=0&&total>=0&&part.Tags.Any(t=>t.Key=="site"&&t.Value=="scheduled"))
+                        for(int row=0;row<part.Page.RowCount;row++)if(part.Page.GetValue(row,col).Value=="17"&&part.Page.GetValue(row,total).Value=="31")saw=true;
                 }
             }
             Require(saw,"CQ was defined but scheduler output not observed.");
@@ -181,6 +187,29 @@ internal static class RealManagementFixture
             if(col>=0) for(int r=0;r<chunk.Page.RowCount;r++) rows.Add(chunk.Page.GetValue(r,col).Value!);
         }
         Require(rows.OrderBy(x=>x).SequenceEqual(new[]{"3","8"}),"Backfill wrong output (includes end or lost tags): "+string.Join(",",rows));
+        var reused=new RollupDefinition(db,fromCq!.SourcePolicy,fromCq.SourceMeasurement,fromCq.TargetPolicy,"backfilled_multi",fromCq.BucketSeconds,fromCq.Fields);
+        var multiplePreview=await admin.PreviewRollupAsync(reused,start,end);
+        var expected=new Dictionary<string,string[]>{{"a",["3","30","2"]},{"b",["8","7","1"]}};
+        void VerifyMulti(IEnumerable<QueryStreamChunk> chunks)
+        {
+            var observed=new HashSet<string>();
+            foreach(var part in chunks)
+            {
+                if(part.Page.RowCount==0)continue;
+                var site=part.Tags.Single(t=>t.Key=="site").Value;
+                Require(expected.TryGetValue(site,out var values)&&observed.Add(site)&&part.Page.RowCount==1,"Multi-field Series/tag/time range mismatch.");
+                var cols=new[]{"avg","total","n"}.Select(n=>Array.IndexOf(part.Page.Columns.ToArray(),n)).ToArray();
+                Require(cols.All(c=>c>=0)&&cols.Select(c=>part.Page.GetValue(0,c).Value).SequenceEqual(values!),"Multi-field aggregate values differ.");
+            }
+            Require(observed.SetEquals(expected.Keys),"Missing aggregate series.");
+        }
+        VerifyMulti(multiplePreview);
+        var multiple=await admin.ExecuteManagementAsync(ManagementCommand.Backfill(reused,start,end));
+        var actual=new List<QueryStreamChunk>();
+        await foreach(var part in admin.ExecuteReadOnlyAsync(db,"SELECT avg,total,n FROM \"autogen\".\"backfilled_multi\" GROUP BY site"))actual.Add(part);
+        VerifyMulti(actual);
+        Require(multiple.Written is null or 2,"Multi-field write count is not point count.");
+        Console.WriteLine("PASS: "+(mini?"MiniInflux":"InfluxDB")+" stored CQ round-trip, multi-field CQ scheduler, preview/actual three-field half-open backfill and two tags.");
         Console.WriteLine("PASS: "+(mini?"MiniInflux":"InfluxDB")+" 205-Series pagination, AND-filtered cross-RP drop, CQ create/list/duplicate/scheduled execution/drop and two-series half-open backfill. Written="+result.Written);
     }
 

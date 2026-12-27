@@ -40,6 +40,30 @@ internal static class AdvancedManagementSmoke
             catch(ArgumentException){}
         }
         Require(!rollup.Backfill(start,end,true).Contains(" INTO ",StringComparison.OrdinalIgnoreCase),"Preview mutates data");
+        var supplied=new List<RollupField>{new("value","avg",RollupAggregate.Mean),new("quality","total",RollupAggregate.Sum),new("value","n",RollupAggregate.Count)};
+        var multi=new RollupDefinition("db","rp","m","archive","dest",60,supplied);
+        supplied.Clear();
+        Require(multi.Fields.Count==3,"Rollup field list was mutable.");
+        string expressions="MEAN(\"value\") AS \"avg\", SUM(\"quality\") AS \"total\", COUNT(\"value\") AS \"n\"";
+        Require(multi.Backfill(start,end,false).StartsWith("SELECT "+expressions+" INTO ",StringComparison.Ordinal)&&
+            multi.Backfill(start,end,true).StartsWith("SELECT "+expressions+" FROM ",StringComparison.Ordinal),"Multi-field SQL mismatch.");
+        foreach(var invalid in new IEnumerable<RollupField>[] {[],[new("v","x",RollupAggregate.Sum),new("w","X",RollupAggregate.Max)],
+            Enumerable.Range(0,9).Select(i=>new RollupField("v","f"+i,RollupAggregate.Count))})
+        {
+            try{_ = new RollupDefinition("db","rp","m","archive","dest",60,invalid);throw new Exception("Invalid rollup field set");}catch(ArgumentException){}
+        }
+        foreach(var bad in new[]{"time","x;DROP","x\"","x, y"})
+        {try{_ = new RollupField("v",bad,RollupAggregate.Sum);throw new Exception("Invalid alias accepted");}catch(ArgumentException){}}
+        var valid=ManagementCommand.CreateContinuousQuery("cq",multi,60,120).Sql;
+        var canonical="CREATE CONTINUOUS QUERY cq ON db RESAMPLE EVERY 1m FOR 2m BEGIN SELECT mean(value) AS avg, sum(quality) AS total, count(value) AS n INTO db.archive.dest FROM db.rp.m GROUP BY time(1m), * fill(none) END";
+        foreach(var sql in new[]{valid,canonical,multi.Body,canonical[(canonical.IndexOf("BEGIN ",StringComparison.Ordinal)+6)..^4].Replace("db.archive.dest","archive.dest").Replace("db.rp.m","rp.m")})
+            Require(StoredRollupParser.TryParse(new("db","cq",sql),out var parsed)&&parsed.Backfill(start,end,false)==multi.Backfill(start,end,false),"Stored CQ did not round-trip.");
+        foreach(var sql in new[]{canonical+"; DROP DATABASE db",canonical.Replace("ON db","ON other"),canonical.Replace("db.archive.dest","other.archive.dest"),
+            canonical.Replace("GROUP BY","WHERE x=1 GROUP BY"),canonical.Replace("fill(none)","fill(0)"),canonical.Replace("AS total","AS avg"),
+            canonical.Replace("time(1m)","time(100ms)"),canonical.Replace("db.rp.m","m"),canonical.Replace("sum(quality)","sum(*)"),
+            canonical.Replace("mean(value)","0(value)"),canonical.Replace("mean(value)","mean(\"time\")"),canonical.Replace("AS n","AS time")})
+            Require(!StoredRollupParser.TryParse(new("db","cq",sql),out _),"Unsafe stored CQ was accepted: "+sql);
+
     }
     private static void Require(bool condition,string text){if(!condition)throw new InvalidOperationException(text);}
 }
