@@ -238,3 +238,8 @@
 - 用户明确要求正式发版；以 main 6fb5eee 为功能基线，包含第 18–27 轮后续修复（详见逐轮记录）及版本升级。发行仍仅 Windows x64 Native AOT，保留既有 v1.0.0 资产、不发布其他桌面平台。
 - 修正测试指南、历史候选下载描述和 README；包内 BUILD_INFO.txt 标记语义版本、完整提交、Actions URL、构建类型及平台；正式发布检查其与当前 checkout 完全一致，普通候选不携带旧 Release notes。
 - 延续锁定依赖/Release/自检、双隔离后端回归，发布门禁由 Windows Native AOT、实际托管窗口、独立 GridProbe 和正式资产完整性检查共同执行。实际用户桌面验收仍为现场工作。
+
+- **v1.0.1 正式发布完成（北京时间 2026-12-27 16:03:04）**：[v1.0.1](https://github.com/liu4113231988/InfluxdbManager/releases/tag/v1.0.1)，标签及 main 发版提交 `daaf26e468854e48dbe1cf3b5e4b8dee9c8af82e`；[CI #52078464899](https://github.com/liu4113231988/InfluxdbManager/actions/runs/52078464899) 三个 job 成功，双后端真实隔离回归、本地自检、正式 ZIP CRC/PE x64/BUILD_INFO/资产 SHA256 独立验证通过。ZIP 8,277,446 B，SHA256 `b622f1b1a4de718c11af8697fbbb892d0908d2c3e8b8ebcfd60a1e615fa33297`。
+
+### 后续发行包精简（2026-12-27）
+- 根据用户要求，测试候选及后续正式发布 ZIP 均只包含应用 EXE、必要第三方许可和构建标识 BUILD_INFO.txt；README、迁移/验收文档和发布说明不再打包，继续在仓库及 Releases 页面维护。保留独立 SHA256SUMS.txt 和原生验证，候选及正式发布两处均校验文件库存、拒绝文档和调试符号；不更改已发布的 v1.0.0/v1.0.1，也不触发新正式版本。
