@@ -149,8 +149,7 @@ internal sealed partial class MainPage
                 ToolbarAction("manager-import","导入","import",()=>StartArchive(true),idle&&_canSave.Value),
                 ToolbarAction("manager-export","导出","export",()=>StartArchive(false),idle&&_canSave.Value),
                 new Div{Class="dialog-spacer"},
-                ActionButton("open-query","连接",ConnectSelected,idle&&selected,true),
-                ActionButton("manager-close","关闭",CloseConnectionManager,!_mutating.Value)
+                ActionButton("open-query","连接",ConnectSelected,idle&&selected,true)
             ]}
         ]};
     }
@@ -193,8 +192,7 @@ internal sealed partial class MainPage
                 ActionButton("cancel","停止",()=>{ClearTest();_status.Value="已取消。";},!idle),
                 new Div{Class="dialog-spacer"},
                 ActionButton("save","保存",Save,idle&&_canSave.Value,true),
-                ActionButton("open-query","连接",OpenQuery,idle),
-                ActionButton("editor-cancel","取消",CancelConnectionEdit)
+                ActionButton("open-query","连接",OpenQuery,idle)
             ]}
         ]};
     }
@@ -204,6 +202,7 @@ internal sealed partial class MainPage
         bool editing=mode==ConnectionDialog.Edit;
         return new ResizableDialog{DialogId="connection-dialog",Title=editing?HasSavedSelection?"连接设置 · 编辑":"连接设置 · 新建":"管理 InfluxDB 连接",
             Open=mode!=ConnectionDialog.None&&!_configurationMode.Value,CanClose=!_mutating.Value,DefaultWidth=700,DefaultHeight=editing?620:460,
+            CloseId=editing?"editor-cancel":"manager-close",
             CloseRequested=()=>{if(_connectionDialog.Value!=ConnectionDialog.None){if(editing)CancelConnectionEdit();else CloseConnectionManager();}},
             Children=[editing?ConnectionEditor():ConnectionList()]};
     }

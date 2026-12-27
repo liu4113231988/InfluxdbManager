@@ -78,7 +78,7 @@ internal sealed partial class MainPage
     private static ScrollController DialogController()=>new(){ScrollbarWidth=ScrollbarWidth.None};
     private readonly ScrollController _managementDialogScroll=DialogController(),_connectionListScroll=DialogController(),
         _connectionEditScroll=DialogController(),_deleteDialogScroll=DialogController(),
-        _dialogAccountScroll=DialogController(),_dialogCqScroll=DialogController(),_dialogSeriesScroll=DialogController(),_dialogPreviewScroll=DialogController();
+        _dialogAccountScroll=DialogController(),_dialogCqScroll=DialogController(),_dialogSeriesScroll=new(){ScrollbarWidth=ScrollbarWidth.None,ScrollAnchoring=false},_dialogPreviewScroll=DialogController();
     private static Node DialogScroll(Div content,ScrollController controller,string id,float? height=null)
     {
         content.ScrollController=controller;

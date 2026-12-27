@@ -27,7 +27,7 @@ internal sealed partial class MainPage
         var yes=ActionButton(confirmId,"确认删除",confirm,!_busy.Value);
         yes.Class="danger-confirm";
         return new ResizableDialog{DialogId=id,Title=title,CanClose=!_busy.Value,DefaultWidth=620,DefaultHeight=340,
-            CloseRequested=cancel,
+            CloseRequested=cancel,CloseId=cancelId,
             Children=[new Div{Class="connection-dialog-body",Children=[
                 DialogScroll(new Div{Class="delete-dialog-scroll",Children=[
                     new Text("请再次确认以下目标。"){Class="section"},
@@ -35,7 +35,7 @@ internal sealed partial class MainPage
                     new Text(caution){Class="delete-warning"}
                 ]},_deleteDialogScroll,"delete-scrollbar"),
                 new Div{Class="dialog-footer",Children=[new Div{Class="dialog-spacer"},
-                    ActionButton(cancelId,"取消",cancel,!_busy.Value),yes]}
+                    yes]}
             ]}]};
     }
     private Node BuildDeleteConfirmation()

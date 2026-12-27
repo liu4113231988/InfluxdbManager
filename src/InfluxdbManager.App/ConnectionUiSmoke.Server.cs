@@ -125,7 +125,7 @@ internal static partial class ConnectionUiSmoke
             void Visible(string id)
             {
                 var b=Find(root.RootElement,id).GetBoundingClientRect();
-                var dialog=Find(root.RootElement,"management-dialog-body").GetBoundingClientRect();
+                var dialog=Walk(root.RootElement).Single(e=>e.Classes.Contains("app-dialog-frame")).GetBoundingClientRect();
                 Require(b.Width>20&&b.Height>=20&&b.Y>=dialog.Y&&b.Y+b.Height<=660&&b.X>=dialog.X-2&&b.X+b.Width<=922,
                     "Management control clipped: "+id+" "+b);
             }
@@ -152,7 +152,7 @@ internal static partial class ConnectionUiSmoke
             for(int tries=0;tries<30&&scrollbar.OffsetY<1;tries++){Frame();Thread.Sleep(5);}
             Require(scrollbar.OffsetY>0,"Mouse wheel did not scroll management form.");
             var closeAfter=Find(root.RootElement,"back-to-query").GetBoundingClientRect();
-            Require(Math.Abs(closeBefore.Y-closeAfter.Y)<1,"Management close footer scrolled away.");
+            Require(Math.Abs(closeBefore.Y-closeAfter.Y)<1,"Management title close scrolled away.");
             ClickLayout("back-to-query");Require(FindOrNull(root.RootElement,"management-dialog-body") is null&&FindOrNull(root.RootElement,"sql-editor") is not null,"Close failed to return to intact workspace.");
             Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("查询完成：1 个结果集 / 1 行");
             foreach(var (toolbar,loaded,panelId,button) in new[]{
@@ -179,7 +179,7 @@ internal static partial class ConnectionUiSmoke
                 var box=ModalBounds();
                 Require(box.X>=0&&box.Y>=0&&box.Right<=width+1&&box.Bottom<=height+1,"Modal overflow: "+box);
                 var footer=Find(root.RootElement,"back-to-query").GetBoundingClientRect();
-                Require(footer.Bottom<=box.Bottom&&footer.Right<=box.Right,"Close footer clipped.");
+                Require(footer.Bottom<=box.Bottom&&footer.Right<=box.Right,"Close header clipped.");
             }
             var policy=Find(root.RootElement,"manage-rp-0").GetBoundingClientRect();
             var scrollBox=rpPanel.GetBoundingClientRect();
@@ -224,6 +224,27 @@ internal static partial class ConnectionUiSmoke
             window.Resize(new Size(630,480),1.25f);Frame();CheckBounds(root.ViewportSize.Width,root.ViewportSize.Height);
             ClickLayout("back-to-query");
             Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Resize lost query workspace.");
+            window.Resize(new Size(1200,900),1);Frame();
+            ObjectClick(root,"db-db","ManageSeries");Frame();
+            Require(Walk(ModalFrame()).Count(e=>e.Classes.Contains("dialog-close-button"))==1&&Find(root.RootElement,"management-dialog-maximize").TextContent=="最大化","Dialog close duplicated or maximize ambiguous.");
+            Require(!Find(root.RootElement,"series-key").IsDisabled,"Database Series filter not editable.");
+            Set(root,"series-measurement","m");Set(root,"series-key","site");Set(root,"series-value","alpha");
+            ClickLayout("series-db");WaitLayout("库级 Series（只读）：100000 项");
+            var list=Find(root.RootElement,"series-virtual-list");
+            var listScroll=list.ScrollController!;
+            Require(listScroll.MaxOffset.Y>2_700_000&&Walk(list).Count(e=>e.Classes.Contains("series-virtual-row"))<=80,"Series virtual extent or realization count invalid: "+listScroll.MaxOffset.Y);
+            var outer=Walk(Find(root.RootElement,"management-dialog-body")).First(e=>e.Classes.Contains("panel")).ScrollController!;
+            outer.JumpTo(0,outer.MaxOffset.Y);Frame();
+            var rail=Find(root.RootElement,"series-list-scrollbar").GetBoundingClientRect();
+            grip=Center(Find(root.RootElement,"series-list-scrollbar-thumb"));
+            Drag(grip,new Point(grip.X,rail.Bottom-2));
+            Require(listScroll.OffsetY>2_700_000&&FindOrNull(root.RootElement,"series-virtual-row-99999") is not null,"Dragging Series thumb to end failed: "+listScroll.OffsetY);
+            Require(Walk(Find(root.RootElement,"series-virtual-list")).Count(e=>e.Classes.Contains("series-virtual-row"))<=80,"Large Series list realized excessive nodes.");
+            Require(Find(root.RootElement,"series-drop-filtered").IsDisabled&&mutations.IsEmpty,"Database-wide browse enabled deletion.");
+            ClickLayout("series-next");WaitLayout("库级 Series（只读）：0 项；偏移 100000");
+            Require(FindOrNull(root.RootElement,"series-virtual-row-99999") is null&&Find(root.RootElement,"series-next").IsDisabled,"Tail window retained stale rows or allowed endless next.");
+            ClickLayout("back-to-query");
+            Console.WriteLine("SERIES_VIRTUAL: 100000 keys, actual thumb drag renders final row, bounded UI nodes, no mutation.");
             window.Resize(new Size(790,766),1);Frame();
             ClickLayout("back");
             var listBounds=ModalBounds();grip=Center(Find(root.RootElement,"connection-dialog-resize-corner"));
@@ -250,6 +271,14 @@ internal static partial class ConnectionUiSmoke
         }
     }
 
+    private static string SeriesFixturePage(string request)
+    {
+        var match=System.Text.RegularExpressions.Regex.Match(request,@" OFFSET (\d+)");
+        int offset=match.Success?int.Parse(match.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture):0;
+        int count=Math.Clamp(100_000-offset,0,5000);
+        return "{\"results\":[{\"series\":[{\"columns\":[\"key\"],\"values\":["+
+            string.Join(",",Enumerable.Range(offset,count).Select(i=>$"[\"m,site=s{i:D6}\"]"))+"]}]}]}";
+    }
     private static async Task ServeServerAsync(TcpListener listener,ConcurrentQueue<string> mutations,CancellationToken token)
     {
         bool userCreated=false,tokenCreated=false;int queryReads=0;bool killed=false;
@@ -279,6 +308,7 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
                     var q when q.Contains("q=SHOW RETENTION POLICIES")=>"{\"results\":[{\"series\":[{\"columns\":[\"name\",\"duration\",\"shardGroupDuration\",\"replicaN\",\"futureWriteLimit\",\"pastWriteLimit\",\"default\"],\"values\":["+string.Join(",",Enumerable.Range(0,12).Select(i=>$"[\"rp{i}\",\"0s\",\"168h0m0s\",1,\"0s\",\"0s\",{(i==0?"true":"false")}]"))+"]}]}]}",
+                    var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>SeriesFixturePage(q),
                     var q when q.Contains("q=SHOW USERS")=>userCreated?
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false],["newuser",false]]}]}]}""":
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false]]}]}]}""",

@@ -25,7 +25,13 @@ internal static partial class ConnectionUiSmoke
             Click(root,"new");Set(root,"name","advanced fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/advanced");
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
-            Click(root,"measurement-m");ObjectClick(root,"measurement-m","ManageSeries");
+            Click(root,"measurement-m");ObjectClick(root,"db-a","ManageSeries");
+            Require(!Find(root.RootElement,"series-key").IsDisabled&&((InputElement)Find(root.RootElement,"series-measurement")).Value=="","Database-node Series dialog disables tag input or inherits stale measurement.");
+            Set(root,"series-measurement","m");
+            Set(root,"series-key","site");Set(root,"series-value","alpha");
+            Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
+            Click(root,"back-to-query");ObjectClick(root,"measurement-m","ManageSeries");
+            Require(((InputElement)Find(root.RootElement,"series-measurement")).Value=="m","Measurement entry did not seed explicit target.");
             Require(FindOrNull(root.RootElement,"cq-load") is null&&FindOrNull(root.RootElement,"backfill-start") is null,"Series dialog contains unrelated forms.");
             Click(root,"series-db");WaitFor(root,dispatcher,timeout.Token,"库级 Series（只读）：1 项");
             Click(root,"series-drop-filtered");Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Database-wide drop enabled.");
@@ -118,7 +124,7 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["a"]]}]}]}""",
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>"""{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
-                    var q when q.Contains("q=SHOW SERIES LIMIT 200")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'beta'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=beta"]]}]}]}""",
                     var q when q.Contains("q=SHOW RETENTION POLICIES ON \"a\"")=>"""{"results":[{"series":[{"columns":["name","duration","replicaN","default"],"values":[["autogen","0s",1,true]]}]}]}""",

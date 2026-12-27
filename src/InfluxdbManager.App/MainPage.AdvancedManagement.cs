@@ -20,7 +20,8 @@ internal sealed partial class MainPage
     private readonly State<FilterDraft> _filterDraft=new(new());
     private readonly State<RollupDraft> _rollupDraft=new(new());
     private readonly State<SeriesSelection?> _seriesTarget=new((SeriesSelection?)null);
-    private readonly State<QueryResultPage?> _filteredSeries=new((QueryResultPage?)null);
+    private readonly State<InfluxHttpClient.SeriesBrowseWindow?> _filteredSeries=new((InfluxHttpClient.SeriesBrowseWindow?)null);
+    private readonly State<string> _seriesMeasurement=new("");
     private readonly State<int> _seriesOffset=new(0);
     private readonly State<bool> _databaseSeries=new(false);
     private readonly State<string> _cqFilter=new("");
@@ -34,13 +35,13 @@ internal sealed partial class MainPage
         AdvancedFocus.Backfill=>"历史数据回填",
         _=>"Series 浏览与管理"
     };
-    private void OpenAdvanced(AdvancedFocus focus)
+    private void OpenAdvanced(AdvancedFocus focus,string? measurementTarget=null)
     {
         if(_busy.Value||_active.Value is null||string.IsNullOrWhiteSpace(_queryDatabase.Value))return;
         if(focus==AdvancedFocus.Cq&&_active.Value.Profile.Database is not null)return;
         OpenManagement();_advancedMode.Value=true;_advancedFocus.Value=focus;
         if(focus==AdvancedFocus.Cq)LoadCqs();
-        else if(focus==AdvancedFocus.Series)_status.Value="选择标签筛选或浏览当前库 Series。";
+        else if(focus==AdvancedFocus.Series){_seriesMeasurement.Value=measurementTarget??_measurement.Value;_status.Value="选择标签筛选或浏览当前库 Series。";}
         else _status.Value="填写源/目标及时间范围，先只读预览再确认回填。";
     }
     private void ClearAdvancedResults()
@@ -50,13 +51,22 @@ internal sealed partial class MainPage
     }
     private void ResetAdvanced()
     {
-        ClearAdvancedResults();_filterDraft.Value=new();_rollupDraft.Value=new();_advancedFocus.Value=AdvancedFocus.Series;
+        ClearAdvancedResults();_filterDraft.Value=new();_seriesMeasurement.Value="";_rollupDraft.Value=new();_advancedFocus.Value=AdvancedFocus.Series;
     }
     private void EditFilter(Func<FilterDraft,FilterDraft> edit)
     {
         if(_busy.Value)return;
-        _filterDraft.Value=edit(_filterDraft.Value);_seriesTarget.Value=null;_filteredSeries.Value=null;_seriesOffset.Value=0;_databaseSeries.Value=false;
+        _filterDraft.Value=edit(_filterDraft.Value);ClearSeriesWindow();
+    }
+    private void ClearSeriesWindow()
+    {
+        _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;_seriesOffset.Value=0;_databaseSeries.Value=false;
         _pendingManagement.Value=null;
+    }
+    private void EditSeriesMeasurement(string value)
+    {
+        if(_busy.Value)return;
+        _seriesMeasurement.Value=value;ClearSeriesWindow();
     }
     private void EditRollup(Func<RollupDraft,RollupDraft> edit)
     {
@@ -68,8 +78,7 @@ internal sealed partial class MainPage
         var f=_filterDraft.Value;var tags=new List<SeriesTagEquals>();
         if(f.Key.Length>0||f.Value.Length>0)tags.Add(new(f.Key,f.Value));
         if(f.Key2.Length>0||f.Value2.Length>0)tags.Add(new(f.Key2,f.Value2));
-        if(!_measurements.Value.Contains(_measurement.Value)) throw new ArgumentException("Select loaded measurement.");
-        return new(_queryDatabase.Value,_measurement.Value,tags);
+        return new(_queryDatabase.Value,_seriesMeasurement.Value,tags);
     }
     private static int Positive(string value) => int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out int n)?n:-1;
     private static int OptionalSeconds(string value)=>value.Length==0?0:Positive(value);
@@ -126,32 +135,32 @@ internal sealed partial class MainPage
         try
         {
             var selection=BuildSelection();
-            _seriesTarget.Value=null;_filteredSeries.Value=null;
+            _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;
             BeginAdvancedLoad(async(client,token)=>
             {
-                var page=await client.ListSeriesPageAsync(selection,offset,token).ConfigureAwait(false);
+                var page=await client.BrowseSeriesAsync(selection.Database,selection,offset,token).ConfigureAwait(false);
                 return () =>
                 {
                     _seriesTarget.Value=selection;_filteredSeries.Value=page;_seriesOffset.Value=offset;_databaseSeries.Value=false;
-                    _status.Value=$"Series 匹配结果：{page.RowCount} 项；偏移 {offset}，每页最多 200 项。";
+                    _status.Value=$"Series 匹配结果：{page.Keys.Count} 项；偏移 {offset}。";
                 };
             });
         }
-        catch(ArgumentException){_status.Value="请选择测量并填写完整标签键和值；暂仅支持无歧义的字面值等号条件。";}
+        catch(ArgumentException){_status.Value="请输入有效测量名称；标签条件可留空，填写时必须同时提供键和值（仅支持安全字面值等号）。";}
     }
 
     private void LoadDatabaseSeries(int offset)
     {
         if(_busy.Value)return;
         string db=_queryDatabase.Value;
-        _seriesTarget.Value=null;_filteredSeries.Value=null;
+        _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;
         BeginAdvancedLoad(async(client,token)=>
         {
-            var page=await client.ListDatabaseSeriesPageAsync(db,offset,token).ConfigureAwait(false);
+            var page=await client.BrowseSeriesAsync(db,null,offset,token).ConfigureAwait(false);
             return ()=>
             {
                 _databaseSeries.Value=true;_filteredSeries.Value=page;_seriesOffset.Value=offset;
-                _status.Value=$"库级 Series（只读）：{page.RowCount} 项；偏移 {offset}。";
+                _status.Value=$"库级 Series（只读）：{page.Keys.Count} 项；偏移 {offset}。";
             };
         });
     }
@@ -159,6 +168,24 @@ internal sealed partial class MainPage
     private void NavigateSeries(int offset)
     {
         if(_databaseSeries.Value)LoadDatabaseSeries(offset);else LoadAdvancedSeries(offset);
+    }
+
+    private Node BuildVirtualSeries(InfluxHttpClient.SeriesBrowseWindow page)
+    {
+        const int rowHeight=28;
+        int start=Math.Clamp((int)Math.Floor(_dialogSeriesScroll.ReactiveOffsetY/rowHeight),0,Math.Max(0,page.Keys.Count-1));
+        int visible=Math.Clamp((int)Math.Ceiling(_dialogSeriesScroll.ViewportSize.Height/rowHeight)+6,20,80);
+        int end=Math.Min(page.Keys.Count,start+visible);
+        var rows=new List<Node>();
+        AddRowSpacer(rows,start);
+        for(int i=start;i<end;i++)
+            rows.Add(new Div{Id="series-virtual-row-"+i,Class="series-virtual-row",Children=[
+                new Text((page.Offset+i+1).ToString(CultureInfo.InvariantCulture)+"   "+new ResultValue(ResultValueKind.String,page.Keys[i]).DisplayText(2048))
+            ]});
+        AddRowSpacer(rows,page.Keys.Count-end);
+        if(page.Keys.Count==0)rows.Add(new Text("未找到匹配 Series"){Class="note"});
+        return DialogScroll(new Div{Id="series-virtual-list",Class="series-virtual-list",Children=[..rows]},_dialogSeriesScroll,
+            "series-list-scrollbar",Math.Clamp(page.Keys.Count*rowHeight+2,60,300));
     }
 
     private void LoadCqs()
@@ -244,28 +271,36 @@ internal sealed partial class MainPage
         var f=_filterDraft.Value;var d=_rollupDraft.Value;
         var items=new List<Node>{
             new Text(AdvancedDialogTitle()){Class="section"},
-            new Text("当前库："+_queryDatabase.Value+" · 当前测量："+_measurement.Value){Class="note"},
+            new Text("当前库："+_queryDatabase.Value+(_advancedFocus.Value==AdvancedFocus.Series?"":" · 当前测量："+_measurement.Value)){Class="note"},
             new Div{Class="row",Children=[
                 ActionButton("advanced-measurements","刷新测量",()=>LoadMeasurementPage(0),enabled&&dbSelected)
             ]},
             new Div{Class="status",Children=[new Text(_status.Value)]},
-            new Text("Series 分页与标签等号筛选"){Class="section"},
-            new Text("可选两个 AND 条件。筛选删除将跨 RP 删除全部匹配 Series，不是只删除当前页；禁止空条件。"){Class="note"},
-            Field("Tag Key 1","series-key",f.Key,v=>EditFilter(x=>x with{Key=v}),enabled&&measurement),
-            Field("Tag Value 1","series-value",f.Value,v=>EditFilter(x=>x with{Value=v}),enabled&&measurement),
-            Field("Tag Key 2（可选）","series-key2",f.Key2,v=>EditFilter(x=>x with{Key2=v}),enabled&&measurement),
-            Field("Tag Value 2（可选）","series-value2",f.Value2,v=>EditFilter(x=>x with{Value2=v}),enabled&&measurement),
+            new Text("Series 标签筛选"){Class="section"},
+            new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。"){Class="note"},
+            Field("测量名称（筛选目标）","series-measurement",_seriesMeasurement.Value,EditSeriesMeasurement,enabled&&dbSelected),
+            new Div{Class="series-filter-pair",Children=[
+                Field("Tag Key 1","series-key",f.Key,v=>EditFilter(x=>x with{Key=v}),enabled&&dbSelected),
+                Field("Tag Value 1","series-value",f.Value,v=>EditFilter(x=>x with{Value=v}),enabled&&dbSelected)]},
+            new Div{Class="series-filter-pair",Children=[
+                Field("Tag Key 2（可选）","series-key2",f.Key2,v=>EditFilter(x=>x with{Key2=v}),enabled&&dbSelected),
+                Field("Tag Value 2（可选）","series-value2",f.Value2,v=>EditFilter(x=>x with{Value2=v}),enabled&&dbSelected)]},
             new Div{Class="row",Children=[
-                ActionButton("series-filter","查询 Series",()=>LoadAdvancedSeries(0),enabled&&measurement),
+                ActionButton("series-filter","查询 Series",()=>LoadAdvancedSeries(0),enabled&&dbSelected&&!string.IsNullOrWhiteSpace(_seriesMeasurement.Value)),
                 ActionButton("series-db","库级浏览（只读）",()=>LoadDatabaseSeries(0),enabled&&dbSelected),
-                ActionButton("series-prev","上一页",()=>NavigateSeries(_seriesOffset.Value-200),enabled&&_seriesOffset.Value>=200),
-                ActionButton("series-next","下一页",()=>NavigateSeries(_seriesOffset.Value+200),enabled&&_filteredSeries.Value?.RowCount==200&&_seriesOffset.Value<1_000_000),
+                ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled&&_seriesOffset.Value>0),
+                ActionButton("series-next","加载后续记录",()=>NavigateSeries(_seriesOffset.Value+(_filteredSeries.Value?.Keys.Count??0)),enabled&&_filteredSeries.Value is{HasMore:true} more&&more.Keys.Count>0&&(long)more.Offset+more.Keys.Count<=1_000_000),
                 ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
-                    enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.RowCount>0)
+                    enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0)
             ]}
         };
         if(_filteredSeries.Value is{} page)
-            items.Add(DialogScroll(new Div{Class="database-list",Children=[..ColumnValues(page,"key").Select(k=>(Node)new Text(new ResultValue(ResultValueKind.String,k).DisplayText(256)))]},_dialogSeriesScroll,"series-list-scrollbar",Math.Clamp(page.RowCount*27+16,60,180)));
+        {
+            items.Add(new Text(page.HasMore?$"当前已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）；达到窗口/内存上限，可加载后续记录。":$"已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）。"){Class="note"});
+            items.Add(BuildVirtualSeries(page));
+        }
+        if(_advancedFocus.Value==AdvancedFocus.Series)
+            return new Div{Class="panel",Children=[..items.Where((_,index)=>index!=2)]};
         int cqStart=items.Count;
         items.AddRange([
             new Text("连续查询（CQ）"){Class="section"},
@@ -348,6 +383,6 @@ internal sealed partial class MainPage
             return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(cqStart).Take(backfillStart-cqStart)]};
         if(focus==AdvancedFocus.Backfill)
             return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(rollupStart).Take(cqFormStart-rollupStart),..items.Skip(backfillStart)]};
-        return new Div{Class="panel",Children=[..items.Take(cqStart)]};
+        throw new InvalidOperationException("Unknown advanced management focus.");
     }
 }

@@ -220,14 +220,13 @@ internal sealed partial class MainPage
             ServerDialogTitle(session):
             _writeMode.Value?"数据写入 / Line Protocol":_advancedMode.Value?AdvancedDialogTitle():_retentionOnly.Value?"保留策略管理":"数据库管理";
         return new ResizableDialog{DialogId="management-dialog",Title=title,CanClose=!_busy.Value&&!_mutating.Value,
-            CloseRequested=ResetManagement,
+            CloseRequested=ResetManagement,CloseId="back-to-query",
             Children=[new Div{Id="management-dialog-body",Key=title,Class="management-dialog-body",Children=[
                 DialogScroll((Div)BuildManagementPanel(),_managementDialogScroll,"management-scrollbar"),
-                new Div{Class="management-footer",Children=[
+                _busy.Value?new Div{Class="management-footer",Children=[
                     new Text(_busy.Value?_status.Value:""){Class="note management-footer-status"},
-                    _busy.Value&&!_mutating.Value?ActionButton("management-cancel-operation","取消读取",()=>{if(_busy.Value&&!_mutating.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}}):new Div{Style="display:none;"},
-                    ActionButton("back-to-query","关闭",ResetManagement,!_busy.Value&&!_mutating.Value,true)
-                ]}
+                    _busy.Value&&!_mutating.Value?ActionButton("management-cancel-operation","取消读取",()=>{if(_busy.Value&&!_mutating.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}}):new Div{Style="display:none;"}
+                ]}:new Div{Style="display:none;"}
             ]}]};
     }
 

@@ -1482,7 +1482,8 @@ internal sealed partial class MainPage : Component
         .app-dialog-frame { position:fixed; display:flex; flex-direction:column; align-items:stretch; gap:0; padding:0; min-width:0; min-height:0; border:1px solid var(--aw-border); border-radius:6px; background-color:var(--aw-surface); color:var(--aw-text); overflow:hidden; }
         .app-dialog-header { display:flex; flex-direction:row; align-items:center; min-height:40px; padding:6px 14px; gap:8px; flex-shrink:0; border-bottom:1px solid var(--aw-border); }
         .app-dialog-title { font-size:16px; font-weight:600; flex:1; min-width:0; overflow-wrap:anywhere; }
-        .dialog-size-button { width:28px; height:26px; min-height:26px; padding:2px; flex-shrink:0; }
+        .dialog-size-button { width:64px; height:26px; min-height:26px; padding:2px; flex-shrink:0; }
+        .dialog-close-button { width:30px; height:26px; min-height:26px; padding:2px; font-size:18px; flex-shrink:0; }
         .app-dialog-main { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; margin-right:6px; margin-bottom:6px; overflow:hidden; }
         .app-dialog-main text { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
         .app-dialog-main .aw-button { min-width:0; max-width:100%; overflow:hidden; }
@@ -1503,6 +1504,11 @@ internal sealed partial class MainPage : Component
         .connection-dialog-body > .dialog-toolbar,.connection-dialog-body > .dialog-footer,.connection-dialog-body > text { flex-shrink:0; }
         .dialog-scroll-host { display:flex; flex-direction:row; flex:1; min-height:0; min-width:0; overflow:hidden; }
         .dialog-scroll-host > .panel,.dialog-scroll-host > .connection-form,.dialog-scroll-host > .connection-table,.dialog-scroll-host > .delete-dialog-scroll { flex:1; min-width:0; min-height:0; }
+        .series-filter-pair { display:flex; flex-direction:row; gap:10px; min-width:0; }
+        .series-filter-pair > .field { flex:1; min-width:0; }
+        .series-virtual-list { flex:1; min-height:0; min-width:0; overflow-x:hidden; overflow-y:auto; display:flex; flex-direction:column; border:1px solid var(--aw-border); }
+        .series-virtual-row { height:28px; min-height:28px; max-height:28px; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; padding:2px 8px; border-bottom:1px solid var(--aw-border); }
+        .app-dialog-main .series-virtual-row text { white-space:nowrap; overflow:hidden; }
         .dialog-scroll-host > .account-list,.dialog-scroll-host > .database-list,.dialog-scroll-host > .connection-preview { flex:1; min-width:0; min-height:0; overflow-x:hidden; overflow-y:auto; }
         .delete-dialog-scroll .delete-target { max-height:none; overflow:visible; }
         .dialog-scroll-rail { width:12px; flex-shrink:0; align-self:stretch; position:relative; touch-action:none; }

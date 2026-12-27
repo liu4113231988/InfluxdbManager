@@ -65,3 +65,6 @@ RetentionQuery 是严格的固定只读模板，使用实际库作为 HTTP db �
 
 ## 可调整尺寸的共享模态与滚动
 ResizableDialog 继续基于 AwAUI Dialog.Root/Portal/Content 的模态屏蔽、焦点捕获与恢复，不使用固定 640px 的 DialogHost。视口度量（布局完成）计算无 transform 的居中 frame，可调整 DIP 尺寸并限制于当前客户区；指针捕获处理边缘与右下角、键盘箭头/Shift 步进、最大化/还原。统一内容/固定底栏 flex 分区。DialogScrollbar 使用原 ScrollController 度量、滚轮和跳转能力，单独可命中轨道及滑块接管指针拖动，禁止原生叠加滚动条覆盖；只在实际存在垂直溢出时显示滑块，连接、管理、确认及有界子列表复用。RP 属性卡使用普通换行的名称/属性文本，避免长居中按钮撑开横向内容。设置缩放/滑块状态不改变 SQL、目标或确认权限。
+
+### Series 管理窗口（第 26 轮）
+共享弹窗头部最大化/还原与 ×，不再重复底部关闭。Series 管理单独绑定显式测量草稿，与左树当前加载页解耦；库级读取只读，筛选删除绑定类型化条件而非列表。BrowseSeriesAsync 在限定连接库内用只读 SHOW SERIES LIMIT/OFFSET 分批（最多 5000，过大减半），总量 100000、16 Mi 字符、2 分钟预算；非一致性快照，重复 key 拒绝。Series 虚拟列表使用独立 ScrollController 和上下占位，28 DIP 固定行高、20–80 视口行，共用可拖垂直轨道。超限显示已载入数，提供继续加载；传统元数据查看/导出仍保留分页 API。

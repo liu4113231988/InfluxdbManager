@@ -138,7 +138,7 @@ internal sealed partial class MainPage
             case ObjectCommand.Diagnostics:OpenServerTool(ServerFocus.Diagnostics);return;
             case ObjectCommand.ContinuousQueries:OpenAdvanced(AdvancedFocus.Cq);return;
             case ObjectCommand.Backfill:OpenAdvanced(AdvancedFocus.Backfill);return;
-            case ObjectCommand.ManageSeries:OpenAdvanced(AdvancedFocus.Series);return;
+            case ObjectCommand.ManageSeries:OpenAdvanced(AdvancedFocus.Series,t.Measurement??"");return;
             case ObjectCommand.Write:OpenManagement();OpenWrite();return;
             case ObjectCommand.DropDatabase:
                 if(t.Database is null||t.Session.Profile.Database is not null||!_databases.Value.Contains(t.Database))return;

@@ -194,6 +194,59 @@ public sealed partial class InfluxHttpClient : IDisposable
             (offset==0?"":" OFFSET "+offset.ToString(System.Globalization.CultureInfo.InvariantCulture)),token);
     }
 
+    public const int SeriesBrowseLimit=100_000;
+    private const int SeriesBatchLimit=5_000;
+    public sealed record SeriesBrowseWindow(int Offset,IReadOnlyList<string> Keys,bool HasMore);
+
+    /// <summary>Bounded, read-only multi-request snapshot. LIMIT/OFFSET are scoped to
+    /// a single measurement/filter or database; a changing server catalogue may
+    /// change between requests. Never use this window as a destructive target.</summary>
+    public async Task<SeriesBrowseWindow> BrowseSeriesAsync(string database,SeriesSelection? selection=null,int offset=0,CancellationToken token=default)
+    {
+        ValidateDatabase(database);
+        if(selection is not null&&selection.Database!=database)throw new ArgumentException("Series database mismatch.");
+        if(offset is <0 or >1_000_000)throw new ArgumentOutOfRangeException(nameof(offset));
+        var keys=new List<string>();var seen=new HashSet<string>(StringComparer.Ordinal);
+        long chars=0;const long maxChars=16L*1024*1024;
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromMinutes(2));
+        int batchSize=SeriesBatchLimit;
+        while(keys.Count<SeriesBrowseLimit)
+        {
+            int at=offset+keys.Count;
+            if(at>1_000_000)return new(offset,keys.AsReadOnly(),true);
+            int limit=Math.Min(batchSize,SeriesBrowseLimit-keys.Count);
+            string sql="SHOW SERIES"+(selection?.FromWhere??"")+" LIMIT "+limit.ToString(System.Globalization.CultureInfo.InvariantCulture)+
+                (at==0?"":" OFFSET "+at.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            IReadOnlyList<QueryStreamChunk> chunks;
+            try{chunks=await ReadMetadataChunksAsync(database,sql,budget.Token).ConfigureAwait(false);}
+            catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.ResponseTooLarge&&limit>1)
+            {batchSize=Math.Max(1,limit/2);continue;}
+            int count=0;
+            foreach(var chunk in chunks)
+            {
+                var page=chunk.Page;
+                if(chunk.StatementId!=0||chunk.Partial||chunk.Tags.Count!=0)throw Invalid();
+                if(page.RowCount==0)continue;
+                if(page.Columns.Count!=1||page.Columns[0]!="key")throw Invalid();
+                for(int r=0;r<page.RowCount;r++)
+                {
+                    budget.Token.ThrowIfCancellationRequested();
+                    var item=page.GetValue(r,0);
+                    if(++count>limit||item.Kind!=ResultValueKind.String||string.IsNullOrEmpty(item.Value)||!seen.Add(item.Value))throw Invalid();
+                    if(chars+item.Value.Length>maxChars)
+                    {
+                        if(keys.Count==0)throw TooLarge();
+                        return new(offset,keys.AsReadOnly(),true);
+                    }
+                    chars+=item.Value.Length;keys.Add(item.Value);
+                }
+            }
+            if(count<limit)return new(offset,keys.AsReadOnly(),false);
+        }
+        return new(offset,keys.AsReadOnly(),true);
+    }
+
     public async Task<IReadOnlyList<ContinuousQueryInfo>> ListContinuousQueriesAsync(string database,CancellationToken token=default)
     {
         ValidateDatabase(database);

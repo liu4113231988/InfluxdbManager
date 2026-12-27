@@ -129,10 +129,18 @@ internal static class RealManagementFixture
         Require((await admin.ListDatabaseSeriesPageAsync(db)).RowCount==200 && (await admin.ListDatabaseSeriesPageAsync(db,200)).RowCount>=5,"Database Series pagination failed.");
         Require((await admin.ListSeriesPageAsync(all)).RowCount==200 &&
             (await admin.ListSeriesPageAsync(all,200)).RowCount==5,"Series paging failed.");
+        var browse=await admin.BrowseSeriesAsync(db,all);
+        Require(browse.Keys.Count==205&&!browse.HasMore&&browse.Keys.Distinct().Count()==205,"Series virtual browse truncated legacy 200 rows.");
+        for(int batch=0;batch<6;batch++)
+            await Write(string.Join("\n",Enumerable.Range(batch*1000,1000).Select(i=>$"large,site=s{i:D5} value=1i")));
+        var large=await admin.BrowseSeriesAsync(db,new(db,"large"));
+        Require(large.Keys.Count==6000&&!large.HasMore&&large.Keys.Distinct().Count()==6000&&large.Keys.Contains("large,site=s05999"),"Series virtual browse failed across backend batches.");
         await Write("exact,site=a,zone=x value=1i\nexact,site=a,zone=y value=2i\nexact,site=b,zone=x value=3i");
         await Write("exact,site=a,zone=x value=4i\nexact,site=b,zone=x value=5i","autogen");
         var filter=new SeriesSelection(db,"exact",[new("site","a"),new("zone","x")]);
         Require((await admin.ListSeriesPageAsync(filter)).RowCount==1,"Filtered Series preview mismatch.");
+        var filteredBrowse=await admin.BrowseSeriesAsync(db,filter);
+        Require(filteredBrowse.Keys.Count==1&&filteredBrowse.Keys[0]=="exact,site=a,zone=x"&&!filteredBrowse.HasMore,"Filtered virtual Series selection mismatch.");
         await admin.ExecuteManagementAsync(ManagementCommand.DropFilteredSeries(filter));
         Require((await admin.ListSeriesPageAsync(filter)).RowCount==0 &&
                 (await admin.ListSeriesPageAsync(new(db,"exact"))).RowCount==2,"Filtered DROP SERIES affected wrong tags.");
@@ -210,7 +218,7 @@ internal static class RealManagementFixture
         VerifyMulti(actual);
         Require(multiple.Written is null or 2,"Multi-field write count is not point count.");
         Console.WriteLine("PASS: "+(mini?"MiniInflux":"InfluxDB")+" stored CQ round-trip, multi-field CQ scheduler, preview/actual three-field half-open backfill and two tags.");
-        Console.WriteLine("PASS: "+(mini?"MiniInflux":"InfluxDB")+" 205-Series pagination, AND-filtered cross-RP drop, CQ create/list/duplicate/scheduled execution/drop and two-series half-open backfill. Written="+result.Written);
+        Console.WriteLine("PASS: "+(mini?"MiniInflux":"InfluxDB")+" 205-Series legacy pagination and 6000-Series virtual browse, AND-filtered cross-RP drop, CQ create/list/duplicate/scheduled execution/drop and two-series half-open backfill. Written="+result.Written);
     }
 
     private static string Value(QueryResultPage page,string col,string name)

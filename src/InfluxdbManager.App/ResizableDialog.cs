@@ -17,6 +17,7 @@ internal sealed partial class ResizableDialog : Component
     public bool Open {get;set;}=true;
     public bool CanClose {get;set;}=true;
     public Action? CloseRequested {get;set;}
+    public string? CloseId {get;set;}
     public NodeList? Children {get;set;}
     public float DefaultWidth {get;set;}=720;
     public float DefaultHeight {get;set;}=640;
@@ -36,7 +37,7 @@ internal sealed partial class ResizableDialog : Component
     {
         var value=(ResizableDialog)other;
         DialogId=value.DialogId;Title=value.Title;Open=value.Open;CanClose=value.CanClose;
-        CloseRequested=value.CloseRequested;Children=value.Children;
+        CloseRequested=value.CloseRequested;CloseId=value.CloseId;Children=value.Children;
         DefaultWidth=value.DefaultWidth;DefaultHeight=value.DefaultHeight;
     }
 
@@ -126,7 +127,9 @@ internal sealed partial class ResizableDialog : Component
                                 new Dialog.Title{Class="app-dialog-title",Children=[Title]},
                                 new ButtonCtl{Id=DialogId+"-maximize",Class="dialog-size-button",AriaLabel=_maximized.Value?"还原弹窗":"最大化弹窗",
                                     OnClick=_=>{_drag.End();_maximized.Value=!_maximized.Value;},
-                                    Children=[new Text(_maximized.Value?"❐":"□")]}
+                                    Children=[new Text(_maximized.Value?"还原":"最大化")]},
+                                new ButtonCtl{Id=CloseId??DialogId+"-close",Class="dialog-close-button",AriaLabel="关闭弹窗",IsEnabled=CanClose,
+                                    OnClick=_=>{if(CanClose)CloseRequested?.Invoke();},Children=[new Text("×")]}
                             ]},
                             new Dialog.Description{Style="display:none;",Children=[Title]},
                             new Div{Class="app-dialog-main",Children=Children??[]},
