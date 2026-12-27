@@ -29,6 +29,24 @@ internal static class RealMetadataFixture
             await Verify(o=>scoped.ListMeasurementSeriesPageAsync(db,measurement,o),205,0,i=>$"{measurement},site=s{i:D3},tag{i:D3}=yes");
             try{await scoped.ListTagKeysPageAsync("allowed_db",measurement,200);throw new Exception("Paged metadata bypassed scope.");}
             catch(InvalidOperationException){}
+            // Server-side literal search must reach measurements outside the first tree page.
+            string searchLp=string.Join("\n",Enumerable.Range(0,205).Select(i=>$"needle.find{i:D3} v=1i {now+i}"))+
+                $"\nneedleXfind v=1i {now}\nsample_NEEDLE.find v=1i {now}\nslash/abc v=1i {now}";
+            using(var searchPlan=await PreparedLineProtocol.FromTextAsync(searchLp,WritePrecision.Nanoseconds))
+                if(!(await admin.WriteLineProtocolAsync(db,"autogen",searchPlan)).Complete)throw new Exception("Search fixture write failed.");
+            var searchFirst=await scoped.SearchMeasurementsPageAsync(db,"needle.find");
+            var searchNext=await scoped.SearchMeasurementsPageAsync(db,"needle.find",200);
+            if(searchFirst.Count!=200||searchNext.Count!=6||searchFirst.Concat(searchNext).Distinct().Count()!=206||
+                !searchNext.Contains("sample_NEEDLE.find")||searchFirst.Concat(searchNext).Contains("needleXfind"))
+                throw new Exception("Search paging or literal regex escaping failed.");
+            if((await scoped.SearchMeasurementsPageAsync(db,"slash/abc")).Single()!="slash/abc"||
+                (await scoped.SearchMeasurementsPageAsync(db,"no-such-measurement")).Count!=0)
+                throw new Exception("Measurement slash/no-match search failed.");
+            try{await scoped.SearchMeasurementsPageAsync("allowed_db","needle");throw new Exception("Search bypassed scope.");}
+            catch(InvalidOperationException){}
+            try{await scoped.SearchMeasurementsPageAsync(db,"x; DROP DATABASE allowed_db");throw new Exception("Search accepted SQL delimiter.");}
+            catch(ArgumentException){}
+            Console.WriteLine($"PASS: {(mini?"MiniInflux":"InfluxDB")} literal case-insensitive measurement search (206 matches, pagination, regex/slash escaped, no match, scope/payload rejected).");
             // Same measurement, distinct values and tags in explicit/default RPs.
             await admin.ExecuteManagementAsync(ManagementCommand.CreateRetentionPolicy(db,"rp2","7d",1));
             using(var defaults=await PreparedLineProtocol.FromTextAsync($"rp_same,site=default value=1i {now}\nrp_only_default value=3i {now}",WritePrecision.Nanoseconds))
@@ -53,6 +71,7 @@ internal static class RealMetadataFixture
             using(var restricted=mini?new InfluxHttpClient(new("fixture",$"http://127.0.0.1:{port}",db,UseToken:true,MiniInflux:true),Environment.GetEnvironmentVariable("FIXTURE_READ_TOKEN"),true):
                 new InfluxHttpClient(new("fixture",$"http://127.0.0.1:{port}",db,"fixture_reader"),"fixture_reader_pw",true))
             {
+                if((await restricted.SearchMeasurementsPageAsync(db,"needle.find")).Count!=200)throw new Exception("Reader measurement search failed.");
                 var pages=await ReadRp("rp2","rp_same",restricted);
                 var row=pages.Single(p=>p.RowCount==1);
                 if(row.GetValue(0,Array.IndexOf(row.Columns.ToArray(),"value")).Value!="2")throw new Exception("Reader RP selection failed.");

@@ -9,7 +9,7 @@ namespace InfluxdbManager.App;
 internal sealed partial class MainPage
 {
     private sealed record ObjectTarget(WorkspaceSession Session,string? Database=null,string? Measurement=null);
-    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,QueryRetention,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,ManageSeries,DropMeasurement,DropSeries,Write }
+    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,SearchMeasurements,NewQuery,QueryRetention,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,ManageSeries,DropMeasurement,DropSeries,Write }
     private sealed record ObjectAction(ObjectCommand Command,string Label,string Icon,bool Enabled=true,bool Destructive=false);
     private readonly State<ObjectTarget?> _treeSelection=new((ObjectTarget?)null);
     private readonly State<QueryAction?> _metadataView=new((QueryAction?)null);
@@ -76,6 +76,7 @@ internal sealed partial class MainPage
                 ..(active&&branch?.Loaded==true&&(branch.Offset>0||branch.Names.Count==200)?
                     new[]{A(ObjectCommand.PreviousMeasurements,"上一页测量","up",dbAction&&branch.Offset>0),
                         A(ObjectCommand.NextMeasurements,"下一页测量","down",dbAction&&branch.Names.Count==200&&branch.Offset<1_000_000)}:[]),
+                A(ObjectCommand.SearchMeasurements,"查找测量…","measurement",dbAction),
                 A(ObjectCommand.NewQuery,"新建查询标签页","query",dbAction&&CanAddQueryTab(s)),
                 A(ObjectCommand.Retention,"查看保留策略","retention",dbAction),
                 A(ObjectCommand.ManageRetention,"管理保留策略…","retention",dbAction),
@@ -104,6 +105,7 @@ internal sealed partial class MainPage
         if(!ObjectActions(t).Any(a=>a.Command==command&&a.Enabled))return;
         if(command==ObjectCommand.Disconnect){CloseSession(t.Session);return;}
         if(command==ObjectCommand.NewQuery){NewQueryTab(t);return;}
+        if(command==ObjectCommand.SearchMeasurements){OpenMeasurementSearch(t);return;}
         if(command==ObjectCommand.QueryRetention)
         {
             // Keep the original editor/result intact. This tab will only be filled

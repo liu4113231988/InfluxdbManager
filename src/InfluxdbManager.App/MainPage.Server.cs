@@ -112,7 +112,7 @@ internal sealed partial class MainPage
     private void PrepareServer(ServerPending pending)
     {
         if(_busy.Value||!ReferenceEquals(_active.Value,pending.Session)||pending.Session.Profile.Database is not null)return;
-        ClearServerConfirmation();_pendingServer.Value=pending;
+        ClearServerConfirmation();_managementDialogScroll.JumpTo(0,0);_pendingServer.Value=pending;
         _status.Value=IsServerDeletion(pending)?"请在弹窗中核对连接及删除目标。":"请核对连接及目标，输入完整目标名称确认。";
     }
     private void PrepareTokenCreate()
@@ -228,7 +228,6 @@ internal sealed partial class MainPage
         {
             bool needs=p.User?.NeedsPassword==true;
             var items=new List<Node>{
-                new Text("确认服务器管理命令"){Class="section"},
                 new Text("连接："+s.Profile.Name+" · "+s.Profile.Address),
                 new Text(p.Description){Class="status"},
                 new Text(_status.Value){Class="note"},

@@ -353,7 +353,8 @@ internal static partial class ConnectionUiSmoke
         var input = (InputElement)Find(root.RootElement, id);
         Require(input.Focus(), "Input could not receive focus: " + id);
         input.SelectAll();
-        root.Input.DispatchTextInput(text);
+        if(text.Length==0)root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down,PhysicalKey.Backspace,KeyModifiers.None,false,0,TimeSpan.Zero,"Backspace"),"Backspace");
+        else root.Input.DispatchTextInput(text);
         root.RunUntilIdle();
         Require(((InputElement)Find(root.RootElement, id)).Value == text, "Text input failed: " + id);
     }
@@ -367,7 +368,7 @@ internal static partial class ConnectionUiSmoke
                 "configuration-import" or "configuration-export" => "menu-file",
                 "configuration-settings" => "menu-tools",
                 "metadata-export-page" or "metadata-export-all" or "metadata-export-json" => "metadata-export-menu",
-                "menu-manage-series" or "menu-manage-cq" or "menu-manage-backfill" or "menu-manage-write" or "menu-create-database" or "menu-manage-server" or "menu-manage-retention" or "menu-running" or "menu-statistics" or "menu-diagnostics" => "menu-database",
+                "menu-search-measurements" or "menu-manage-series" or "menu-manage-cq" or "menu-manage-backfill" or "menu-manage-write" or "menu-create-database" or "menu-manage-server" or "menu-manage-retention" or "menu-running" or "menu-statistics" or "menu-diagnostics" => "menu-database",
                 "run-disk" or "run-current-disk" or "preview-stream-all" or "preview-stream-current" or "cancel-sql" => "query-more-run",
                 "export-json" or "export-csv" or "export-wide" => "result-export-menu",
                 "editor-format" or "editor-comment" or "editor-undo" or "editor-redo" => "editor-actions",

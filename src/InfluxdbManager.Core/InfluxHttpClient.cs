@@ -143,6 +143,27 @@ public sealed partial class InfluxHttpClient : IDisposable
             Uri.EscapeDataString(query), ParseDatabasesAsync, token);
     }
 
+    // User input is a literal substring, never a raw regex or SQL fragment.
+    // Both supported engines accept inline case folding and escaped regex
+    // punctuation in slash-delimited SHOW MEASUREMENTS filters.
+    private const string SearchRegexPunctuation=".^$|?*+()[]{} /";
+    public static bool IsMeasurementSearchTermSupported(string term)=>
+        !string.IsNullOrWhiteSpace(term)&&term.Length<=128&&term.All(c=>char.IsLetterOrDigit(c)||
+            c is '_' or '-' or ':' or '@' || SearchRegexPunctuation.Contains(c));
+
+    public async Task<IReadOnlyList<string>> SearchMeasurementsPageAsync(string database,string term,int offset=0,CancellationToken token=default)
+    {
+        ValidateDatabase(database);
+        if(!IsMeasurementSearchTermSupported(term))throw new ArgumentException("Unsupported literal measurement search.");
+        string pattern=string.Concat(term.Select(c=>c!=' '&&SearchRegexPunctuation.Contains(c)?"\\"+c:c.ToString()));
+        string query="SHOW MEASUREMENTS WITH MEASUREMENT =~ /(?i)"+pattern+"/"+MetadataPageSuffix(offset);
+        var names=await SendAsync("query?db="+Uri.EscapeDataString(database)+"&q="+Uri.EscapeDataString(query),
+            ParseDatabasesAsync,token).ConfigureAwait(false);
+        if(names.Count>200||names.Any(n=>!n.Contains(term,StringComparison.OrdinalIgnoreCase)))
+            throw new InfluxClientException(InfluxFailure.Unsupported,"Server did not honor literal measurement search.");
+        return names;
+    }
+
     // The database is provided independently from the query. Identifiers are escaped once,
     // never interpolated as executable syntax. SHOW inspection is scoped to one database.
     public Task<QueryResultPage> ListRetentionPoliciesAsync(string database, CancellationToken token = default) =>

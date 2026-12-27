@@ -131,7 +131,6 @@ internal sealed partial class ResizableDialog : Component
                                 new ButtonCtl{Id=CloseId??DialogId+"-close",Class="dialog-close-button",AriaLabel="关闭弹窗",IsEnabled=CanClose,
                                     OnClick=_=>{if(CanClose)CloseRequested?.Invoke();},Children=[new Text("×")]}
                             ]},
-                            new Dialog.Description{Style="display:none;",Children=[Title]},
                             new Div{Class="app-dialog-main",Children=Children??[]},
                             Grip("right","dialog-resize-right",true,false),
                             Grip("bottom","dialog-resize-bottom",false,true),

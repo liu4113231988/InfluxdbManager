@@ -31,6 +31,7 @@ internal sealed partial class MainPage
         ResetServer();
         _advancedMode.Value = false;
         ResetAdvanced();
+        ResetMeasurementSearch();
         _managementDraft.Value = new();
         _pendingManagement.Value = null;
         _confirmManagementText.Value = "";
@@ -61,7 +62,6 @@ internal sealed partial class MainPage
 
     private Node BuildCreateDatabasePanel(bool enabled, WorkspaceSession session, ManagementDraft draft) =>
         new Div { Id = "create-database-panel", Class = "panel", Children = [
-            new Text("创建数据库") { Class = "section" },
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
             new Text(_status.Value) { Class = "status" },
             Field("数据库名称", "manage-db-name", draft.Name, v => EditManagement(x => x with { Name = v }), enabled),
@@ -103,6 +103,7 @@ internal sealed partial class MainPage
                 throw new ArgumentException("限定库连接不能执行此服务器级管理命令。");
             if (!command.ServerScoped && command.Database != _queryDatabase.Value)
                 throw new ArgumentException("目标库已变更。");
+            _managementDialogScroll.JumpTo(0,0);
             _pendingManagement.Value = new(session, command,returnToQuery);
             _status.Value = command.IsBackfill ? "回填会写入目标 RP，相同时间/标签/字段可能覆盖已有值；请核对完整时间范围。" :
                 command.CqOperation==1 ? "连续查询创建后会周期性写入目标测量，相同时间/标签/字段可能覆盖已有值，请核对目标。" :
@@ -216,7 +217,7 @@ internal sealed partial class MainPage
             (_pendingManagement.Value is{} pending&&IsDeletion(pending.Command))||
             (_pendingServer.Value is{} server&&IsServerDeletion(server)))
             return new Div{Style="display:none;"};
-        string title=_createDatabaseMode.Value?"创建数据库":_serverMode.Value?
+        string title=_pendingManagement.Value is not null?"确认管理命令":_pendingServer.Value is not null?"确认服务器管理命令":_measurementSearchTarget.Value is not null?"查找测量":_createDatabaseMode.Value?"创建数据库":_serverMode.Value?
             ServerDialogTitle(session):
             _writeMode.Value?"数据写入 / Line Protocol":_advancedMode.Value?AdvancedDialogTitle():_retentionOnly.Value?"保留策略管理":"数据库管理";
         return new ResizableDialog{DialogId="management-dialog",Title=title,CanClose=!_busy.Value&&!_mutating.Value,
@@ -247,7 +248,6 @@ internal sealed partial class MainPage
         {
             var command = pending.Command;
             var confirmNodes = new List<Node> {
-                new Text("确认管理命令") { Class = "section" },
                 new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address),
                 new Div { Class = "status", Children = [new Text(_status.Value)] }
             };
@@ -264,6 +264,7 @@ internal sealed partial class MainPage
             ] });
             return new Div { Class = "panel", Children = [..confirmNodes] };
         }
+        if(_measurementSearchTarget.Value is not null) return BuildMeasurementSearchPanel();
         if(_createDatabaseMode.Value) return BuildCreateDatabasePanel(enabled, session, d);
         if(_writeMode.Value) return BuildWritePanel();
         if(_serverMode.Value) return BuildServerPanel();

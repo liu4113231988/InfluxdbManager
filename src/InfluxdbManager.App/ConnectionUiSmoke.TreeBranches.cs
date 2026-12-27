@@ -37,12 +37,32 @@ internal static partial class ConnectionUiSmoke
             Click(root,"tree-next-b");WaitFor(root,dispatcher,timeout.Token,"偏移 200");RequireOriginal();
             Require(FindOrNull(root.RootElement,"branch-measurement-62-7461696C") is not null&&FindOrNull(root.RootElement,duplicate) is null,"B page was not independently replaced.");
             Click(root,"tree-prev-b");WaitFor(root,dispatcher,timeout.Token,"偏移 0");RequireOriginal();
+            // Search in B without binding the existing A query or changing B's cached page.
+            ObjectClick(root,"db-b","SearchMeasurements");
+            Set(root,"measurement-search-term","tail");Click(root,"measurement-search-run");
+            WaitFor(root,dispatcher,timeout.Token,"查找结果：1 项");RequireOriginal();
+            Require(FindOrNull(root.RootElement,"branch-measurement-62-7461696C") is null,"Search replaced cached tree page.");
+            Click(root,"measurement-search-result-0");Set(root,"measurement-search-term","missing");
+            Require(FindOrNull(root.RootElement,"measurement-search-open") is null,"Editing search retained stale result action.");
+            Click(root,"measurement-search-run");WaitFor(root,dispatcher,timeout.Token,"查找结果：0 项");
+            Set(root,"measurement-search-term","tail");Click(root,"measurement-search-run");WaitFor(root,dispatcher,timeout.Token,"查找结果：1 项");
+            Click(root,"measurement-search-result-0");Click(root,"measurement-search-open");
+            Require(Value("query-db")=="b"&&Value("query-measurement")=="tail"&&Value("sql-editor").Contains("SELECT * FROM \"tail\""),"Search did not open a new query for exact database and measurement.");
+            Click(root,"query-tab-1");RequireOriginal();Click(root,"query-tab-close-2");
+            ObjectClick(root,"db-a","SearchMeasurements");Set(root,"measurement-search-term","x; DROP DATABASE a");
+            Require(Find(root.RootElement,"measurement-search-run").IsDisabled,"Unsafe search term enabled.");
+            Click(root,"back-to-query");RequireOriginal();
+            Set(root,"tree-filter","aonly");Click(root,"tree-search-measurements");WaitFor(root,dispatcher,timeout.Token,"查找结果：1 项");
+            Require(Find(root.RootElement,"measurement-search-result-0").TextContent=="aonly","Tree search shortcut did not use current keyword.");
+            Click(root,"back-to-query");Set(root,"tree-filter","");RequireOriginal();
+            Click(root,"menu-search-measurements");AssertSingleDialogHeading(root,"查找测量");Click(root,"back-to-query");
+            Console.WriteLine("MEASUREMENT_SEARCH: server lookup beyond loaded page, query target pinned, stale selection cleared, no unintended SELECT.");
             int count=requests.Count;Click(root,"tree-disclose-b");Require(FindOrNull(root.RootElement,duplicate) is null,"Collapse failed.");Click(root,"tree-disclose-b");
             Require(requests.Count==count&&FindOrNull(root.RootElement,duplicate) is not null,"Reopen unnecessarily queried or lost cached branch.");
             ObjectClick(root,"db-b","Refresh");WaitFor(root,dispatcher,timeout.Token,"测量列表：200 项");RequireOriginal();
             ObjectClick(root,duplicate,"NewQuery");Require(Value("query-db")=="b"&&Value("sql-editor").Contains("SELECT * FROM \"m\""),"New query used wrong duplicate measurement database.");
             Require(FindOrNull(root.RootElement,"branch-measurement-61-6D") is not null,"Tab switch collapsed other branch.");
-            Click(root,"query-tab-1");RequireOriginal();Click(root,"query-tab-close-2");
+            Click(root,"query-tab-1");RequireOriginal();Click(root,"query-tab-close-3");
             // Opening a destructive menu on another database must use its verified
             // branch identity, never a duplicate-name measurement in current A.
             OpenObjectMenu(root,duplicate);Require(!ObjectMenuItem(root,"DropMeasurement").IsDisabled,"Verified B measurement unavailable.");
@@ -80,6 +100,9 @@ internal static partial class ConnectionUiSmoke
             Require(first.StartsWith("GET /tree/query?",StringComparison.Ordinal),"Tree sent a non-read request.");requests.Enqueue(first);
             string response;
             if(first.Contains("q=SHOW DATABASES"))response=Page(++lists==1?["a","b","c","d","e","f"]:["a"]);
+            else if(first.Contains("db=b&q=SHOW MEASUREMENTS WITH MEASUREMENT =~ /(?i)tail/ LIMIT 200"))response=Page(["tail"]);
+            else if(first.Contains("db=b&q=SHOW MEASUREMENTS WITH MEASUREMENT =~ /(?i)missing/ LIMIT 200"))response=Page([]);
+            else if(first.Contains("db=a&q=SHOW MEASUREMENTS WITH MEASUREMENT =~ /(?i)aonly/ LIMIT 200"))response=Page(["aonly"]);
             else if(first.Contains("db=a&q=SHOW MEASUREMENTS"))response=Page(["m","aonly"]);
             else if(first.Contains("db=b&q=SHOW MEASUREMENTS"))
                 response=first.Contains("OFFSET 200")?Page(["tail"]):Page(new[]{"m"}.Concat(Enumerable.Range(0,199).Select(n=>"b"+n)));

@@ -68,3 +68,6 @@ ResizableDialog 继续基于 AwAUI Dialog.Root/Portal/Content 的模态屏蔽、
 
 ### Series 管理窗口（第 26 轮）
 共享弹窗头部最大化/还原与 ×，不再重复底部关闭。Series 管理单独绑定显式测量草稿，与左树当前加载页解耦；库级读取只读，筛选删除绑定类型化条件而非列表。BrowseSeriesAsync 在限定连接库内用只读 SHOW SERIES LIMIT/OFFSET 分批（最多 5000，过大减半），总量 100000、16 Mi 字符、2 分钟预算；非一致性快照，重复 key 拒绝。Series 虚拟列表使用独立 ScrollController 和上下占位，28 DIP 固定行高、20–80 视口行，共用可拖垂直轨道。超限显示已载入数，提供继续加载；传统元数据查看/导出仍保留分页 API。
+
+### 测量全库查找与标题一致性（第 27 轮）
+对象树的即时文本筛选仅对已显示对象，额外通过独立管理弹窗对当前选择库进行字面量名称查找。SearchMeasurementsPageAsync 仅构造固定 SHOW MEASUREMENTS WITH MEASUREMENT =~ /(?i)escaped/ LIMIT 200 OFFSET n，限制输入 128 字符和允许字符集、转义正则元字符及斜杠、验证库作用域和后端返回值，禁止任意正则、原始 SQL 和跨库。匹配页不覆写查询或树 Branch，结果选择前验证当前会话、目标、已返回名称和标签容量；新标签只生成 SELECT，不执行。原共享头部是弹窗唯一标题，确认阶段也使用头部，不用正文重复标题。

@@ -132,7 +132,6 @@ internal sealed partial class MainPage
     {
         bool enabled=!_busy.Value;var d=_writeDraft.Value;
         var items=new List<Node>{
-            new Text("数据写入 / Line Protocol 批量导入"){Class="section"},
             new Text("连接："+_active.Value?.Profile.Name+" · 目标库："+_queryDatabase.Value){Class="note"},
             new Div{Class="status",Children=[new Text(_status.Value)]},
             new Div{Class="row",Children=[

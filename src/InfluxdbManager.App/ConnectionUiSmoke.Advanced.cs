@@ -10,6 +10,15 @@ namespace InfluxdbManager.App;
 
 internal static partial class ConnectionUiSmoke
 {
+    private static void AssertSingleDialogHeading(UIRoot root,string title)
+    {
+        var frame=Walk(root.RootElement).Single(e=>e.Classes.Contains("app-dialog-frame"));
+        var heading=Walk(frame).Single(e=>e.Classes.Contains("app-dialog-title"));
+        Require(heading.TextContent==title,"Unexpected modal header: "+heading.TextContent);
+        var content=Walk(frame).Where(e=>e.Classes.Contains("section")).Select(e=>e.TextContent).ToArray();
+        Require(!content.Any(t=>t.StartsWith(title,StringComparison.Ordinal)),"Repeated modal heading: "+title);
+    }
+
     internal static void VerifyAdvancedManagement()
     {
         string dir=Path.Combine(Path.GetTempPath(),"influx-advanced-ui-"+Guid.NewGuid().ToString("N"));
@@ -26,6 +35,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
             Click(root,"measurement-m");ObjectClick(root,"db-a","ManageSeries");
+            AssertSingleDialogHeading(root,"Series 浏览与管理");
             Require(!Find(root.RootElement,"series-key").IsDisabled&&((InputElement)Find(root.RootElement,"series-measurement")).Value=="","Database-node Series dialog disables tag input or inherits stale measurement.");
             Set(root,"series-measurement","m");
             Set(root,"series-key","site");Set(root,"series-value","alpha");
@@ -49,6 +59,7 @@ internal static partial class ConnectionUiSmoke
             Require(posts.Count==1&&posts.First().Contains("WHERE \"site\" = 'beta'"),"Wrong filtered POST.");
 
             Click(root,"back-to-query");Click(root,"menu-manage-cq");WaitFor(root,dispatcher,timeout.Token,"连续查询：2 项");
+            AssertSingleDialogHeading(root,"连续查询（CQ）");
             Require(FindOrNull(root.RootElement,"series-filter") is null&&FindOrNull(root.RootElement,"backfill-start") is null,"CQ dialog contains unrelated forms.");
             Require(FindOrNull(root.RootElement,"cq-other") is null,"Cross-database CQ leaked.");
             Click(root,"cq-my_cq");Require(root.RootElement.TextContent.Contains("stored query")&&Find(root.RootElement,"cq-use-backfill").IsDisabled,"Unsupported CQ definition should be visible but not reusable.");
@@ -65,6 +76,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"manage-cancel");
             Require(posts.Count==1,"Cancel wrote CQ.");
             Click(root,"cq-reusable_cq");Click(root,"cq-use-backfill");
+            AssertSingleDialogHeading(root,"历史数据回填");
             string Value(string id)=>((InputElement)Find(root.RootElement,id)).Value;
             Require(Value("rollup-source")=="m"&&Value("rollup-extra-field-0")=="quality"&&Value("rollup-extra-output-0")=="total"&&
                 Value("backfill-start")==""&&Value("backfill-end")==""&&posts.Count==1,"CQ reuse lost typed fields, retained old dates, or wrote data.");

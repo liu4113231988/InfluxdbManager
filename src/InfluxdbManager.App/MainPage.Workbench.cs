@@ -55,6 +55,7 @@ internal sealed partial class MainPage
                 MenuAction("menu-refresh-databases", "刷新数据库", () => StartQuery(QueryAction.Databases), idle),
                 MenuAction("menu-create-database", unrestricted?"创建数据库…":"创建数据库…（限定库连接不可用）", OpenCreateDatabase, idle && unrestricted),
                 MenuAction("menu-manage-objects", "数据库管理…", OpenManagement, idle),
+                MenuAction("menu-search-measurements","查找测量…",OpenCurrentMeasurementSearch,idle&&MeasurementSearchCurrentTarget() is{} search&&CanSearchMeasurement(search)),
                 MenuAction("menu-manage-retention", "管理保留策略…", OpenRetentionManagement, idle && database),
                 MenuAction("menu-manage-series", "Series 浏览与管理…", () => OpenAdvanced(AdvancedFocus.Series), idle&&database),
                 MenuAction("menu-manage-cq", "连续查询…", () => OpenAdvanced(AdvancedFocus.Cq), idle&&database&&unrestricted),

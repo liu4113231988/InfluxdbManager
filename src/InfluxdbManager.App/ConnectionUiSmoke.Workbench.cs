@@ -138,7 +138,7 @@ internal static partial class ConnectionUiSmoke
             var menu=Walk(Find(root.RootElement,"menu-database")).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
             root.Input.Click(menu);Frame();
             var labels=Walk(root.RootElement).Where(e=>e.Classes.Contains("main-menu-label")).ToArray();
-            Require(labels.Length==12,"Missing menu rows.");
+            Require(labels.Length==13,"Missing menu rows.");
             var content=labels.Select(e=>e.Children[0].GetBoundingClientRect()).ToArray();
             Require(content.All(b=>Math.Abs(b.X-content[0].X)<2),"Main menu labels are not left-aligned: "+string.Join(",",content.Select(b=>b.X)));
             ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null&&FindOrNull(root.RootElement,"management-dialog-body") is not null,"Database menu did not open modal.");

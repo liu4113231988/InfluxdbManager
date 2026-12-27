@@ -270,40 +270,42 @@ internal sealed partial class MainPage
         bool cqAllowed=dbSelected&&_active.Value?.Profile.Database is null;
         var f=_filterDraft.Value;var d=_rollupDraft.Value;
         var items=new List<Node>{
-            new Text(AdvancedDialogTitle()){Class="section"},
             new Text("当前库："+_queryDatabase.Value+(_advancedFocus.Value==AdvancedFocus.Series?"":" · 当前测量："+_measurement.Value)){Class="note"},
-            new Div{Class="row",Children=[
-                ActionButton("advanced-measurements","刷新测量",()=>LoadMeasurementPage(0),enabled&&dbSelected)
-            ]},
-            new Div{Class="status",Children=[new Text(_status.Value)]},
-            new Text("Series 标签筛选"){Class="section"},
-            new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。"){Class="note"},
-            Field("测量名称（筛选目标）","series-measurement",_seriesMeasurement.Value,EditSeriesMeasurement,enabled&&dbSelected),
-            new Div{Class="series-filter-pair",Children=[
-                Field("Tag Key 1","series-key",f.Key,v=>EditFilter(x=>x with{Key=v}),enabled&&dbSelected),
-                Field("Tag Value 1","series-value",f.Value,v=>EditFilter(x=>x with{Value=v}),enabled&&dbSelected)]},
-            new Div{Class="series-filter-pair",Children=[
-                Field("Tag Key 2（可选）","series-key2",f.Key2,v=>EditFilter(x=>x with{Key2=v}),enabled&&dbSelected),
-                Field("Tag Value 2（可选）","series-value2",f.Value2,v=>EditFilter(x=>x with{Value2=v}),enabled&&dbSelected)]},
-            new Div{Class="row",Children=[
-                ActionButton("series-filter","查询 Series",()=>LoadAdvancedSeries(0),enabled&&dbSelected&&!string.IsNullOrWhiteSpace(_seriesMeasurement.Value)),
-                ActionButton("series-db","库级浏览（只读）",()=>LoadDatabaseSeries(0),enabled&&dbSelected),
-                ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled&&_seriesOffset.Value>0),
-                ActionButton("series-next","加载后续记录",()=>NavigateSeries(_seriesOffset.Value+(_filteredSeries.Value?.Keys.Count??0)),enabled&&_filteredSeries.Value is{HasMore:true} more&&more.Keys.Count>0&&(long)more.Offset+more.Keys.Count<=1_000_000),
-                ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
-                    enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0)
-            ]}
+            new Div{Class="status",Children=[new Text(_status.Value)]}
         };
-        if(_filteredSeries.Value is{} page)
-        {
-            items.Add(new Text(page.HasMore?$"当前已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）；达到窗口/内存上限，可加载后续记录。":$"已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）。"){Class="note"});
-            items.Add(BuildVirtualSeries(page));
-        }
+        if(_advancedFocus.Value!=AdvancedFocus.Series)
+            items.Add(new Div{Class="row",Children=[ActionButton("advanced-measurements","刷新测量",()=>LoadMeasurementPage(0),enabled&&dbSelected)]});
+        int commonCount=items.Count;
         if(_advancedFocus.Value==AdvancedFocus.Series)
-            return new Div{Class="panel",Children=[..items.Where((_,index)=>index!=2)]};
+        {
+            items.AddRange([
+                new Text("Series 标签筛选"){Class="section"},
+                new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。"){Class="note"},
+                Field("测量名称（筛选目标）","series-measurement",_seriesMeasurement.Value,EditSeriesMeasurement,enabled&&dbSelected),
+                new Div{Class="series-filter-pair",Children=[
+                    Field("Tag Key 1","series-key",f.Key,v=>EditFilter(x=>x with{Key=v}),enabled&&dbSelected),
+                    Field("Tag Value 1","series-value",f.Value,v=>EditFilter(x=>x with{Value=v}),enabled&&dbSelected)]},
+                new Div{Class="series-filter-pair",Children=[
+                    Field("Tag Key 2（可选）","series-key2",f.Key2,v=>EditFilter(x=>x with{Key2=v}),enabled&&dbSelected),
+                    Field("Tag Value 2（可选）","series-value2",f.Value2,v=>EditFilter(x=>x with{Value2=v}),enabled&&dbSelected)]},
+                new Div{Class="row",Children=[
+                    ActionButton("series-filter","查询 Series",()=>LoadAdvancedSeries(0),enabled&&dbSelected&&!string.IsNullOrWhiteSpace(_seriesMeasurement.Value)),
+                    ActionButton("series-db","库级浏览（只读）",()=>LoadDatabaseSeries(0),enabled&&dbSelected),
+                    ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled&&_seriesOffset.Value>0),
+                    ActionButton("series-next","加载后续记录",()=>NavigateSeries(_seriesOffset.Value+(_filteredSeries.Value?.Keys.Count??0)),enabled&&_filteredSeries.Value is{HasMore:true} more&&more.Keys.Count>0&&(long)more.Offset+more.Keys.Count<=1_000_000),
+                    ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
+                        enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0)
+                ]}
+            ]);
+            if(_filteredSeries.Value is{} page)
+            {
+                items.Add(new Text(page.HasMore?$"当前已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）；达到窗口/内存上限，可加载后续记录。":$"已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）。"){Class="note"});
+                items.Add(BuildVirtualSeries(page));
+            }
+            return new Div{Class="panel",Children=[..items]};
+        }
         int cqStart=items.Count;
         items.AddRange([
-            new Text("连续查询（CQ）"){Class="section"},
             new Text(cqAllowed?"当前库 CQ；查看定义预览，可复制完整原文。":"限定库连接不读取全服务器 CQ 列表，请使用非限定连接管理 CQ。"){Class="note"},
             ActionButton("cq-load","刷新 CQ",LoadCqs,enabled&&cqAllowed),
             Field("筛选 CQ 名称","cq-filter",_cqFilter.Value,v=>{_cqFilter.Value=v;_chosenCq.Value=null;},enabled&&cqAllowed)
@@ -359,7 +361,7 @@ internal sealed partial class MainPage
         ]);
         int backfillStart=items.Count;
         items.AddRange([
-            new Text("历史回填"){Class="section"},
+            new Text("回填时间范围"){Class="section"},
             new Text("UTC 开始含、截止不含；只允许完整对齐桶，最多 31 天 / 10000 桶，写入前必须预览。目标相同时间/Tag/Field 可能覆盖。"){Class="note"},
             Field("开始 UTC（例如 2026-12-01T00:00:00Z）","backfill-start",d.Start,v=>EditRollup(x=>x with{Start=v}),enabled&&dbSelected),
             Field("截止 UTC","backfill-end",d.End,v=>EditRollup(x=>x with{End=v}),enabled&&dbSelected),
@@ -380,9 +382,9 @@ internal sealed partial class MainPage
         }
         var focus=_advancedFocus.Value;
         if(focus==AdvancedFocus.Cq)
-            return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(cqStart).Take(backfillStart-cqStart)]};
+            return new Div{Class="panel",Children=[..items.Take(commonCount),..items.Skip(cqStart).Take(backfillStart-cqStart)]};
         if(focus==AdvancedFocus.Backfill)
-            return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(rollupStart).Take(cqFormStart-rollupStart),..items.Skip(backfillStart)]};
+            return new Div{Class="panel",Children=[..items.Take(commonCount),..items.Skip(rollupStart).Take(cqFormStart-rollupStart),..items.Skip(backfillStart)]};
         throw new InvalidOperationException("Unknown advanced management focus.");
     }
 }

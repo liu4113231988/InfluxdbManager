@@ -1418,7 +1418,9 @@ internal sealed partial class MainPage : Component
         .workspace { flex:1; min-height:0; min-width:0; display:flex; }
         .side { height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); border-right:1px solid var(--aw-border); }
         .side-heading { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border-bottom:1px solid var(--aw-border); font-size:14px; font-weight:600; }
-        .tree-filter { padding:6px 8px; flex-shrink:0; }
+        .tree-filter { padding:6px 8px; flex-shrink:0; display:flex; flex-direction:row; gap:4px; align-items:center; }
+        .database-list.measurement-search-list { max-height:none; }
+        .measurement-search-row { width:100%; min-width:0; text-align:left; justify-content:flex-start; flex-shrink:0; }
         .tree-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:auto; display:flex; flex-direction:column; gap:0; padding:4px; }
         .tree-db-line { display:flex;flex-direction:row;align-items:center;min-width:0;flex-shrink:0;padding-left:16px; }
         .tree-db-title { flex:1;min-width:0; }
@@ -1606,8 +1608,9 @@ internal sealed partial class MainPage : Component
             new Div { Class = "side-heading", Children = [
                 new Text("连接对象")
             ] },
-            _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选数据库/测量", Watermark="筛选数据库 / 测量",
-                Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="width:100%;" }] } : new Div { Style="display:none;" },
+            _queryMode.Value ? new Div { Class = "tree-filter", Children = [new TextBoxCtl { Id="tree-filter", AriaLabel="筛选已显示数据库/测量", Watermark="筛选已显示对象",
+                Text=_treeFilter.Value, TextChanged=v=>_treeFilter.Value=v, IsEnabled=!busy, Style="flex:1;min-width:0;" },
+                ActionButton("tree-search-measurements","查找",OpenCurrentMeasurementSearch,!busy&&MeasurementSearchCurrentTarget() is{} search&&CanSearchMeasurement(search)) ] } : new Div { Style="display:none;" },
             new Div { Class = "tree-scroll", Children = [..tree] }
         ] };
         Node content = _queryMode.Value ? BuildQueryPanel() : _configurationMode.Value ? BuildConfigurationPanel() :
