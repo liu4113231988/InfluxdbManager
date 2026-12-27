@@ -34,7 +34,14 @@ internal static partial class ConnectionUiSmoke
             Click(root,"config-back");Click(root,"new");Set(root,"name","write fixture");
             Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/lp");Click(root,"open-query");
             WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
-            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");Click(root,"menu-manage-write");AssertSingleDialogHeading(root,"数据写入 / Line Protocol");
+            Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
+            Set(root,"sql-editor","SELECT * FROM point");
+            Click(root,"configuration-import");WaitFor(root,dispatcher,timeout.Token,"导入预览：新增 0");
+            AssertSingleDialogHeading(root,"连接导入预览");
+            Require(FindOrNull(root.RootElement,"sql-editor") is not null&&store.Load().Items.Count==2,"Import preview suspended query or changed data.");
+            Click(root,"config-back");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT * FROM point","Cancel import lost editor.");
+            Click(root,"menu-manage-write");AssertSingleDialogHeading(root,"数据写入 / Line Protocol");
             Set(root,"write-measurement","point");Set(root,"write-value","9007199254740993");Click(root,"write-type-Integer");
             Click(root,"write-point-preview");WaitFor(root,dispatcher,timeout.Token,"预览验证通过：1 个点");
             Require(writes.IsEmpty&&root.RootElement.TextContent.Contains("9007199254740993i"),"Preview sent or changed Int64.");

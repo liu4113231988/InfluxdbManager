@@ -2,7 +2,7 @@
 
 基于 .NET 10 LTS 和 AwAUI 的新版 InfluxDB 1.x 桌面管理工具，目标兼容 InfluxDB 1.12.x 及 MiniInflux，首期仅支持 **Windows x64 Native AOT**。
 
-主工作台采用经典数据库管理器布局：无箭头顶部菜单、原创应用图标和上下文 SVG 图标工具栏、三类对象原生右键菜单、独立管理连接与编辑设置弹窗（主机/端口/SSL、完整 URL、Test/Ping）、左侧自动加载可收合活动连接对象、右上 InfluxQL 编辑器、右下结果集、可拖动分割线及底部状态栏。查询区只保留查询相关操作；数据库、保留策略、Series 管理、连续查询、历史回填、数据写入/LP、用户/权限（或 MiniInflux Token）、服务器诊断、服务器统计、运行查询各自通过顶部菜单、工具栏或对象树右键直达对应独立弹窗，不需要在管理弹窗内部来回切换；弹窗统一标题栏 × 关闭，支持最大化/还原、边缘拖动缩放及正文滚动，不重复显示标题或关闭按钮。
+主工作台采用经典数据库管理器布局：无箭头顶部菜单、原创应用图标和上下文 SVG 图标工具栏、三类对象原生右键菜单、独立管理连接与编辑设置弹窗（主机/端口/SSL、完整 URL、Test/Ping）、左侧自动加载可收合活动连接对象、右上 InfluxQL 编辑器、右下结果集、可拖动分割线及底部状态栏。查询区只保留查询相关操作；数据库、保留策略、Series 管理、连续查询、历史回填、数据写入/LP、用户/权限（或 MiniInflux Token）、服务器诊断、服务器统计、运行查询各自通过顶部菜单、工具栏或对象树右键直达对应独立弹窗，不需要在管理弹窗内部来回切换；系统设置、关于与连接导入预览也使用独立弹窗，保持原查询工作台。弹窗统一标题栏 × 关闭，支持最大化/还原、边缘拖动缩放及正文滚动，不重复显示标题或关闭按钮。
 
 目前已完成连接管理、多连接会话、分层元数据对象浏览、指定库测试和只读测量预览（最多 200 行）及多语句只读 InfluxQL 编辑器（语法着色/补全/快捷键/历史）、默认完整读取、按真正结果集分页（结果区可设每页 100–100000 条、跳页/跳行，虚拟列表连续滚动、查询耗时与按屏幕大小受限的可见窗口，包含显式有界快速预览）、跨批次选行、原值 CSV/JSON 流式导出、当前批排序及多种时间显示，以及数据库、保留策略、测量和明确测量全部 Series 的管理面板，以及库级/测量级 Series 虚拟列表与标签筛选删除、全库测量查找、同连接独立查询标签与数据库分支、多字段 CQ 定义管理、受支持 CQ 定义复用与历史聚合回填、用户/权限、MiniInflux 命名 Token、诊断、统计和运行查询终止、结构化点写入、Line Protocol 批量文件导入、新版连接导入导出和持久化设置。InfluxDB 1.12.3 和 MiniInflux v0.11.0 隔离实例已验证上述管理功能；仍非完整查询/管理工具。原功能逐项对照见 [FEATURE_PARITY](docs/FEATURE_PARITY.md)。
 
@@ -27,7 +27,7 @@ $p = Start-Process ./artifacts/win-x64-aot/InfluxdbManager.exe -ArgumentList "--
 if ($p.ExitCode -ne 0) { throw "Native smoke test failed: $($p.ExitCode)" }
 ```
 
-CI 验证 Windows 原生构建、自检、实际启动/关闭、独立 GridProbe 和候选 ZIP。正式发行 ZIP 自下一版本起仅包含 InfluxdbManager.exe；适用的第三方许可作为同一 Release 的 THIRD-PARTY-NOTICES.zip 独立附件提供。CI 测试候选仍附第三方许可及 BUILD_INFO.txt（精确提交、版本、构建类型及 Actions 地址），每次 CI 从已验证候选生成并核验正式格式预览。README、开发文档与 [Windows 测试指南](docs/WINDOWS_TEST_GUIDE.md) 留在仓库，发布说明留在 Releases 页面；正式版请从 Releases 下载匹配的 SHA256SUMS.txt，候选包须使用本次构建的 SHA256SUMS.txt，不混用。仅明确以 Release v<版本> 提交且 Windows、GridProbe、发行包验证三个 job 都成功时发布对应标签及已核验 ZIP；普通推送不会发版。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
+CI 验证 Windows 原生构建、自检、实际启动/关闭、独立 GridProbe 和候选 ZIP。正式发行 ZIP 自 v1.0.2 起仅包含 InfluxdbManager.exe；适用的第三方许可作为同一 Release 的 THIRD-PARTY-NOTICES.zip 独立附件提供。CI 测试候选仍附第三方许可及 BUILD_INFO.txt（精确提交、版本、构建类型及 Actions 地址），每次 CI 从已验证候选生成并核验正式格式预览。README、开发文档与 [Windows 测试指南](docs/WINDOWS_TEST_GUIDE.md) 留在仓库，发布说明留在 Releases 页面；正式版请从 Releases 下载匹配的 SHA256SUMS.txt，候选包须使用本次构建的 SHA256SUMS.txt，不混用。仅明确以 Release v<版本> 提交且 Windows、GridProbe、发行包验证三个 job 都成功时发布对应标签及已核验 ZIP；普通推送不会发版。所有代码在默认主分支进行普通提交，每项功能必须同时更新迁移清单和验证记录。
 
 ## 真实数据库回归（Linux 隔离测试环境，非 Linux 发布）
 

@@ -91,7 +91,7 @@ internal sealed partial class MainPage
             bool current=ReferenceEquals(session.Tab,tab);
             string db=current?_queryDatabase.Value:tab.Snapshot?.Database??"";
             string name="查询 "+tab.Number+(db.Length==0?"":" · "+new ResultValue(ResultValueKind.String,db).DisplayText(18));
-            var select=ActionButton("query-tab-"+tab.Number,name,()=>SwitchQueryTab(session,tab),idle,current);
+            var select=ActionButton("query-tab-"+tab.Number,name,()=>SwitchQueryTab(session,tab),idle);
             select.AriaLabel=name;
             var children=new List<Node>{select};
             if(session.Tabs.Count>1)

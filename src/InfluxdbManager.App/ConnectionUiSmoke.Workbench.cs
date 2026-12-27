@@ -90,6 +90,25 @@ internal static partial class ConnectionUiSmoke
             Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("integer"),"Fields did not display in result pane.");ClickLayout("metadata-back");
             Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("查询完成：1 个结果集 / 1 行");
             CheckLayout(1280,800);
+            int beforeInfo=requests.Count;
+            ClickLayout("menu-about");AssertSingleDialogHeading(root,"关于 InfluxdbManager");
+            Require(FindOrNull(root.RootElement,"configuration-dialog") is not null&&FindOrNull(root.RootElement,"settings-save") is null&&
+                root.RootElement.TextContent.Contains(ManagerApplication.VersionLabel),"About menu still routes to editable settings.");
+            Require(FindOrNull(root.RootElement,"result-0-1") is not null,"About replaced the query workspace.");
+            ClickLayout("config-back");
+            ClickLayout("configuration-settings");AssertSingleDialogHeading(root,"系统设置");
+            Require(FindOrNull(root.RootElement,"settings-save") is not null&&FindOrNull(root.RootElement,"result-0-1") is not null,"Settings did not preserve query workspace.");
+            Set(root,"settings-batch","2");ClickLayout("config-back");
+            ClickLayout("configuration-settings");
+            Require(((InputElement)Find(root.RootElement,"settings-batch")).Value=="1000","Closing settings saved unsaved draft.");
+            ClickLayout("configuration-dialog-maximize");Frame();
+            var configFrame=Walk(root.RootElement).Single(e=>e.Classes.Contains("app-dialog-frame")).GetBoundingClientRect();
+            var settingsSave=Bounds("settings-save");
+            Require(configFrame.Width>1100&&settingsSave.Y+settingsSave.Height<=800&&settingsSave.Height>=20,"Maximized settings footer clipped: "+configFrame+" / "+settingsSave);
+            ClickLayout("configuration-dialog-maximize");ClickLayout("config-back");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&
+                FindOrNull(root.RootElement,"result-0-1") is not null&&requests.Count==beforeInfo,"Configuration modal reloaded or lost query.");
+            CheckLayout(1280,800);
             Require(!Find(root.RootElement,"object-explorer").TextContent.Contains("右键操作"),"Redundant right-click heading is visible.");
             Require(Find(root.RootElement,"result-0-0").TextContent.Contains("2026-12-26T00:00:00.123456789Z"),"Rendered precise time lost.");
             var before=Bounds("object-explorer").Width;var top=Bounds("editor-pane").Height;

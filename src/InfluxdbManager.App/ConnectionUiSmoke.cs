@@ -369,6 +369,7 @@ internal static partial class ConnectionUiSmoke
             {
                 "configuration-import" or "configuration-export" => "menu-file",
                 "configuration-settings" => "menu-tools",
+                "menu-about" => "menu-help",
                 "metadata-export-page" or "metadata-export-all" or "metadata-export-json" => "metadata-export-menu",
                 "menu-search-measurements" or "menu-manage-series" or "menu-manage-cq" or "menu-manage-backfill" or "menu-manage-write" or "menu-create-database" or "menu-manage-server" or "menu-manage-retention" or "menu-running" or "menu-statistics" or "menu-diagnostics" => "menu-database",
                 "run-disk" or "run-current-disk" or "preview-stream-all" or "preview-stream-current" or "cancel-sql" => "query-more-run",

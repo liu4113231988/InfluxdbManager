@@ -14,6 +14,9 @@ internal sealed partial class MainPage
     private readonly State<ManagerSettings> _settings=new(new());
     private readonly State<bool> _settingsWritable=new(false);
     private readonly State<bool> _configurationMode=new(false);
+    private readonly State<bool> _aboutMode=new(false);
+    private readonly State<string> _settingsNotice=new("");
+    private readonly ScrollController _configurationScroll=DialogController(),_importScroll=DialogController();
     private readonly State<ConnectionMergePlan?> _importPlan=new((ConnectionMergePlan?)null);
     private string _settingsRevision="";
     private sealed record SettingsDraft(UiTheme Theme=UiTheme.System,string Metadata="15",string Full="10",string Batch="1000",string Write="60",ResultTimeMode TimeMode=ResultTimeMode.Raw)
@@ -37,8 +40,9 @@ internal sealed partial class MainPage
     }
     private void OpenSettings()
     {
-        if(_queryMode.Value||_busy.Value)return;
-        _importPlan.Value=null;_settingsDraft.Value=SettingsDraft.From(_settings.Value);_configurationMode.Value=true;
+        if(_busy.Value||_mutating.Value||_managementMode.Value)return;
+        _configurationScroll.JumpTo(0,0);_settingsNotice.Value=_settingsWritable.Value?"":"设置文件异常，无法保存。";
+        _aboutMode.Value=false;_importPlan.Value=null;_settingsDraft.Value=SettingsDraft.From(_settings.Value);_configurationMode.Value=true;
     }
     private void SaveSettings()
     {
@@ -48,13 +52,27 @@ internal sealed partial class MainPage
             var s=_settingsDraft.Value.Value();s.Validate();
             var snapshot=_settingsStore.Save(s,_settingsRevision);
             _settingsRevision=snapshot.Revision;_settings.Value=snapshot.Settings;
-            _status.Value="设置已保存。连接元数据超时在重新打开查询会话后生效。";ApplyTheme();
+            _settingsNotice.Value="设置已保存。连接元数据超时在重新打开查询会话后生效。";ApplyTheme();
         }
-        catch(InvalidOperationException){_status.Value="其他进程已修改设置，请重启加载，未覆盖。";}
-        catch(Exception ex) when(ex is FormatException or OverflowException or ArgumentException){_status.Value="设置范围无效，请检查各项数值。";}
-        catch{_status.Value="设置保存失败，原文件保留。";}
+        catch(InvalidOperationException){_settingsNotice.Value="其他进程已修改设置，请重启加载，未覆盖。";}
+        catch(Exception ex) when(ex is FormatException or OverflowException or ArgumentException){_settingsNotice.Value="设置范围无效，请检查各项数值。";}
+        catch{_settingsNotice.Value="设置保存失败，原文件保留。";}
     }
-    private void ResetConfiguration(){_configurationMode.Value=false;_importPlan.Value=null;}
+    private void OpenAbout()
+    {
+        if(_busy.Value||_mutating.Value||_managementMode.Value)return;
+        _configurationScroll.JumpTo(0,0);_importPlan.Value=null;_aboutMode.Value=true;_configurationMode.Value=true;
+    }
+    private void ResetConfiguration(){_configurationMode.Value=false;_aboutMode.Value=false;_importPlan.Value=null;}
+    private void CloseConfiguration()
+    {
+        if(_busy.Value)
+        {
+            InvalidateRequest();_busy.Value=false;
+            _status.Value="已取消文件操作。";
+        }
+        ReturnFromConfiguration();
+    }
     private void ReturnFromConfiguration()
     {
         ResetConfiguration();
@@ -79,7 +97,7 @@ internal sealed partial class MainPage
     }
     private void StartArchive(bool import)
     {
-        if(_busy.Value||_queryMode.Value||!_canSave.Value)return;
+        if(_busy.Value||_mutating.Value||_managementMode.Value||!_canSave.Value)return;
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
         var provider=Root?.Platform.Files;
         if(_localPicker is null&&provider?.IsSupported!=true){_status.Value="文件选择器不可用。";return;}
@@ -124,35 +142,64 @@ internal sealed partial class MainPage
         if(plan.Added.Count==0){ReturnFromConfiguration();_status.Value="没有新增连接。";return;}
         if(Persist(plan.Items)){ReturnFromConfiguration();_status.Value=$"已合并 {plan.Added.Count} 个连接，现有连接未覆盖。";}
     }
+    private Node BuildConfigurationDialog()
+    {
+        if(!_configurationMode.Value)return new Div{Style="display:none;"};
+        bool about=_aboutMode.Value, busy=_busy.Value;
+        var plan=_importPlan.Value;
+        return new ResizableDialog{DialogId="configuration-dialog",
+            Title=about?"关于 InfluxdbManager":plan is not null?"连接导入预览":busy?"连接文件操作":"系统设置",
+            CloseId="config-back",CloseRequested=CloseConfiguration,DefaultWidth=about?480:620,DefaultHeight=about?320:570,
+            Children=[new Div{Class="management-dialog-body",Children=[
+                DialogScroll((Div)BuildConfigurationPanel(),_configurationScroll,"configuration-scroll"),
+                new Div{Class="management-footer",Children=[
+                    new Div{Class="dialog-spacer"},
+                    ..(about||busy?Array.Empty<Node>():plan is not null?
+                        new Node[]{ActionButton("config-import-confirm","确认合并",()=>ConfirmImport(plan),true,true)}:
+                        new Node[]{ActionButton("settings-defaults","恢复默认值",()=>_settingsDraft.Value=new()),
+                            ActionButton("settings-save","保存并应用",SaveSettings,_settingsWritable.Value,true)})
+                ],Style=about||busy?"display:none;":null}
+            ]}]};
+    }
     private Node BuildConfigurationPanel()
     {
-        bool enabled=!_busy.Value;
-        if(_busy.Value)return new Div{Class="panel",Children=[new Text(_status.Value),ActionButton("config-cancel-busy","取消",()=>{ClearTest();_status.Value="已取消。";})]};
+        if(_busy.Value)return new Div{Class="panel",Children=[new Text(_status.Value){Class="status"}]};
+        if(_aboutMode.Value)return new Div{Class="panel about-panel",Children=[
+            new Div{Class="about-brand",Children=[WorkbenchGlyph("database",32),
+                new Div{Class="about-identity",Children=[
+                    new Text("InfluxdbManager"){Class="about-name"},
+                    new Text(ManagerApplication.VersionLabel){Class="about-version"}]}]},
+            new Text("InfluxDB 1.x / MiniInflux 数据库管理工具"){Class="note"},
+            new Div{Class="about-facts",Children=[
+                new Div{Class="about-fact",Children=[new Text("运行平台"){Class="note"},new Text("Windows x64 · Native AOT")]},
+                new Div{Class="about-fact",Children=[new Text("开发框架"){Class="note"},new Text(".NET 10 · AwAUI")]},
+                new Div{Class="about-fact",Children=[new Text("查询语言"){Class="note"},new Text("InfluxQL")]}
+            ]}
+        ]};
         if(_importPlan.Value is{} plan)
             return new Div{Class="panel",Children=[
-                new Text("新版连接导入预览"){Class="section"},new Text(_status.Value){Class="status"},
-                new Text("只合并新增；相同项跳过、同名不同配置自动重命名，不替换已有连接。"),
-                new Div{Class="database-list",Children=[..plan.Added.Take(200).Select(x=>(Node)new Text(x))]},
-                new Div{Class="row",Children=[ActionButton("config-import-confirm","确认合并",()=>ConfirmImport(plan),enabled,true),ActionButton("config-back","取消",ReturnFromConfiguration,enabled)]}
+                new Text(_status.Value){Class="status"},
+                new Text("只合并新增；相同项跳过、同名不同配置自动重命名，不替换已有连接。"){Class="note"},
+                DialogScroll(new Div{Class="database-list",Children=[..plan.Added.Take(200).Select(x=>(Node)new Text(x))]},_importScroll,"configuration-import-list",110)
             ]};
         var d=_settingsDraft.Value;
-        return new Div{Class="panel",Children=[
-            new Text("系统设置"){Class="section"},
-
-            new Div{Class="row",Children=[..Enum.GetValues<UiTheme>().Select(theme=>(Node)ActionButton("settings-theme-"+theme,theme==UiTheme.Light?"浅色":theme==UiTheme.Dark?"深色":"跟随系统",()=>_settingsDraft.Value=d with{Theme=theme},enabled,d.Theme==theme))]},
-            Field("元数据与普通查询超时（5–120 秒）","settings-metadata",d.Metadata,v=>_settingsDraft.Value=_settingsDraft.Value with{Metadata=v},enabled),
-            Field("完整查询/导出超时（1–30 分钟）","settings-full",d.Full,v=>_settingsDraft.Value=_settingsDraft.Value with{Full=v},enabled),
+        return new Div{Class="panel settings-panel",Children=[
+            new Text("外观与显示"){Class="settings-section"},
+            new Div{Class="row",Children=[..Enum.GetValues<UiTheme>().Select(theme=>(Node)ActionButton("settings-theme-"+theme,theme==UiTheme.Light?"浅色":theme==UiTheme.Dark?"深色":"跟随系统",()=>_settingsDraft.Value=_settingsDraft.Value with{Theme=theme},true,d.Theme==theme))]},
             new Text("时间列默认显示（原始值复制/导出不改变）"){Class="note"},
-            new Div{Class="row",Children=[..Enum.GetValues<ResultTimeMode>().Select(mode=>(Node)ActionButton("settings-time-"+mode,TimeModeLabel(mode),()=>_settingsDraft.Value=_settingsDraft.Value with{TimeMode=mode},enabled,d.TimeMode==mode))]},
-            Field("导入每批最大点数（1–5000）","settings-batch",d.Batch,v=>_settingsDraft.Value=_settingsDraft.Value with{Batch=v},enabled),
-            Field("单批写入请求超时（5–120 秒）","settings-write",d.Write,v=>_settingsDraft.Value=_settingsDraft.Value with{Write=v},enabled),
-            new Div{Class="row",Children=[ActionButton("settings-save","保存并应用",SaveSettings,enabled&&_settingsWritable.Value,true),
-                ActionButton("settings-defaults","恢复默认值",()=>_settingsDraft.Value=new(),enabled),ActionButton("config-back","关闭",ReturnFromConfiguration,enabled)]},
-            new Div{Class="status",Children=[new Text(_status.Value)]},
-            new Text("关于 InfluxdbManager"){Class="section"},
-            new Text($"InfluxdbManager {ManagerApplication.VersionLabel} · .NET 10 · AwAUI · Windows x64 Native AOT"),
-            new Text("支持 InfluxDB 1.12.x / MiniInflux。"){Class="note"},
-            new Text("连接导入导出仅支持新版格式；不迁移旧 InfluxDBStudio 配置，导入导出不包含认证密钥。"){Class="note"}
+            new Div{Class="row",Children=[..Enum.GetValues<ResultTimeMode>().Select(mode=>(Node)ActionButton("settings-time-"+mode,TimeModeLabel(mode),()=>_settingsDraft.Value=_settingsDraft.Value with{TimeMode=mode},true,d.TimeMode==mode))]},
+            new Text("查询与连接"){Class="settings-section"},
+            new Div{Class="settings-pair",Children=[
+                Field("元数据与普通查询超时（秒）","settings-metadata",d.Metadata,v=>_settingsDraft.Value=_settingsDraft.Value with{Metadata=v},true),
+                Field("完整查询/导出超时（分钟）","settings-full",d.Full,v=>_settingsDraft.Value=_settingsDraft.Value with{Full=v},true)
+            ]},
+            new Text("写入与导入"){Class="settings-section"},
+            new Div{Class="settings-pair",Children=[
+                Field("导入每批最大点数","settings-batch",d.Batch,v=>_settingsDraft.Value=_settingsDraft.Value with{Batch=v},true),
+                Field("单批写入超时（秒）","settings-write",d.Write,v=>_settingsDraft.Value=_settingsDraft.Value with{Write=v},true)
+            ]},
+            new Text("超时：5–120 秒 / 1–30 分钟；每批 1–5000 点。"){Class="note"},
+            new Div{Class="dialog-status",Style=_settingsNotice.Value.Length==0?"display:none;":null,Children=[new Text(_settingsNotice.Value)]}
         ]};
     }
 }

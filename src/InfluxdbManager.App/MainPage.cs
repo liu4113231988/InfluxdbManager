@@ -1417,7 +1417,7 @@ internal sealed partial class MainPage : Component
         :root[data-aw-fluent] .editor-input:focus { outline:0px solid transparent; outline-width:0px; outline-style:none; border-color:var(--aw-text-muted); }
         .workspace { flex:1; min-height:0; min-width:0; display:flex; }
         .side { height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); border-right:1px solid var(--aw-border); }
-        .side-heading { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border-bottom:1px solid var(--aw-border); font-size:14px; font-weight:600; }
+        .side-heading { background-color:var(--aw-bg); flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border-bottom:1px solid var(--aw-border); font-size:14px; font-weight:600; }
         .tree-filter { padding:6px 8px; flex-shrink:0; display:flex; flex-direction:row; gap:4px; align-items:center; }
         .database-list.measurement-search-list { max-height:none; }
         .measurement-search-row { width:100%; min-width:0; text-align:left; justify-content:flex-start; flex-shrink:0; }
@@ -1447,12 +1447,14 @@ internal sealed partial class MainPage : Component
         .query-document-host { width:100%;height:100%;min-height:0;min-width:0;display:flex;flex-direction:column; }
         .query-tabs { display:flex;flex-direction:row;align-items:center;gap:3px;padding:2px 5px;border-bottom:1px solid var(--aw-border);background-color:var(--aw-bg);overflow-x:auto;overflow-y:hidden;flex-shrink:0;height:32px; }
         .query-tab { display:flex;flex-direction:row;align-items:center;flex-shrink:0;border:1px solid var(--aw-border);border-radius:4px; }
-        .query-tab.active { background-color:var(--aw-surface); }
+        .query-tab.active { background-color:var(--aw-surface); border-top:2px solid var(--aw-accent); }
+        .query-tab.active .aw-button { color:var(--aw-text); }
+        .query-tab.active .aw-button:first-child { font-weight:600; }
         .query-tab .aw-button,.query-tabs > .aw-button { min-height:24px;padding:2px 7px;font-size:12px;border-radius:3px;border-color:transparent; }
         .query-splitter { width:100%; height:100%; flex:1; min-height:0; min-width:0; background-color:var(--aw-bg); }
         .query-splitter > div { min-height:0; }
         .editor-pane,.result-pane { width:100%; height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); overflow:hidden; gap:0; }
-        .pane-heading { padding:5px 9px; flex-shrink:0; min-height:34px; display:flex; flex-direction:row; gap:10px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--aw-border); }
+        .pane-heading { background-color:var(--aw-bg); padding:5px 9px; flex-shrink:0; min-height:34px; display:flex; flex-direction:row; gap:10px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--aw-border); }
         .pane-title { font-weight:600; font-size:14px; }
         .query-context,.work-toolbar { padding:4px 8px; flex-shrink:0; display:flex; flex-direction:row; align-items:center; gap:5px; flex-wrap:wrap; }
         .work-toolbar { border-bottom:1px solid var(--aw-border); }
@@ -1482,10 +1484,12 @@ internal sealed partial class MainPage : Component
         .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; }
         .app-dialog-overlay { position:fixed; inset:0; pointer-events:none; background-color:#0006; }
         .app-dialog-frame { position:fixed; display:flex; flex-direction:column; align-items:stretch; gap:0; padding:0; min-width:0; min-height:0; border:1px solid var(--aw-border); border-radius:6px; background-color:var(--aw-surface); color:var(--aw-text); overflow:hidden; }
-        .app-dialog-header { display:flex; flex-direction:row; align-items:center; min-height:40px; padding:6px 14px; gap:8px; flex-shrink:0; border-bottom:1px solid var(--aw-border); }
+        .app-dialog-header { background-color:var(--aw-bg); display:flex; flex-direction:row; align-items:center; min-height:40px; padding:6px 14px; gap:8px; flex-shrink:0; border-bottom:1px solid var(--aw-border); }
         .app-dialog-title { font-size:16px; font-weight:600; flex:1; min-width:0; overflow-wrap:anywhere; }
         .dialog-size-button { width:30px; height:26px; min-height:26px; padding:2px; flex-shrink:0; }
         .dialog-size-glyph { flex-shrink:0; pointer-events:none; }
+        .dialog-size-button,.dialog-close-button { border-color:transparent; background-color:transparent; }
+        .dialog-close-button:hover { color:var(--aw-danger); background-color:var(--aw-control-hover); }
         .dialog-close-button { width:30px; height:26px; min-height:26px; padding:2px; font-size:18px; flex-shrink:0; }
         .app-dialog-main { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; margin-right:6px; margin-bottom:6px; overflow:hidden; }
         .app-dialog-main text { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
@@ -1561,6 +1565,16 @@ internal sealed partial class MainPage : Component
         .connection-help { padding-left:100px; font-size:12px; color:var(--aw-text-muted); }
         .dialog-status { padding:8px 10px; background-color:var(--aw-bg); border-radius:3px; font-size:12px; min-height:26px; color:var(--aw-text); }
         .connection-preview { max-height:65px; overflow-y:auto; border:1px solid var(--aw-border); padding:5px 8px; display:flex; flex-direction:column; gap:3px; }
+        .about-brand { display:flex; flex-direction:row; gap:12px; align-items:center; color:var(--aw-accent); }
+        .about-identity { display:flex; flex-direction:column; gap:2px; }
+        .about-name { color:var(--aw-text); font-size:20px; font-weight:600; }
+        .about-version { font-size:13px; color:var(--aw-text-muted); }
+        .about-facts { display:flex; flex-direction:column; gap:0; border:1px solid var(--aw-border); border-radius:5px; }
+        .about-fact { display:flex; flex-direction:row; gap:12px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--aw-border); }
+        .about-fact > text:first-child { width:75px; flex-shrink:0; }
+        .settings-section { font-weight:600; font-size:14px; padding:7px 0 4px; border-bottom:1px solid var(--aw-border); }
+        .settings-pair { display:flex; flex-direction:row; gap:12px; flex-wrap:wrap; }
+        .settings-pair > .field { flex:1 1 180px; min-width:0; }
         .workspace-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background-color:var(--aw-surface); color:var(--aw-text-muted); }
         .icon-action { display:flex; flex-direction:row; align-items:center; gap:5px; padding:3px 8px; font-size:12px; min-height:28px; }
         .icon-action .workbench-glyph { flex-shrink:0; }
@@ -1570,13 +1584,15 @@ internal sealed partial class MainPage : Component
         .object-menu-item,.object-menu-danger { min-height:29px; }
         .metadata-cell { white-space:nowrap; overflow:hidden; padding:5px 8px; }
         .toolbar-icon { width:32px; min-width:32px; height:29px; min-height:29px; padding:3px; border-color:transparent; background-color:transparent; border-radius:3px; justify-content:center; align-items:center; }
+        .toolbar-run-icon:not(:disabled) { color:var(--aw-accent); }
+        .toolbar-stop-icon:not(:disabled) { color:var(--aw-danger); }
         .toolbar-icon:hover { border-color:var(--aw-border); background-color:var(--aw-control-hover); }
         .toolbar-tip-target { flex-shrink:0; display:flex; }
         .tree-row { gap:5px; min-height:24px; padding-top:2px; padding-bottom:2px; }
         .tree-disclosure { width:11px; flex-shrink:0; text-align:center; font-size:12px; }
         .tree-node-label { flex:1; min-width:0; overflow:hidden; }
         .toolbar-separator { width:1px; min-height:20px; background-color:var(--aw-border); flex-shrink:0; margin:0 2px; }
-        .workbench-toolbar { gap:2px; padding:3px 6px; overflow-x:auto; overflow-y:hidden; }
+        .workbench-toolbar { gap:2px; padding:3px 6px; overflow-x:auto; overflow-y:hidden; background-color:var(--aw-surface); }
         .delete-target { padding:10px; display:flex; flex-direction:column; gap:7px; background-color:var(--aw-bg); border:1px solid var(--aw-border); max-height:240px; overflow-y:auto; }
         .delete-warning { color:var(--aw-danger); font-weight:600; padding:8px; }
         .danger-confirm { color:var(--aw-danger); border-color:var(--aw-danger); font-weight:600; }
@@ -1628,7 +1644,7 @@ internal sealed partial class MainPage : Component
                 ActionButton("tree-search-measurements","查找",OpenCurrentMeasurementSearch,!busy&&MeasurementSearchCurrentTarget() is{} search&&CanSearchMeasurement(search)) ] } : new Div { Style="display:none;" },
             new Div { Class = "tree-scroll", Children = [..tree] }
         ] };
-        Node content = _queryMode.Value ? BuildQueryPanel() : _configurationMode.Value ? BuildConfigurationPanel() :
+        Node content = _queryMode.Value ? BuildQueryPanel() :
             new Div{Class="workspace-empty",Children=[
                 WorkbenchGlyph("server",42),new Text("没有打开的查询工作台"){Class="section"},
 
@@ -1646,7 +1662,7 @@ internal sealed partial class MainPage : Component
                 new Text(_status.Value) { Class = "status-message" },
                 new Text("Native AOT · 只读查询") { Class = "note" }
             ] },
-            BuildConnectionDialog(),BuildManagementDialog(),BuildDeleteConfirmation()
+            BuildConnectionDialog(),BuildManagementDialog(),BuildDeleteConfirmation(),BuildConfigurationDialog()
         ] };
     }
 }

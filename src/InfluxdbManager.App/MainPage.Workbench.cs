@@ -14,9 +14,7 @@ internal sealed partial class MainPage
 
     private void OpenConfigurationFromMenu(Action action)
     {
-        if (_busy.Value || _mutating.Value) return;
-        SuspendWorkspaceForDialog();
-        _connectionDialog.Value=ConnectionDialog.None;
+        if (_busy.Value || _mutating.Value || _managementMode.Value || _configurationMode.Value) return;
         action();
     }
 
@@ -68,7 +66,7 @@ internal sealed partial class MainPage
             Menu("menu-tools", "设置", !_managementMode.Value,
                 MenuAction("configuration-settings", "系统设置…", () => OpenConfigurationFromMenu(OpenSettings), idle)),
             Menu("menu-help", "帮助", !_managementMode.Value,
-                MenuAction("menu-about", "关于 InfluxdbManager", () => OpenConfigurationFromMenu(OpenSettings), idle))
+                MenuAction("menu-about", "关于 InfluxdbManager", () => OpenConfigurationFromMenu(OpenAbout), idle))
         ] };
     }
 
@@ -113,7 +111,7 @@ internal sealed partial class MainPage
 
     private static Node IconToolbarAction(string id,string label,string icon,Action action,bool enabled=true)
     {
-        var button=new AwAUI.Controls.Button{Id=id,AriaLabel=label,IsEnabled=enabled,Class="toolbar-icon",
+        var button=new AwAUI.Controls.Button{Id=id,AriaLabel=label,IsEnabled=enabled,Class="toolbar-icon"+(icon=="play"?" toolbar-run-icon":icon=="stop"?" toolbar-stop-icon":""),
             OnClick=_=>action(),Children=[WorkbenchGlyph(icon,18)]};
         return new ToolTip{Content=label,ShowDelay=350,Children=[new Div{Class="toolbar-tip-target",Children=[button]}]};
     }

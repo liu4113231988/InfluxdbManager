@@ -1,8 +1,8 @@
 # Windows x64 实机验收
 
-- **正式版**：从 [GitHub Releases](https://github.com/liu4113231988/InfluxdbManager/releases) 下载目标版本 Windows x64 ZIP 及同一发行页的 SHA256SUMS.txt。自后续版本起程序 ZIP 仅包含 EXE，THIRD-PARTY-NOTICES.zip 为独立的随附许可文件，不需要解压到程序目录才能运行。
+- **正式版**：从 [GitHub Releases](https://github.com/liu4113231988/InfluxdbManager/releases) 下载目标版本 Windows x64 ZIP 及同一发行页的 SHA256SUMS.txt。自 v1.0.2 起程序 ZIP 仅包含 EXE，THIRD-PARTY-NOTICES.zip 为独立的随附许可文件，不需要解压到程序目录才能运行。
 - **测试候选**：使用本次交付的 ZIP 或对应 Actions artifact 内层 ZIP，以及该次构建的 SHA256SUMS.txt；不要从正式发行页下载旧包来验证候选功能。
-- 使用 PowerShell `Get-FileHash -Algorithm SHA256 <ZIP路径>` 与相应校验文件比对，测试候选解压后查看 BUILD_INFO.txt（版本、精确提交、Actions 地址和构建类型）；后续正式版不包含该文件，通过 GitHub Release 标签和对应 Actions 核对版本及提交。正式发行资格以 Releases 页面为准，不以候选文件名或版本号判断。
+- 使用 PowerShell `Get-FileHash -Algorithm SHA256 <ZIP路径>` 与相应校验文件比对，测试候选解压后查看 BUILD_INFO.txt（版本、精确提交、Actions 地址和构建类型）；v1.0.2 起正式版不包含该文件，通过 GitHub Release 标签和对应 Actions 核对版本及提交。正式发行资格以 Releases 页面为准，不以候选文件名或版本号判断。
 
 本指南用于用户拿到对应 ZIP 后在真实 Windows 环境验收。只测试该构建已包含的功能。请在独立测试库和临时连接中验证，勿对生产库做写入或删除测试。建议顺序如下；发现异常时反馈步骤、实际结果、期望结果以及截图，不提供密码或 Token。
 
@@ -20,7 +20,7 @@
 | 完整读取 | 在临时库普通执行 SELECT + LIMIT 100000；同一 Measurement/Tag 的 200 行传输分块；选择每页 100/200/100000 条，跳转最后页和第 100000 行、滚轮跨 200 行边界、拖动滚动条到末尾、跨页行窗口、不同 GROUP BY/语句切换、取消和导出 | 相同身份只有一个结果集、完整 100000 行且连续编号，最后一行可达、无断层、表头固定；分页/滚动不重查，查询耗时固定显示；完整读取使用有界磁盘缓存，取消保留旧完整缓存；UI 不应长时间失去响应 |
 | 管理 | 两后端分别使用临时库测试数据库/RP、Series 筛选、CQ、回填、InfluxDB 用户与数据库授权、MiniInflux 命名 Token、诊断/统计/运行查询终止 | 明确显示目标与危险确认、权限拒绝无误写。MiniInflux 不支持的选项隐藏或明确拒绝。查询过期/身份变化不误终止 |
 | 写入与批量导入 | 临时库新测量单点写入和少量 UTF-8 LP 文件，预览后输入库/RP确认；尝试错目标、坏行、取消；MiniInflux 使用带字面反斜杠的样本 | 非法计划不写入；点数、Tag、字段、时间戳与读回一致；失败只报告已确认和可能部分成功的批次，不自动重试；MiniInflux 字面反斜杠预先拒绝 |
-| 设置与退出 | 修改主题、请求超时、写入批次与时间显示默认值；重启并核对 | 设置持久且不泄露凭据；连接元数据超时对重新打开会话生效 |
+| 设置与退出 | 修改主题、请求超时、写入批次与时间显示默认值；重启并核对 | 设置持久且不泄露凭据；关闭未保存设置不写入；关于只显示版本信息；配置弹窗关闭后原 SQL/结果仍在；连接元数据超时对重新打开会话生效 |
 
 检查 EXE/窗口应用图标、主菜单文字无箭头（其他下拉保留）、每个下拉项的文字左对齐（含禁用项），右键菜单图标与文字一致。建议先做前六项和启动/关闭，再做数据管理/写入。出现阻塞问题立即记录环境（Windows 版本、DPI、后端版本、是否 RDP、候选 commit）及复现路径；不要共享生产连接的密码或注册码。正式发布须确认核心链路无阻断问题。候选发布流程见 FIRST_RELEASE_CHECKLIST.md。
 
