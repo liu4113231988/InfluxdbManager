@@ -69,7 +69,14 @@ jobs:
           Copy-Item THIRD-PARTY -Destination "$dir/THIRD-PARTY" -Recurse -Force
           Copy-Item README.md,docs/FIRST_RELEASE_CHECKLIST.md,docs/WINDOWS_TEST_GUIDE.md -Destination $dir
           $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
-          if (Test-Path "docs/releases/v$version.md") {
+          $sha = (git rev-parse HEAD).Trim()
+          if ($sha -ne $env:GITHUB_SHA) { throw "Candidate checkout mismatch" }
+          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $releaseIntent = $env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF -eq "refs/heads/main" -and (git log -1 --format=%s).Trim() -eq "Release v$version"
+          $buildType = if ($releaseIntent) { "release-intent" } else { "test-candidate" }
+          @("Version=$version", "Commit=$sha", "Run=$runUrl", "BuildType=$buildType", "Platform=win-x64-native-aot") | Set-Content -Encoding utf8 "$dir/BUILD_INFO.txt"
+          if ($releaseIntent) {
+            if (-not (Test-Path "docs/releases/v$version.md")) { throw "Release notes missing" }
             Copy-Item "docs/releases/v$version.md" -Destination "$dir/RELEASE_NOTES.md"
           }
           # Include Microsoft SDK/runtime notices bundled in the installed .NET distribution.
@@ -156,10 +163,14 @@ jobs:
           with zipfile.ZipFile(src) as z:
               assert z.testzip() is None, 'Invalid candidate ZIP'
               names=set(z.namelist())
-              required={'InfluxdbManager.exe','README.md','WINDOWS_TEST_GUIDE.md','FIRST_RELEASE_CHECKLIST.md','RELEASE_NOTES.md',
+              required={'InfluxdbManager.exe','README.md','WINDOWS_TEST_GUIDE.md','FIRST_RELEASE_CHECKLIST.md','RELEASE_NOTES.md','BUILD_INFO.txt',
                         'THIRD-PARTY/AwAUI-LICENSE.txt','THIRD-PARTY/AwAUI-Unicode-LICENSE.txt','THIRD-PARTY/InfluxDBStudio-LICENSE.txt',
                         'THIRD-PARTY/DotNet-LICENSE.txt','THIRD-PARTY/DotNet-ThirdPartyNotices.txt','THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt'}
               assert required<=names, f'Missing files: {required-names}'
+              build_info=dict(line.split('=',1) for line in z.read('BUILD_INFO.txt').decode('utf-8-sig').splitlines())
+              assert build_info=={'Version':version,'Commit':os.environ['GITHUB_SHA'],
+                                  'Run':f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+                                  'BuildType':'release-intent','Platform':'win-x64-native-aot'}, 'Packaged build identity mismatch'
               assert not any(x.lower().endswith('.pdb') for x in names), 'Unexpected debug symbols'
               exe=z.read('InfluxdbManager.exe')
               pe=struct.unpack_from('<I',exe,0x3c)[0]
