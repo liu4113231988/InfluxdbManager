@@ -53,9 +53,10 @@ internal sealed partial class MainPage
         bool unscoped=s.Profile.Database is null;
         bool actualDb=t.Database is not null&&active&&_databases.Value.Contains(t.Database);
         bool scopedValid=t.Database is not null&&(unscoped||StringComparer.Ordinal.Equals(s.Profile.Database,t.Database));
-        bool actualMeasurement=t.Measurement is not null&&actualDb&&_queryDatabase.Value==t.Database&&s.MeasurementsLoaded&&_measurements.Value.Contains(t.Measurement);
+        var branch=GetBranch(s,t.Database);
+        bool actualMeasurement=t.Measurement is not null&&actualDb&&branch?.Loaded==true&&branch.Names.Contains(t.Measurement);
         bool dbAction=idle&&active&&scopedValid&&(actualDb||!unscoped);
-        bool measurementAction=dbAction&&t.Measurement is not null;
+        bool measurementAction=dbAction&&t.Measurement is not null&&(actualMeasurement||_queryDatabase.Value==t.Database&&_measurement.Value==t.Measurement);
         ObjectAction A(ObjectCommand cmd,string label,string icon,bool enabled=true,bool destructive=false)=>new(cmd,label,icon,idle&&enabled,destructive);
         if(t.Database is null)
             return [
@@ -71,9 +72,9 @@ internal sealed partial class MainPage
         if(t.Measurement is null)
             return [
                 A(ObjectCommand.Refresh,"刷新测量","refresh",dbAction),
-                ..(active&&_queryDatabase.Value==t.Database&&s.MeasurementsLoaded&&(_measurementOffset.Value>0||_measurements.Value.Count==200)?
-                    new[]{A(ObjectCommand.PreviousMeasurements,"上一页测量","up",dbAction&&_measurementOffset.Value>0),
-                        A(ObjectCommand.NextMeasurements,"下一页测量","down",dbAction&&_measurements.Value.Count==200&&_measurementOffset.Value<1_000_000)}:[]),
+                ..(active&&branch?.Loaded==true&&(branch.Offset>0||branch.Names.Count==200)?
+                    new[]{A(ObjectCommand.PreviousMeasurements,"上一页测量","up",dbAction&&branch.Offset>0),
+                        A(ObjectCommand.NextMeasurements,"下一页测量","down",dbAction&&branch.Names.Count==200&&branch.Offset<1_000_000)}:[]),
                 A(ObjectCommand.NewQuery,"新建查询标签页","query",dbAction&&CanAddQueryTab(s)),
                 A(ObjectCommand.Retention,"查看保留策略","retention",dbAction),
                 A(ObjectCommand.ManageRetention,"管理保留策略…","retention",dbAction),
@@ -99,16 +100,20 @@ internal sealed partial class MainPage
         if(!ObjectActions(t).Any(a=>a.Command==command&&a.Enabled))return;
         if(command==ObjectCommand.Disconnect){CloseSession(t.Session);return;}
         if(command==ObjectCommand.NewQuery){NewQueryTab(t);return;}
+        if(t.Database is{} db&&command is ObjectCommand.Refresh or ObjectCommand.PreviousMeasurements or ObjectCommand.NextMeasurements)
+        {
+            var page=GetBranch(t.Session,db);
+            int offset=command==ObjectCommand.PreviousMeasurements?(page?.Offset??0)-200:
+                command==ObjectCommand.NextMeasurements?(page?.Offset??0)+200:0;
+            LoadTreeBranch(t.Session,db,offset);return;
+        }
         if(!BindObjectTarget(t))return;
         CloseMetadataView();
         switch(command)
         {
             case ObjectCommand.Refresh:
                 if(t.Database is null){t.Session.TreeSessionCollapsed=false;StartQuery(QueryAction.Databases);}
-                else{t.Session.TreeDatabaseCollapsed=false;LoadMeasurementPage(0);}
                 return;
-            case ObjectCommand.PreviousMeasurements:LoadMeasurementPage(_measurementOffset.Value-200);return;
-            case ObjectCommand.NextMeasurements:LoadMeasurementPage(_measurementOffset.Value+200);return;
             case ObjectCommand.CreateDatabase:OpenCreateDatabase();return;
             case ObjectCommand.ManageRetention:OpenManagement();StartQuery(QueryAction.Retention);return;
             case ObjectCommand.Retention:
@@ -126,7 +131,7 @@ internal sealed partial class MainPage
                 bool returnDb=!_managementMode.Value;OpenManagement();PrepareManagement(()=>ManagementCommand.DropDatabase(t.Database),returnDb);return;
             case ObjectCommand.DropMeasurement:
             case ObjectCommand.DropSeries:
-                if(t.Database is null||t.Measurement is null||!t.Session.MeasurementsLoaded||!_measurements.Value.Contains(t.Measurement))return;
+                if(t.Database is null||t.Measurement is null||GetBranch(t.Session,t.Database) is not {Loaded:true} actual||!actual.Names.Contains(t.Measurement))return;
                 bool returnM=!_managementMode.Value;OpenManagement();PrepareManagement(()=>command==ObjectCommand.DropMeasurement?
                     ManagementCommand.DropMeasurement(t.Database,t.Measurement):ManagementCommand.DropMeasurementSeries(t.Database,t.Measurement),returnM);return;
             case ObjectCommand.TagKeys:ShowMetadata(QueryAction.Tags);return;
@@ -148,6 +153,8 @@ internal sealed partial class MainPage
         if(t.Database is not null)
         {
             if(t.Session.Profile.Database is{} scope&&scope!=t.Database)return false;
+            if(t.Measurement is not null&&!(t.Database==_queryDatabase.Value&&t.Measurement==_measurement.Value)&&
+                !(GetBranch(t.Session,t.Database) is {Loaded:true} branch&&branch.Names.Contains(t.Measurement)))return false;
             if(t.Database!=_queryDatabase.Value&&!_databases.Value.Contains(t.Database))return false;
             if(_queryDatabase.Value!=t.Database)SetQueryDatabase(t.Database);
             if(_queryDatabase.Value!=t.Database)return false;

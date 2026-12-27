@@ -63,6 +63,7 @@ internal sealed partial class MainPage
     // other documents of the same connection. Preserve SQL/history, not stale targets.
     private void InvalidateOtherQueryTabs(WorkspaceSession session, bool serverScoped)
     {
+        ClearTreeBranches(session);
         foreach(var tab in session.Tabs)
         {
             if(ReferenceEquals(tab,session.Tab)||tab.Snapshot is not{} old)continue;

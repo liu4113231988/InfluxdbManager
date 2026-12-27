@@ -57,9 +57,6 @@ internal sealed partial class MainPage : Component
         public WorkspaceSnapshot? Snapshot { get; set; }
         public QueryResultSpool? Cache { get; private set; }
         public IReadOnlyDictionary<int,QueryStreamChunk> Decoded { get; set; }=new Dictionary<int,QueryStreamChunk>();
-        public bool TreeSessionCollapsed { get; set; }
-        public bool TreeDatabaseCollapsed { get; set; }
-        public bool TreeMeasurementCollapsed { get; set; }
         public bool DatabasesLoaded { get;set; }
         public bool MeasurementsLoaded { get;set; }
         public EditorSession Editor { get; }=new();
@@ -89,9 +86,9 @@ internal sealed partial class MainPage : Component
         public WorkspaceSnapshot? Snapshot {get=>Tab.Snapshot;set=>Tab.Snapshot=value;}
         public QueryResultSpool? Cache=>Tab.Cache;
         public IReadOnlyDictionary<int,QueryStreamChunk> Decoded {get=>Tab.Decoded;set=>Tab.Decoded=value;}
-        public bool TreeSessionCollapsed {get=>Tab.TreeSessionCollapsed;set=>Tab.TreeSessionCollapsed=value;}
-        public bool TreeDatabaseCollapsed {get=>Tab.TreeDatabaseCollapsed;set=>Tab.TreeDatabaseCollapsed=value;}
-        public bool TreeMeasurementCollapsed {get=>Tab.TreeMeasurementCollapsed;set=>Tab.TreeMeasurementCollapsed=value;}
+        public bool TreeSessionCollapsed {get;set;}
+        public Dictionary<string,MeasurementBranch> Branches {get;}=new(StringComparer.Ordinal);
+        public long BranchClock {get;set;}
         public bool DatabasesLoaded {get=>Tab.DatabasesLoaded;set=>Tab.DatabasesLoaded=value;}
         public bool MeasurementsLoaded {get=>Tab.MeasurementsLoaded;set=>Tab.MeasurementsLoaded=value;}
         public EditorSession Editor=>Tab.Editor;
@@ -492,7 +489,7 @@ internal sealed partial class MainPage : Component
         _queryDatabase.Value = state.Database; _measurement.Value = state.Measurement; _tagKey.Value = state.Tag;
         SelectTreeTarget(string.IsNullOrEmpty(state.Database)?new(session):new(session,state.Database,string.IsNullOrEmpty(state.Measurement)?null:state.Measurement));
         _treeFilter.Value = state.Filter; _measurementOffset.Value = state.MeasurementOffset;
-        _databases.Value = state.Databases; _measurements.Value = state.Measurements;
+        _databases.Value = state.Databases; ApplyBranchToQuery(session,state.Database);
         _retention.Value = state.Retention; _fields.Value = state.Fields; _tags.Value = state.Tags; _tagValues.Value = state.Values; _series.Value = state.Series;
         _fieldMetaOffset.Value=state.FieldOffset;_tagMetaOffset.Value=state.TagOffset;_valueMetaOffset.Value=state.ValueOffset;_seriesMetaOffset.Value=state.SeriesOffset;
         _result.Value = state.Result; _rowOffset.Value = state.RowOffset; _columnOffset.Value = state.ColumnOffset; _cell.Value = state.Cell;
@@ -538,7 +535,7 @@ internal sealed partial class MainPage : Component
         ResetResult(dropCache: true);
         _queryDatabase.Value = database;
         CloseMetadataView();SelectTreeTarget(string.IsNullOrWhiteSpace(database)?new(session):new(session,database));
-        session.TreeDatabaseCollapsed = false; session.TreeMeasurementCollapsed = false;session.MeasurementsLoaded=false;
+        ApplyBranchToQuery(session,database);
         CloseEditorTransient();
         _managementDraft.Value = new();
         ResetAdvanced();
@@ -555,7 +552,7 @@ internal sealed partial class MainPage : Component
         ResetMeasurementObjects();
         _measurement.Value = measurement;
         CloseMetadataView();
-        if(_active.Value is {} currentSession){currentSession.TreeMeasurementCollapsed=false;SelectTreeTarget(string.IsNullOrEmpty(_queryDatabase.Value)?new(currentSession):new(currentSession,_queryDatabase.Value,string.IsNullOrEmpty(measurement)?null:measurement));}
+        if(_active.Value is {} currentSession){SelectTreeTarget(string.IsNullOrEmpty(_queryDatabase.Value)?new(currentSession):new(currentSession,_queryDatabase.Value,string.IsNullOrEmpty(measurement)?null:measurement));}
         CloseEditorTransient();
         ClearAdvancedResults();
         DisposeWritePlan();
@@ -583,20 +580,18 @@ internal sealed partial class MainPage : Component
 
     private void LoadMeasurementPage(int offset)
     {
-        if (_busy.Value || offset < 0 || offset > 1_000_000) return;
-        _measurementOffset.Value = offset;
-        StartQuery(QueryAction.Measurements);
+        if(_active.Value is{} s)LoadTreeBranch(s,_queryDatabase.Value,offset);
     }
 
     private void StartQuery(QueryAction action,int metadataOffset=0)
     {
         if (_busy.Value || _managementMode.Value&&action==QueryAction.Preview || _active.Value is not { } session || metadataOffset is <0 or >1_000_000) return;
+        if(action==QueryAction.Measurements){LoadMeasurementPage(_measurementOffset.Value);return;}
         InvalidateRequest();
         // Refresh clears only data owned by the refreshed node, not unrelated session state.
         switch (action)
         {
-            case QueryAction.Databases: session.DatabasesLoaded=false;_databases.Value = []; break;
-            case QueryAction.Measurements: session.MeasurementsLoaded=false;_measurements.Value = []; break;
+            case QueryAction.Databases: _databases.Value = [];SynchronizeDatabaseList(session,[],false);ClearTreeBranches(session); break;
             case QueryAction.Retention: _retention.Value = null; break;
             case QueryAction.Fields: _fields.Value = null;_fieldMetaOffset.Value=metadataOffset; break;
             case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = "";_tagMetaOffset.Value=metadataOffset;_valueMetaOffset.Value=0; break;
@@ -694,8 +689,8 @@ internal sealed partial class MainPage : Component
                 _status.Value = status;
                 switch (action)
                 {
-                    case QueryAction.Databases: if (names is not null) {session.DatabasesLoaded=true;_databases.Value = names;} break;
-                    case QueryAction.Measurements: if (names is not null) {session.MeasurementsLoaded=true;_measurements.Value = names;} break;
+                    case QueryAction.Databases: if (names is not null) {session.DatabasesLoaded=true;_databases.Value = names;PruneTreeBranches(session,names);SynchronizeDatabaseList(session,names);} break;
+                    case QueryAction.Measurements: if (names is not null) CompleteBranch(session,db,measurementOffset,names); break;
                     case QueryAction.Retention: _retention.Value = page; break;
                     case QueryAction.Fields: _fields.Value = page; break;
                     case QueryAction.Tags: _tags.Value = page; break;
@@ -1339,8 +1334,8 @@ internal sealed partial class MainPage : Component
         button.Class = selected ? "tree-row tree-selected" : "tree-row";
         button.Style = $"padding-left:{6 + 16 * level}px;";
         string icon=id.StartsWith("session-",StringComparison.Ordinal)?"server":id.StartsWith("db-",StringComparison.Ordinal)?"database":
-            id.StartsWith("measurement-",StringComparison.Ordinal)?"measurement":"folder";
-        string marker=id.StartsWith("measurement-",StringComparison.Ordinal)?" ":label.StartsWith("▾",StringComparison.Ordinal)?"▾":label.StartsWith("▸",StringComparison.Ordinal)?"▸":" ";
+            (id.StartsWith("measurement-",StringComparison.Ordinal)||id.StartsWith("branch-measurement-",StringComparison.Ordinal))?"measurement":"folder";
+        string marker=(id.StartsWith("measurement-",StringComparison.Ordinal)||id.StartsWith("branch-measurement-",StringComparison.Ordinal))?" ":label.StartsWith("▾",StringComparison.Ordinal)?"▾":label.StartsWith("▸",StringComparison.Ordinal)?"▸":" ";
         string title=marker!=" "&&label.Length>=3?label[3..]:label;
         if(id.StartsWith("db-",StringComparison.Ordinal)&&title.StartsWith("数据库 · ",StringComparison.Ordinal))title=title["数据库 · ".Length..];
         button.Children=[new Text(marker){Class="tree-disclosure"},WorkbenchGlyph(icon),new Text(title){Class="tree-node-label"}];
@@ -1354,45 +1349,52 @@ internal sealed partial class MainPage : Component
         bool busy = _busy.Value||_managementMode.Value;
         var items=new List<Node>();
         bool Matches(string value)=>string.IsNullOrEmpty(_treeFilter.Value)||value.Contains(_treeFilter.Value,StringComparison.OrdinalIgnoreCase);
-        var all=_databases.Value.Where(Matches).Take(201).ToList();
         string selectedDb=_queryDatabase.Value;
         var session=_active.Value!;
-        if(!string.IsNullOrEmpty(selectedDb)&&!all.Contains(selectedDb))all.Insert(0,selectedDb);
+        bool DbMatches(string db)=>Matches(db)||GetBranch(session,db) is {Expanded:true,Loaded:true} branch&&branch.Names.Any(Matches);
+        // Keep the selected and matching expanded branches visible even when
+        // clearing a filter on a server with more than 200 databases.
+        var pinned=_databases.Value.Where(db=>GetBranch(session,db)?.Expanded==true&&DbMatches(db)).ToList();
+        if(!string.IsNullOrEmpty(selectedDb)&&!pinned.Contains(selectedDb))pinned.Add(selectedDb);
+        var all=_databases.Value.Where(DbMatches).Take(201).ToList();
+        // Preserve row order for normal-sized directories. Only promote branches
+        // outside the visible cap; do it as one batch so multiple pins survive.
+        if(pinned.Any(db=>!all.Take(200).Contains(db)))
+            all=pinned.Concat(all).Distinct(StringComparer.Ordinal).Take(201).ToList();
         if(all.Count>200)items.Add(TreeText("显示前 200 项，可筛选其他库",1));
         if(all.Count==0)items.Add(TreeText("未加载数据库",1));
         foreach(var db in all.Take(200))
         {
             bool chosen=db==selectedDb;
+            var branch=GetBranch(session,db);
             var target=new ObjectTarget(session,db);
             bool selected=Equals(_treeSelection.Value,target);
-            string marker=chosen&&!session.TreeDatabaseCollapsed?"▾  ":"▸  ";
-            string title=marker+"数据库 · "+new ResultValue(ResultValueKind.String,db).DisplayText(60)+(!_databases.Value.Contains(db)?"（未验证）":"");
-            items.Add(ContextTreeRow(TreeRow("db-"+db,title,()=>{
-                SelectTreeTarget(target);
-                if(db!=_queryDatabase.Value)
-                {
-                    SetQueryDatabase(db);
-                    if(!_managementMode.Value)LoadMeasurementPage(0);
-                }
-                else if(!session.MeasurementsLoaded&&!_managementMode.Value)
-                {
-                    session.TreeDatabaseCollapsed=false;LoadMeasurementPage(0);
-                }
-                else{session.TreeDatabaseCollapsed=!session.TreeDatabaseCollapsed;_treeRevision.Value++;}
-            },1,!busy,selected),target));
-            if(!chosen||session.TreeDatabaseCollapsed)continue;
-            if(!session.MeasurementsLoaded)
-                items.Add(TreeText(busy?"正在加载测量…":"未加载测量",2));
-            else if(_measurements.Value.Count==0)items.Add(TreeText("无测量",2));
-            else if(_measurementOffset.Value>0||_measurements.Value.Count==200)
-                items.Add(TreeText($"第 {_measurementOffset.Value/200+1} 页 · {_measurements.Value.Count} 项",2));
-            var visible=_measurements.Value.Where(Matches).ToList();
-            if(!string.IsNullOrEmpty(_measurement.Value)&&Matches(_measurement.Value)&&!visible.Contains(_measurement.Value))visible.Insert(0,_measurement.Value);
+            string title=new ResultValue(ResultValueKind.String,db).DisplayText(60)+(!_databases.Value.Contains(db)?"（未验证）":"");
+            var disclose=ActionButton("tree-disclose-"+db,branch?.Expanded==true?"▾":"▸",()=>ToggleTreeBranch(session,db),!busy);
+            disclose.Class="tree-db-disclose";disclose.AriaLabel=(branch?.Expanded==true?"收起 ":"展开 ")+db;
+            var row=TreeRow("db-"+db,title,()=>SelectDatabaseNode(target),0,!busy,selected);
+            row.Style="padding-left:2px;";
+            row.Children=[WorkbenchGlyph("database"),new Text(title){Class="tree-node-label"}];
+            items.Add(new Div{Class="tree-db-line",Children=[disclose,new Div{Class="tree-db-title",Children=[ContextTreeRow(row,target)]}]});
+            if(branch?.Expanded!=true)continue;
+            if(!branch.Loaded)items.Add(TreeText(busy?"正在加载或等待测量…":"未加载测量，刷新重试",2));
+            else if(branch.Names.Count==0)items.Add(TreeText("无测量",2));
+            if(branch.Offset>0||branch.Names.Count==200)
+            {
+                items.Add(new Div{Class="tree-pager",Children=[
+                    TreePageButton("tree-prev-"+db,"‹","上一页测量："+db,()=>LoadTreeBranch(session,db,branch.Offset-200),!busy&&branch.Offset>0),
+                    new Text($"第 {branch.Offset/200+1} 页 · {branch.Names.Count} 项"){Class="note"},
+                    TreePageButton("tree-next-"+db,"›","下一页测量："+db,()=>LoadTreeBranch(session,db,branch.Offset+200),!busy&&branch.Loaded&&branch.Names.Count==200&&branch.Offset<1_000_000)
+                ]});
+            }
+            var visible=branch.Names.Where(x=>Matches(x)||Matches(db)).ToList();
+            if(chosen&&!string.IsNullOrEmpty(_measurement.Value)&&Matches(_measurement.Value)&&!visible.Contains(_measurement.Value))visible.Insert(0,_measurement.Value);
             foreach(var x in visible)
             {
                 var m=new ObjectTarget(session,db,x);
                 string name=new ResultValue(ResultValueKind.String,x).DisplayText(80);
-                items.Add(ContextTreeRow(TreeRow("measurement-"+x,name,()=>{SetMeasurement(x);SelectTreeTarget(m);},2,!busy,Equals(_treeSelection.Value,m)),m));
+                // Other branches do not share current-query ids.
+                items.Add(ContextTreeRow(TreeRow(chosen?"measurement-"+x:BranchMeasurementId(db,x),name,()=>{if(BindObjectTarget(m))SelectTreeTarget(m);},2,!busy,Equals(_treeSelection.Value,m)),m));
             }
         }
         return new Div{Class="tree-branch",Children=[..items]};
@@ -1417,6 +1419,9 @@ internal sealed partial class MainPage : Component
         .side-heading { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border-bottom:1px solid var(--aw-border); font-size:14px; font-weight:600; }
         .tree-filter { padding:6px 8px; flex-shrink:0; }
         .tree-scroll { flex:1; min-height:0; overflow-y:auto; overflow-x:auto; display:flex; flex-direction:column; gap:0; padding:4px; }
+        .tree-db-line { display:flex;flex-direction:row;align-items:center;min-width:0;flex-shrink:0;padding-left:16px; }
+        .tree-db-title { flex:1;min-width:0; }
+        .tree-db-disclose { width:22px;min-width:22px;min-height:24px;padding:0;border-color:transparent;background-color:transparent; }
         .tree-branch { display:flex; flex-direction:column; min-width:0; flex-shrink:0; gap:0; }
         .tree-row { width:100%; min-height:27px; flex-shrink:0; justify-content:flex-start; text-align:left; border:1px solid transparent; background-color:transparent; color:var(--aw-text); border-radius:3px; overflow:hidden; font-size:13px; }
         .tree-row:hover { background-color:var(--aw-bg); border-color:var(--aw-border); }

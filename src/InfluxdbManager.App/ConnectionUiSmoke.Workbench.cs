@@ -103,6 +103,10 @@ internal static partial class ConnectionUiSmoke
             Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&FindOrNull(root.RootElement,"result-0-1") is not null,"Right-click alone changed query/result.");
             var esc=new RawKeyEvent(RawKeyEventType.Down,PhysicalKey.Escape,KeyModifiers.None,false,0,TimeSpan.Zero,"Escape");root.Input.DispatchKey(esc,"Escape");Frame();
             Require(FindOrNull(root.RootElement,"object-action-FieldKeys") is null,"Escape failed to dismiss context menu.");
+            var chevron=Bounds("tree-disclose-db");var dbTitle=Bounds("db-db");
+            Require(chevron.Width>=16&&chevron.X+chevron.Width<=dbTitle.X+2&&dbTitle.Width>60,"Tree disclosure and database title overlap or collapsed.");
+            ClickLayout("tree-disclose-db");Require(FindOrNull(root.RootElement,"measurement-m") is null&&FindOrNull(root.RootElement,"result-0-1") is not null,"Disclosure did not collapse independently.");
+            ClickLayout("tree-disclose-db");Require(FindOrNull(root.RootElement,"measurement-m") is not null&&FindOrNull(root.RootElement,"result-0-1") is not null,"Disclosure did not retain query/result.");
             ClickLayout("db-db");Require(FindOrNull(root.RootElement,"measurement-m") is null,"Database branch did not collapse.");
             ClickLayout("db-db");Require(FindOrNull(root.RootElement,"measurement-m") is not null,"Database branch did not restore.");
             var session=SessionIds(root).Single();ClickLayout(session);Require(FindOrNull(root.RootElement,"db-db") is null,"Session branch did not collapse.");

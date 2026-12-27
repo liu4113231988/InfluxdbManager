@@ -172,14 +172,14 @@ internal sealed partial class MainPage
                 if (generation != _generation || !ReferenceEquals(_active.Value, pending.Session)) return;
                 _mutating.Value = false; _busy.Value = false; _request = null;
                 // Even an ambiguous outcome invalidates affected object/result snapshots.
-                _measurements.Value = measurements ?? []; _measurementOffset.Value = 0;
-                pending.Session.MeasurementsLoaded=measurements is not null;
                 InvalidateOtherQueryTabs(pending.Session,command.ServerScoped);
+                if(measurements is not null&&command.Database==_queryDatabase.Value&&ExpandBranch(pending.Session,command.Database) is not null)
+                    CompleteBranch(pending.Session,command.Database,0,measurements);
                 ResetMeasurementObjects(); ResetResult(dropCache: true);
                 _measurement.Value = ""; _retention.Value = policies;
                 if (command.ServerScoped)
                 {
-                    _databases.Value = databases ?? [];pending.Session.DatabasesLoaded=databases is not null;
+                    _databases.Value = databases ?? [];SynchronizeDatabaseList(pending.Session,_databases.Value,databases is not null);
                     if (command.Destructive && command.Database == _queryDatabase.Value)
                         _queryDatabase.Value = "";
                     if (acknowledged && !command.Destructive && databases?.Contains(command.Database) == true)
