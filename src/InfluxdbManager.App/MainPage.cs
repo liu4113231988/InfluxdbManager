@@ -66,7 +66,7 @@ internal sealed partial class MainPage : Component
         public int SortColumn {get;set;}=-1;
         public bool SortDescending {get;set;}
         public int[]? SortOrder {get;set;}
-        public int PageSize {get;set;}=200;
+        public int PageSize {get;set;}=DefaultResultPageSize;
         public ResultColumnLayout? ColumnLayout {get;set;}
         public void ReplaceCache(QueryResultSpool? next)
         {
@@ -128,8 +128,9 @@ internal sealed partial class MainPage : Component
     private readonly State<int> _diskIndex = new(0);
     private readonly State<string> _diskJump = new("1");
     private readonly State<string> _resultRowJump = new("1");
-    private readonly State<int> _resultPageSize = new(200);
-    private static readonly int[] ResultPageSizes=[100,200,500,1000,2000,5000,10000,20000,50000,100000];
+    private const int DefaultResultPageSize=1000;
+    private readonly State<int> _resultPageSize = new(DefaultResultPageSize);
+    private static readonly int[] ResultPageSizes=[DefaultResultPageSize,2000,5000,10000,20000,50000,100000];
     private readonly State<bool> _fileOperation = new(false);
     private TimeSpan FullQueryTimeout => TimeSpan.FromMinutes(_settings.Value.FullQueryMinutes);
     private const int StreamPageLimit = 16, StreamCellLimit = 64_000, StreamTextLimit = 2 * 1024 * 1024;

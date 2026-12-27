@@ -101,7 +101,7 @@ internal sealed partial class MainPage
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
         var provider=Root?.Platform.Files;
         if(_localPicker is null&&provider?.IsSupported!=true){_status.Value="文件选择器不可用。";return;}
-        ResetConfiguration();InvalidateRequest();var source=new CancellationTokenSource();_request=source;_busy.Value=true;
+        ResetConfiguration();_configurationScroll.JumpTo(0,0);_importScroll.JumpTo(0,0);InvalidateRequest();var source=new CancellationTokenSource();_request=source;_busy.Value=true;
         _configurationMode.Value=true;_status.Value=import?"请选择新版连接导出文件…":"请选择新导出文件（不覆盖已有文件）…";
         _=ArchiveAsync(import,new(_items.Value,_revision),provider,source,_generation,dispatcher);
     }
@@ -116,7 +116,7 @@ internal sealed partial class MainPage
             else if(import)
             {
                 var profiles=await ConnectionArchive.ReadAsync(path,source.Token).ConfigureAwait(false);
-                plan=ConnectionArchive.Plan(snapshot,profiles);status=$"导入预览：新增 {plan.Added.Count}，重复跳过 {plan.Skipped}，同名重命名 {plan.Renamed}。尚未保存。";
+                plan=ConnectionArchive.Plan(snapshot,profiles);status=$"导入预览：新增 {plan.Added.Count}，重复跳过 {plan.Skipped}，同名重命名 {plan.Renamed}。"+(plan.Added.Count==0?"没有新增连接。":"尚未保存。");
             }
             else
             {
@@ -146,7 +146,7 @@ internal sealed partial class MainPage
     {
         if(!_configurationMode.Value)return new Div{Style="display:none;"};
         bool about=_aboutMode.Value, busy=_busy.Value;
-        var plan=_importPlan.Value;
+        var plan=_importPlan.Value;bool noAction=about||busy||plan is {Added.Count:0};
         return new ResizableDialog{DialogId="configuration-dialog",
             Title=about?"关于 InfluxdbManager":plan is not null?"连接导入预览":busy?"连接文件操作":"系统设置",
             CloseId="config-back",CloseRequested=CloseConfiguration,DefaultWidth=about?480:620,DefaultHeight=about?320:570,
@@ -154,11 +154,11 @@ internal sealed partial class MainPage
                 DialogScroll((Div)BuildConfigurationPanel(),_configurationScroll,"configuration-scroll"),
                 new Div{Class="management-footer",Children=[
                     new Div{Class="dialog-spacer"},
-                    ..(about||busy?Array.Empty<Node>():plan is not null?
+                    ..(noAction?Array.Empty<Node>():plan is not null?
                         new Node[]{ActionButton("config-import-confirm","确认合并",()=>ConfirmImport(plan),true,true)}:
                         new Node[]{ActionButton("settings-defaults","恢复默认值",()=>_settingsDraft.Value=new()),
                             ActionButton("settings-save","保存并应用",SaveSettings,_settingsWritable.Value,true)})
-                ],Style=about||busy?"display:none;":null}
+                ],Style=noAction?"display:none;":null}
             ]}]};
     }
     private Node BuildConfigurationPanel()
@@ -180,7 +180,7 @@ internal sealed partial class MainPage
             return new Div{Class="panel",Children=[
                 new Text(_status.Value){Class="status"},
                 new Text("只合并新增；相同项跳过、同名不同配置自动重命名，不替换已有连接。"){Class="note"},
-                DialogScroll(new Div{Class="database-list",Children=[..plan.Added.Take(200).Select(x=>(Node)new Text(x))]},_importScroll,"configuration-import-list",110)
+                plan.Added.Count==0?new Div{Style="display:none;"}:DialogScroll(new Div{Id="configuration-import-lines",Class="database-list",Children=[..plan.Added.Select(x=>(Node)new Text(x))]},_importScroll,"configuration-import-list",110)
             ]};
         var d=_settingsDraft.Value;
         return new Div{Class="panel settings-panel",Children=[

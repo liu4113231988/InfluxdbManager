@@ -74,7 +74,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"run-sql");WaitFor(root,dispatcher,timeout.Token,"查询完成：1 个结果集 / 1 行");
             Require(Find(root.RootElement,"result-0-1").TextContent=="1","Independent tab query returned wrong rows.");
             Require(Directory.GetFiles(caches).Length==4,"Two result caches not independently retained.");
-            Require(!root.RootElement.TextContent.Contains("已选 2 行")&&Find(root.RootElement,"result-page-size").TextContent.Contains("200"),"Tab inherited row selection or page size.");
+            Require(!root.RootElement.TextContent.Contains("已选 2 行")&&Find(root.RootElement,"result-page-size").TextContent.Contains("1,000"),"Tab inherited row selection or page size.");
             Click(root,"query-tab-1");
             dispatcher.Drain();root.RunUntilIdle();
             Require(TextValue()=="SELECT value FROM m; -- comment\nSELECT count(value) FROM m"&&Find(root.RootElement,"result-0-0").TextContent.Contains("1798243200123456789"),"Switch failed to restore SQL or exact time display.");

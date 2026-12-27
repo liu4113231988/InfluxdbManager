@@ -83,19 +83,31 @@ internal static partial class ConnectionUiSmoke
             long cacheBytes=Directory.EnumerateFiles(Path.Combine(dir,"cache")).Sum(p=>new FileInfo(p).Length);
             Require(FindOrNull(root.RootElement,"result-set-next") is null&&FindOrNull(root.RootElement,"stream-page-0") is null&&
                 Find(root.RootElement,"result-set-label").TextContent.Contains("INDEX"),"Transport chunks were exposed as multiple result sets.");
-            Set(root,"disk-jump","500");ClickFrame("disk-go");WaitLayout("第 500 / 500 页");
-            WaitRow(99801);
-            Set(root,"disk-jump","499");ClickFrame("disk-go");WaitLayout("第 499 / 500 页");
-            WaitRow(99601);
-            Set(root,"disk-jump","500");ClickFrame("disk-go");WaitLayout("第 500 / 500 页");
+            Require(Find(root.RootElement,"result-page-size").TextContent.Contains("1,000")&&Find(root.RootElement,"logical-page-number").TextContent.Contains("第 1 / 100 页"),"Default result page must contain 1000 rows.");
+            Set(root,"disk-jump","100");ClickFrame("disk-go");WaitLayout("第 100 / 100 页");
+            WaitRow(99001);
+            Set(root,"disk-jump","99");ClickFrame("disk-go");WaitLayout("第 99 / 100 页");
+            WaitRow(98001);
+            Set(root,"disk-jump","100");ClickFrame("disk-go");WaitLayout("第 100 / 100 页");
             Set(root,"result-row-jump","100000");ClickFrame("result-row-go");WaitRow(100000);
-            ClickFrame("page-size-100");Require(Find(root.RootElement,"logical-page-number").TextContent.Contains("1,000"),"Page size 100 ineffective.");
-            Set(root,"disk-jump","1000");ClickFrame("disk-go");WaitLayout("第 1,000 / 1,000 页");
-            WaitRow(99901);
-            ClickFrame("select-batch-rows");Require(root.RootElement.TextContent.Contains("已选 100 行"),"Logical page selection selected physical chunk.");
+            var pageSizeMenu=Walk(Find(root.RootElement,"result-page-size")).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
+            root.Input.Click(pageSizeMenu);Frame();
+            Require(new[]{"page-size-100","page-size-200","page-size-500"}.All(id=>FindOrNull(root.RootElement,id) is null),"Result page sizes below 1000 are still present.");
+            ClickFrame("page-size-2000");
+            Require(Find(root.RootElement,"logical-page-number").TextContent.Contains("/ 50 页"),"Page size 2000 ineffective.");
+            Set(root,"disk-jump","50");ClickFrame("disk-go");WaitLayout("第 50 / 50 页");
+            WaitRow(98001);
+            ClickFrame("select-batch-rows");Require(root.RootElement.TextContent.Contains("已选 2000 行"),"Logical page selection selected physical chunk.");
             ClickFrame("clear-selected-rows");
             ClickFrame("page-size-100000");
             Require(Find(root.RootElement,"logical-page-number").TextContent.Contains("第 1 / 1 页"),"100,000 rows must fit one logical page.");
+            Set(root,"result-row-jump","1");ClickFrame("result-row-go");WaitRow(1);
+            window.Resize(new Size(1280,1800),1);Frame();Frame();
+            var tall=Find(root.RootElement,"result-grid");
+            int visible=(int)Math.Floor((tall.GetBoundingClientRect().Height-28)/28);
+            Require(visible>25,"Tall result viewport fixture too short: "+visible);
+            Require(Mark(visible) is not null,"Same-width resize left blank rows in visible result viewport: "+visible);
+            window.Resize(new Size(1280,800),1);Frame();Frame();
             var times=new List<double>();
             foreach(int row in new[]{1,50001,99976,207,65001,100000,101,90001,1,100000})
             {

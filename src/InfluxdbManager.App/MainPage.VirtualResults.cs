@@ -11,15 +11,22 @@ internal sealed partial class MainPage
     private readonly ScrollController _resultScroll=new(){ScrollAnchoring=false,ScrollbarWidth=ScrollbarWidth.None};
     private bool _syncingScroll,_scrollReading;
     private readonly State<float> _resultViewportWidth=new(0);
+    private readonly State<int> _resultRenderRows=new(RowWindow);
     private void ObserveResultViewport(UIRoot root)
     {
         if(_result.Value is null||_metadataView.Value is not null)return;
-        float width=_resultScroll.ViewportSize.Width;
+        var viewport=_resultScroll.ViewportSize;
+        float width=viewport.Width;
+        if(viewport.Height>0)
+        {
+            int rows=Math.Clamp((int)Math.Ceiling(viewport.Height/ResultRowHeight)+3,RowWindow,128);
+            if(rows!=_resultRenderRows.Value)_resultRenderRows.Value=rows;
+        }
         if(width>0&&Math.Abs(_resultViewportWidth.Value-width)>0.5f)_resultViewportWidth.Value=width;
     }
     private long _scrollSyncVersion;
     private long? _pendingScrollRow;
-    private int RenderWindow=>Math.Clamp((int)Math.Ceiling(_resultScroll.ViewportSize.Height/ResultRowHeight)+3,RowWindow,128);
+    private int RenderWindow=>_resultRenderRows.Value;
     private readonly record struct VisibleResultRow(int Batch,int Row,long Number,QueryResultPage Page);
 
     private QueryResultPage? GetResultPage(int index)

@@ -16,6 +16,8 @@ internal static partial class ConnectionUiSmoke
         var id=Guid.NewGuid();store.Save([new(id,new("seed","https://example.invalid","db","reader"))],"");
         string exported=Path.Combine(dir,"export.json"),imported=Path.Combine(dir,"import.json"),lp=Path.Combine(dir,"batch.lp");
         ConnectionArchive.ExportAsync(imported,[new(Guid.NewGuid(),new("seed","https://other.invalid",UseToken:true,MiniInflux:true))]).GetAwaiter().GetResult();
+        string largeImport=Path.Combine(dir,"large.json"),selectedImport=imported;
+        ConnectionArchive.ExportAsync(largeImport,Enumerable.Range(1,205).Select(i=>new SavedConnection(Guid.NewGuid(),new("browse-"+i,"https://example.invalid"))).ToArray()).GetAwaiter().GetResult();
         File.WriteAllText(lp,"batch value=1i\nbatch value=2i");
         var original=Reactive.CurrentThreadDispatcher;var dispatcher=new TestDispatcher();var root=new UIRoot(dispatcher);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
@@ -23,9 +25,14 @@ internal static partial class ConnectionUiSmoke
         try
         {
             root.Mount(new MainPage(store,localPicker:(kind,_)=>Task.FromResult<string?>(kind switch
-            {LocalFileKind.ConnectionImport=>imported,LocalFileKind.ConnectionExport=>exported,_=>lp})));root.RunUntilIdle();
+            {LocalFileKind.ConnectionImport=>selectedImport,LocalFileKind.ConnectionExport=>exported,_=>lp})));root.RunUntilIdle();
             Click(root,"configuration-export");WaitFor(root,dispatcher,timeout.Token,"已导出 1 个新版连接");
             Require(ConnectionArchive.ReadAsync(exported).GetAwaiter().GetResult().Single().Name=="seed","Archive export missing.");
+            selectedImport=largeImport;
+            Click(root,"configuration-import");WaitFor(root,dispatcher,timeout.Token,"导入预览：新增 205");
+            var importList=Find(root.RootElement,"configuration-import-lines");
+            Require(importList.TextContent.Contains("browse-205")&&store.Load().Items.Count==1,"Import preview silently omitted final profiles or persisted early.");
+            Click(root,"config-back");selectedImport=imported;
             Click(root,"configuration-import");WaitFor(root,dispatcher,timeout.Token,"导入预览：新增 1");
             Require(store.Load().Items.Count==1,"Import saved before confirmation.");
             Click(root,"config-import-confirm");Require(store.Load().Items.Count==2&&store.Load().Items[0].Id==id,"Merge replaced saved connection.");
@@ -38,6 +45,7 @@ internal static partial class ConnectionUiSmoke
             Set(root,"sql-editor","SELECT * FROM point");
             Click(root,"configuration-import");WaitFor(root,dispatcher,timeout.Token,"导入预览：新增 0");
             AssertSingleDialogHeading(root,"连接导入预览");
+            Require(FindOrNull(root.RootElement,"config-import-confirm") is null&&FindOrNull(root.RootElement,"configuration-import-lines") is null,"Empty import has a useless merge action/list.");
             Require(FindOrNull(root.RootElement,"sql-editor") is not null&&store.Load().Items.Count==2,"Import preview suspended query or changed data.");
             Click(root,"config-back");
             Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT * FROM point","Cancel import lost editor.");
