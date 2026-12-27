@@ -56,3 +56,6 @@ WorkspaceSession 持有按数据库名（Ordinal）索引的 MeasurementBranch�
 
 ## 多 Field 聚合及存储 CQ 复用
 RollupDefinition 持有有界只读 RollupField 列表，唯一别名、明确同库源/目标 RP、受限函数与整秒桶；仍通过 ManagementCommand 工厂生成单一 POST。StoredRollupParser 严格读取已知的 InfluxDB 完整 CQ DDL 或 MiniInflux SELECT INTO 正文，只接受显式同库 RP、AS、time 桶、全 Tags、fill(none) 的子集。历史复用重新生成受限 SQL、清空历史日期、校验全字段只读预览并确认；不可把服务器提供的任意 SQL 直接交给变更 API。
+
+## RP 显式查询
+RetentionQuery 是严格的固定只读模板，使用实际库作为 HTTP db 参数与二段 RP/measurement 名，不依赖默认 RP。限定库只豁免该精确形式，仍由两层校验及请求数据库作用域约束。执行模板前重新读取当前库 RP 名，未知/不可验证策略拒绝；UI 在独立标签中按当前实际策略页选择，保留原查询文档。库级测量目录不冒充 RP 索引；已实测两后端存在不支持或忽略 RP 元数据过滤的情形。

@@ -9,13 +9,14 @@ namespace InfluxdbManager.App;
 internal sealed partial class MainPage
 {
     private sealed record ObjectTarget(WorkspaceSession Session,string? Database=null,string? Measurement=null);
-    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,DropMeasurement,DropSeries,Write }
+    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,QueryRetention,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,DropMeasurement,DropSeries,Write }
     private sealed record ObjectAction(ObjectCommand Command,string Label,string Icon,bool Enabled=true,bool Destructive=false);
     private readonly State<ObjectTarget?> _treeSelection=new((ObjectTarget?)null);
     private readonly State<QueryAction?> _metadataView=new((QueryAction?)null);
     private readonly State<int> _metadataRow=new(0),_metadataColumn=new(0);
     private sealed record MetadataCell(QueryResultPage Page,int Row,int Column);
     private readonly State<MetadataCell?> _metadataCell=new((MetadataCell?)null);
+    private ObjectTarget? _rpQueryTarget;
 
     private ObjectTarget? CurrentTreeTarget()
     {
@@ -24,7 +25,7 @@ internal sealed partial class MainPage
         return _active.Value is{} s?new(s):null;
     }
     private void SelectTreeTarget(ObjectTarget t)=>_treeSelection.Value=t;
-    private void CloseMetadataView(){_metadataView.Value=null;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;}
+    private void CloseMetadataView(){_rpQueryTarget=null;_metadataView.Value=null;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;}
 
     // Opening the menu selects only the displayed node. It does not activate a connection,
     // switch a database, replace a query, fetch anything, or prepare any mutation.
@@ -85,6 +86,7 @@ internal sealed partial class MainPage
             ];
         return [
             A(ObjectCommand.NewQuery,"新建查询标签页","query",measurementAction&&CanAddQueryTab(s)),
+            A(ObjectCommand.QueryRetention,"按保留策略查询…","retention",measurementAction&&CanAddQueryTab(s)),
             A(ObjectCommand.TagKeys,"查看标签键","tag",measurementAction),
             A(ObjectCommand.TagValues,"查看标签值","tag-values",measurementAction),
             A(ObjectCommand.FieldKeys,"查看字段","measurement",measurementAction),
@@ -100,6 +102,15 @@ internal sealed partial class MainPage
         if(!ObjectActions(t).Any(a=>a.Command==command&&a.Enabled))return;
         if(command==ObjectCommand.Disconnect){CloseSession(t.Session);return;}
         if(command==ObjectCommand.NewQuery){NewQueryTab(t);return;}
+        if(command==ObjectCommand.QueryRetention)
+        {
+            // Keep the original editor/result intact. This tab will only be filled
+            // with qualified SQL once an actual policy has been selected.
+            var old=t.Session.Tab;NewQueryTab(t,generate:false);
+            if(ReferenceEquals(old,t.Session.Tab))return;
+            ShowMetadata(QueryAction.Retention);_rpQueryTarget=t;
+            return;
+        }
         if(t.Database is{} db&&command is ObjectCommand.Refresh or ObjectCommand.PreviousMeasurements or ObjectCommand.NextMeasurements)
         {
             var page=GetBranch(t.Session,db);
@@ -270,6 +281,27 @@ internal sealed partial class MainPage
         try{ok=await clipboard.SetTextAsync(raw.Kind==ResultValueKind.Null?"NULL":raw.Value??"").ConfigureAwait(false);}catch{}
         try{dispatcher.Post(()=>{if(generation==_generation&&Equals(_metadataCell.Value,selected))_status.Value=ok?"已复制元数据原始值。":"复制失败。";});}catch(ObjectDisposedException){}catch(InvalidOperationException){}
     }
+    private string? SelectedRetentionQuery(MetadataCell? selected)
+    {
+        if(_rpQueryTarget is not{} target||selected is null||_metadataView.Value!=QueryAction.Retention||
+            !ReferenceEquals(target.Session,_active.Value)||target.Database!=_queryDatabase.Value||
+            target.Measurement!=_measurement.Value||target.Measurement is null||
+            !ReferenceEquals(selected.Page,_retention.Value))return null;
+        int column=Array.IndexOf(selected.Page.Columns.ToArray(),"name");
+        if(column<0)return null;
+        var value=selected.Page.GetValue(selected.Row,column);
+        if(value.Kind!=ResultValueKind.String||value.Value is null)return null;
+        try{return RetentionQuery.Create(value.Value,target.Measurement);}catch(ArgumentException){return null;}
+    }
+
+    private void UseSelectedRetention(MetadataCell? selected,bool execute)
+    {
+        if(_busy.Value||SelectedRetentionQuery(selected) is not{} sql)return;
+        CloseMetadataView();SetSql(sql);
+        if(execute)StartStreamQuery();
+        else _status.Value="已生成指定 RP 的 SELECT，尚未执行。";
+    }
+
     private Node BuildMetadataResult(QueryAction kind)
     {
         var page=MetadataPage(kind);bool busy=_busy.Value;
@@ -288,6 +320,15 @@ internal sealed partial class MainPage
         int rowCount=page?.RowCount??0,columns=page?.Columns.Count??0;
         int offset=MetadataOffset(kind);
         var selected=_metadataCell.Value is{} cell&&ReferenceEquals(cell.Page,page)?cell:null;
+        if(kind==QueryAction.Retention&&_rpQueryTarget is not null)
+        {
+            bool available=!busy&&SelectedRetentionQuery(selected) is not null;
+            content.Add(new Div{Class="work-toolbar",Children=[
+                new Text(selected is not null&&!available&&!busy?"当前 RP 或测量名称含不受支持的字符。":"测量："+_measurement.Value+" · 选择保留策略所在行"){Class="note"},
+                ActionButton("rp-generate","生成 SELECT",()=>UseSelectedRetention(selected,false),available),
+                ActionButton("rp-run","查询最新数据",()=>UseSelectedRetention(selected,true),available,true)
+            ]});
+        }
         const int rowWindow=25,colWindow=6;
         int firstRow=Math.Min(_metadataRow.Value,Math.Max(0,(rowCount-1)/rowWindow*rowWindow));
         int firstCol=Math.Min(_metadataColumn.Value,Math.Max(0,(columns-1)/colWindow*colWindow));

@@ -15,7 +15,7 @@
 | 5 | CreateRetentionPolicyAsync | P4-03 | 已验证，时长/默认项；InfluxDB 支持副本/分片参数，MiniInflux 降级 |
 | 6 | AlterRetentionPolicyAsync | P4-03 | 已验证，先展示目标与 SQL，输入策略名确认可能的数据过期风险 |
 | 7 | DropRetentionPolicyAsync | P4-03 | 已验证，明确目标及确认 |
-| 8 | GetMeasurementNamesAsync | P2-02 | 已验证指定库分页；RP 特定列表待补 |
+| 8 | GetMeasurementNamesAsync | P2-02 | 已验证指定库分页；RP 特定列表受后端索引/兼容性限制；已支持按明确 RP 查询数据 |
 | 9 | DropMeasurementAsync | P4-02 | 已验证，明确库与测量，删除后清除旧结果/刷新 |
 | 10 | GetTagKeysAsync | P2-02/P4-02 | 已验证，测量级服务端每页 200，独立标签键翻页 |
 | 11 | GetTagValuesAsync | P2-02/P4-02 | 已验证，指定 Tag 值每页 200，独立翻页 |
@@ -104,3 +104,7 @@
 - 同一库/RP 限定源与目标、保留所有 Tags；单次定义可包含 1–8 个字段聚合，同一源 Field 可用多个不同聚合函数，输出别名区分且大小写不敏感去重；拒绝空字段、time 保留名、歧义标识符及相同源/目标组合。确认窗口展示完整生成 SQL，单一 POST，不拆分成易产生部分成功的多个写请求。
 - 既有 CQ 可从 InfluxDB 规范化完整 CREATE DDL 或 MiniInflux 返回的 SELECT INTO 正文提取受支持子集：明确同库 RP、1–8 个受支持聚合与显式 AS、GROUP BY time(整秒), * fill(none)。支持规范化秒/分/时/天/周及组合整秒时长。拒绝跨库、任意表达式、WHERE、偏移/时区、未明确 RP、不同 fill、任意/多语句。解析后仅填充结构化表单，清空历史时间，不执行原 SQL；必须重新输入起止时间、只读预览及目标确认。
 - 非空预览必须返回 time 和每个目标别名各一次，拒绝部分响应/缺字段，修改任一字段或目标使旧预览失效。实际 InfluxDB 1.12.3 和 MiniInflux 0.11.0 验证 CQ 创建/列表规范化回读、真实 MEAN+SUM 调度、MEAN/SUM/COUNT 三字段两 Tag 序列的预览及真实回填，截止边界排除、点数不是字段数；MIN/MAX/FIRST/LAST 混合组合仍待更多实库覆盖。
+
+### 显式 RP 查询
+- 测量节点右键可选择实际 RP 并在独立标签生成/执行固定最新数据 SELECT。限定连接允许严格固定的同库二段名查询（字母、数字、下划线、连字符；LIMIT 1–100000），任意跨库或其他限定语法仍拒绝。固定语句执行前重新查策略列表，避免不存在策略被误判为空测量；结果走正常读取、分页、导出。
+- 不宣称 RP 专属目录完成：真实 InfluxDB 1.12.3 inmem 拒绝 RP 过滤，MiniInflux 0.11.0 SHOW MEASUREMENTS 忽略该限定，部分 SERIES/TAG 元数据也不是 RP 专属。继续使用库级目录；没有扫描所有测量来推断目录。

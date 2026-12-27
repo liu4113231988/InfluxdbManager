@@ -806,6 +806,7 @@ internal sealed partial class MainPage : Component
                 InfluxFailure.Timeout => "查询超时。",
                 InfluxFailure.Network => "网络或 TLS 验证失败。",
                 InfluxFailure.ServerError => "服务器拒绝查询。",
+                InfluxFailure.TargetMissing => "当前库未找到或无法核实指定保留策略。",
                 InfluxFailure.ResponseTooLarge => "单批响应超过容量上限。",
                 _ => "响应不完整或格式无效。"
             }) + $" 已保留 {chunks.Count} 批 / {rowCount} 行。";
@@ -892,7 +893,7 @@ internal sealed partial class MainPage : Component
         }
         catch (OperationCanceledException) { status = "已取消磁盘读取，保留原结果。"; }
         catch (InvalidDataException) { status = "达到磁盘缓存容量或格式限制，保留原结果；可直接流式导出。"; }
-        catch (InfluxClientException ex) { status = "查询中断（" + ex.Failure + "），保留原结果。"; }
+        catch (InfluxClientException ex) { status = ex.Failure==InfluxFailure.TargetMissing?"当前库未找到或无法核实指定保留策略，保留原结果。":"查询中断（" + ex.Failure + "），保留原结果。"; }
         catch { status = "磁盘读取失败，保留原结果。"; }
 
         QueryResultSpool? ready = complete ? spool : null;

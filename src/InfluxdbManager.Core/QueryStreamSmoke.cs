@@ -10,6 +10,8 @@ internal static class QueryStreamSmoke
         foreach (var (query, scoped) in new (string,bool)[]
         {
             ("SELECT * FROM m", true),
+            (RetentionQuery.Create("rp2","measurement"),true),
+            (RetentionQuery.Create("历史","测量",100000),true),
             ("SELECT mean(v)/2.0 FROM /sensor.*/ WHERE site =~ /a;z/;", true),
             ("SELECT \"into\" FROM \"db.name\" WHERE \"tag\"='DROP;DATABASE'", true),
             ("SELECT * FROM \"db\".\"rp\".\"m\"", false),
@@ -21,6 +23,10 @@ internal static class QueryStreamSmoke
             ("SELECT * FROM m; SELECT * FROM m", false), ("DROP DATABASE x", false),
             ("SELECT * FROM x -- comment\n; DROP DATABASE x", false), ("SELECT * FROM x /* comment */", false),
             ("SELECT * FROM \"other\"..m", true), ("SELECT * FROM other.rp.m", true),
+            ("SELECT * FROM \"other\".\"rp\".\"m\" ORDER BY time DESC LIMIT 200",true),
+            ("SELECT * FROM \"rp\".\"m\" ORDER BY time DESC LIMIT 100001",true),
+            ("SELECT * FROM \"rp\".\"m\" WHERE x=1 ORDER BY time DESC LIMIT 200",true),
+            (RetentionQuery.Create("rp","m")+"; DROP MEASUREMENT m",true),
             ("SELECT * FROM (SELECT * FROM other.rp.m)", true), ("SHOW DATABASES", true),
             ("SELECT * FROM \"bad", false), ("SELECT * FROM m WHERE x =~ /unterminated", false),
             ("SELECT * FROM m WHERE x='bad\\q'", false), ("SELECT * FROM m\0", false)

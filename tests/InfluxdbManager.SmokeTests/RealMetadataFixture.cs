@@ -29,6 +29,40 @@ internal static class RealMetadataFixture
             await Verify(o=>scoped.ListMeasurementSeriesPageAsync(db,measurement,o),205,0,i=>$"{measurement},site=s{i:D3},tag{i:D3}=yes");
             try{await scoped.ListTagKeysPageAsync("allowed_db",measurement,200);throw new Exception("Paged metadata bypassed scope.");}
             catch(InvalidOperationException){}
+            // Same measurement, distinct values and tags in explicit/default RPs.
+            await admin.ExecuteManagementAsync(ManagementCommand.CreateRetentionPolicy(db,"rp2","7d",1));
+            using(var defaults=await PreparedLineProtocol.FromTextAsync($"rp_same,site=default value=1i {now}\nrp_only_default value=3i {now}",WritePrecision.Nanoseconds))
+                if(!(await admin.WriteLineProtocolAsync(db,"autogen",defaults)).Complete)throw new Exception("Default RP write failed.");
+            using(var alternate=await PreparedLineProtocol.FromTextAsync($"rp_same,site=alternate value=2i {now}",WritePrecision.Nanoseconds))
+                if(!(await admin.WriteLineProtocolAsync(db,"rp2",alternate)).Complete)throw new Exception("Alternate RP write failed.");
+            async Task<List<QueryResultPage>> ReadRp(string policy,string measure,InfluxHttpClient? reader=null)
+            {
+                var sql=RetentionQuery.Create(policy,measure);
+                var pages=new List<QueryResultPage>();
+                await foreach(var chunk in (reader??scoped).ExecuteReadOnlyAsync(db,sql))pages.Add(chunk.Page);
+                return pages;
+            }
+            foreach(var (policy,value,site) in new[]{("autogen","1","default"),("rp2","2","alternate")})
+            {
+                var pages=await ReadRp(policy,"rp_same");
+                var row=pages.Single(p=>p.RowCount==1);
+                if(pages.Sum(p=>p.RowCount)!=1||row.GetValue(0,Array.IndexOf(row.Columns.ToArray(),"value")).Value!=value||
+                    row.GetValue(0,Array.IndexOf(row.Columns.ToArray(),"site")).Value!=site)throw new Exception("RP data leaked into another policy.");
+            }
+            if(!mini)await admin.ExecuteUserChangeAsync(new(UserOperation.Grant,"fixture_reader",db,DatabasePrivilege.Read));
+            using(var restricted=mini?new InfluxHttpClient(new("fixture",$"http://127.0.0.1:{port}",db,UseToken:true,MiniInflux:true),Environment.GetEnvironmentVariable("FIXTURE_READ_TOKEN"),true):
+                new InfluxHttpClient(new("fixture",$"http://127.0.0.1:{port}",db,"fixture_reader"),"fixture_reader_pw",true))
+            {
+                var pages=await ReadRp("rp2","rp_same",restricted);
+                var row=pages.Single(p=>p.RowCount==1);
+                if(row.GetValue(0,Array.IndexOf(row.Columns.ToArray(),"value")).Value!="2")throw new Exception("Reader RP selection failed.");
+            }
+            if((await ReadRp("rp2","rp_only_default")).Sum(p=>p.RowCount)!=0)throw new Exception("Wrong RP returned default data.");
+            try{await ReadRp("missing","rp_same");throw new Exception("Missing RP not detected.");}
+            catch(InfluxClientException e)when(e.Failure==InfluxFailure.TargetMissing){}
+            try{await foreach(var _ in scoped.ExecuteReadOnlyAsync("allowed_db",RetentionQuery.Create("rp2","rp_same"))){}throw new Exception("RP scope bypass.");}
+            catch(InvalidOperationException){}
+            Console.WriteLine($"PASS: {(mini?"MiniInflux":"InfluxDB")} explicit same-db RP queries, exact values, empty other-RP measurement, missing policy, scope guard.");
             Console.WriteLine($"PASS: {(mini?"MiniInflux":"InfluxDB")} metadata pages (205 fields, 206 tags, 205 values/Series), exact union, empty tail, scoped isolation.");
         }
         finally{await admin.ExecuteManagementAsync(ManagementCommand.DropDatabase(db));}

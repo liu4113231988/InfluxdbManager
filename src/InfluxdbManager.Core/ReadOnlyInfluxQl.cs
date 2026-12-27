@@ -3,7 +3,8 @@ namespace InfluxdbManager.Core;
 /// <summary>
 /// Deliberately conservative single-statement validator, not a general InfluxQL parser.
 /// GET is also used as server-side read-only defense in depth. For database-scoped
-/// profiles, explicit qualified identifiers and global SHOW commands are refused.
+/// profiles, arbitrary qualified identifiers and global SHOW commands are refused.
+/// Only the exact typed same-database RP preview grammar is exempt.
 /// </summary>
 public static class ReadOnlyInfluxQl
 {
@@ -19,6 +20,7 @@ public static class ReadOnlyInfluxQl
         // Even a quoted alias/literal could be interpreted as a write. Fail closed across presets.
         if(query.Contains(" INTO ",StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("INTO-like syntax inside quoted text is unsafe across supported backends.");
+        if(databaseScoped&&RetentionQuery.TryParse(query,out _))return;
         string? first = null;
         string previous = "";
         bool ended = false;

@@ -322,6 +322,16 @@ public sealed partial class InfluxHttpClient : IDisposable
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // Full-cache/export operations may request a longer bounded deadline.
         budget.CancelAfter(requestTimeout);
+        // MiniInflux can report an empty successful query for an absent RP. Verify
+        // the explicit policy in the same database before sending the canonical SELECT.
+        if(RetentionQuery.TryParse(query,out string policy))
+        {
+            var policies=await QueryIoAsync(()=>ListRetentionPoliciesAsync(database,budget.Token),cancellationToken).ConfigureAwait(false);
+            int column=Array.IndexOf(policies.Columns.ToArray(),"name");
+            if(column<0||!Enumerable.Range(0,policies.RowCount).Any(row=>
+                policies.GetValue(row,column).Kind==ResultValueKind.String&&policies.GetValue(row,column).Value==policy))
+                throw new InfluxClientException(InfluxFailure.TargetMissing,"Selected retention policy was not found in the current database.");
+        }
         var path = "query?db=" + Uri.EscapeDataString(database) + "&chunked=true&chunk_size=200&q=" + Uri.EscapeDataString(query);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_baseUri, path));
         request.Headers.Authorization = _authorization;

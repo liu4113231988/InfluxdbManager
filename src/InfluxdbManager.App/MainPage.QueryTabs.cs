@@ -15,7 +15,7 @@ internal sealed partial class MainPage
         if(_active.Value is{} s)NewQueryTab(new(s,string.IsNullOrEmpty(_queryDatabase.Value)?null:_queryDatabase.Value));
     }
 
-    private void NewQueryTab(ObjectTarget target)
+    private void NewQueryTab(ObjectTarget target,bool generate=true)
     {
         if(!TabsIdle||!ReferenceEquals(_active.Value,target.Session)||!CanAddQueryTab(target.Session))return;
         var s=target.Session;
@@ -34,7 +34,7 @@ internal sealed partial class MainPage
         };
         s.Tabs.Add(next);
         SwitchQueryTab(s,next);
-        if(measurement.Length>0)GenerateSql();
+        if(generate&&measurement.Length>0)GenerateSql();
         _status.Value="已新建独立查询标签页，未执行。";
     }
 

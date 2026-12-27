@@ -53,6 +53,14 @@ internal static partial class ConnectionUiSmoke
             Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("m,site=s204"),"Series second page missing.");
             ObjectClick(root,"measurement-other","FieldKeys");WaitFor(root,dispatcher,timeout.Token,"字段：1 项");
             Require(Find(root.RootElement,"metadata-prev-page").IsDisabled&&Find(root.RootElement,"metadata-grid").TextContent.Contains("other_field"),"New measurement retained old offset or page.");
+            Set(root,"sql-editor","SELECT value FROM other");
+            ObjectClick(root,"measurement-m","QueryRetention");WaitFor(root,dispatcher,timeout.Token,"保留策略：2 项");
+            Require(Find(root.RootElement,"rp-run").IsDisabled,"RP query enabled without selection.");
+            Click(root,"metadata-cell-1-0");
+            Click(root,"rp-run");WaitFor(root,dispatcher,timeout.Token,"查询完成：1 个结果集 / 1 行");
+            Require(Find(root.RootElement,"result-0-1").TextContent=="72"&&requests.Any(q=>q.Contains("db=db")&&q.Contains(RetentionQuery.Create("rp2","m"))),"RP-qualified query did not use selected policy.");
+            Click(root,"query-tab-1");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM other","RP query replaced original editor.");
             Require(requests.All(x=>x.StartsWith("GET ")), "Metadata navigation issued a write.");
         }
         finally
@@ -77,6 +85,8 @@ internal static partial class ConnectionUiSmoke
             {
                 var q when q.Contains("SHOW DATABASES")=>Page("\"name\"","[\"db\"]"),
                 var q when q.Contains("SHOW MEASUREMENTS")=>Page("\"name\"","[\"m\"],[\"other\"]"),
+                var q when q.Contains("SHOW RETENTION POLICIES ON \"db\"")=>Page("\"name\"","[\"autogen\"],[\"rp2\"]"),
+                var q when q.Contains(RetentionQuery.Create("rp2","m"))=>"{\"results\":[{\"series\":[{\"name\":\"m\",\"columns\":[\"time\",\"value\"],\"values\":[[\"t\",72]]}]}]}",
                 var q when q.Contains("SHOW FIELD KEYS FROM \"other\"")=>Page("\"fieldKey\",\"fieldType\"","[\"other_field\",\"integer\"]"),
                 var q when q.Contains("SHOW FIELD KEYS FROM \"m\"")=>Page("\"fieldKey\",\"fieldType\"",Rows(i=>$"[\"field{i:D3}\",\"integer\"]")),
                 var q when q.Contains("SHOW TAG KEYS FROM \"m\"")=>Page("\"tagKey\"",Rows(i=>$"[\"tag{i:D3}\"]")),
