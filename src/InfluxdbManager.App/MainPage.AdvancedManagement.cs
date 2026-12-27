@@ -165,8 +165,12 @@ internal sealed partial class MainPage
         });
     }
 
+    private static bool CanContinueSeries(InfluxHttpClient.SeriesBrowseWindow? page)=>
+        page is {HasMore:true}&&page.Keys.Count>0&&(long)page.Offset+page.Keys.Count<=InfluxHttpClient.SeriesBrowseMaxOffset;
     private void NavigateSeries(int offset)
     {
+        if(_busy.Value||_filteredSeries.Value is not{} page)return;
+        if(offset==0&&page.Offset==0||offset!=0&&(!CanContinueSeries(page)||offset!=page.Offset+page.Keys.Count))return;
         if(_databaseSeries.Value)LoadDatabaseSeries(offset);else LoadAdvancedSeries(offset);
     }
 
@@ -291,15 +295,18 @@ internal sealed partial class MainPage
                 new Div{Class="row",Children=[
                     ActionButton("series-filter","查询 Series",()=>LoadAdvancedSeries(0),enabled&&dbSelected&&!string.IsNullOrWhiteSpace(_seriesMeasurement.Value)),
                     ActionButton("series-db","库级浏览（只读）",()=>LoadDatabaseSeries(0),enabled&&dbSelected),
-                    ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled&&_seriesOffset.Value>0),
-                    ActionButton("series-next","加载后续记录",()=>NavigateSeries(_seriesOffset.Value+(_filteredSeries.Value?.Keys.Count??0)),enabled&&_filteredSeries.Value is{HasMore:true} more&&more.Keys.Count>0&&(long)more.Offset+more.Keys.Count<=1_000_000),
+                    ..(_filteredSeries.Value is{Offset:>0}?[ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled)]:Array.Empty<Node>()),
+                    ..(CanContinueSeries(_filteredSeries.Value)&&_filteredSeries.Value is{} more?[ActionButton("series-next","加载后续记录",()=>NavigateSeries(more.Offset+more.Keys.Count),enabled)]:Array.Empty<Node>()),
                     ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
                         enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0)
                 ]}
             ]);
             if(_filteredSeries.Value is{} page)
             {
-                items.Add(new Text(page.HasMore?$"当前已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）；达到窗口/内存上限，可加载后续记录。":$"已载入 {page.Keys.Count:N0} 项（偏移 {page.Offset:N0}）。"){Class="note"});
+                string position=page.Offset>0?$"（偏移 {page.Offset:N0}）":"";
+                string suffix=CanContinueSeries(page)?"；达到窗口/内存上限，可加载后续记录。":
+                    page.HasMore?"；已达偏移安全上限，未能确认全部记录。": "。";
+                items.Add(new Text($"已载入 {page.Keys.Count:N0} 项{position}{suffix}"){Class="note"});
                 items.Add(BuildVirtualSeries(page));
             }
             return new Div{Class="panel",Children=[..items]};

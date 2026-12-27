@@ -216,6 +216,7 @@ public sealed partial class InfluxHttpClient : IDisposable
     }
 
     public const int SeriesBrowseLimit=100_000;
+    public const int SeriesBrowseMaxOffset=1_000_000;
     private const int SeriesBatchLimit=5_000;
     public sealed record SeriesBrowseWindow(int Offset,IReadOnlyList<string> Keys,bool HasMore);
 
@@ -226,17 +227,20 @@ public sealed partial class InfluxHttpClient : IDisposable
     {
         ValidateDatabase(database);
         if(selection is not null&&selection.Database!=database)throw new ArgumentException("Series database mismatch.");
-        if(offset is <0 or >1_000_000)throw new ArgumentOutOfRangeException(nameof(offset));
+        if(offset is <0 or >SeriesBrowseMaxOffset)throw new ArgumentOutOfRangeException(nameof(offset));
         var keys=new List<string>();var seen=new HashSet<string>(StringComparer.Ordinal);
         long chars=0;const long maxChars=16L*1024*1024;
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromMinutes(2));
         int batchSize=SeriesBatchLimit;
-        while(keys.Count<SeriesBrowseLimit)
+        while(true)
         {
             int at=offset+keys.Count;
-            if(at>1_000_000)return new(offset,keys.AsReadOnly(),true);
-            int limit=Math.Min(batchSize,SeriesBrowseLimit-keys.Count);
+            if(at>SeriesBrowseMaxOffset)return new(offset,keys.AsReadOnly(),true);
+            // At the exact item limit, probe one additional key instead of
+            // assuming that another window exists. Do not retain that key;
+            // the next window must start at the same offset if it is needed.
+            int limit=Math.Min(batchSize,Math.Max(1,SeriesBrowseLimit-keys.Count));
             string sql="SHOW SERIES"+(selection?.FromWhere??"")+" LIMIT "+limit.ToString(System.Globalization.CultureInfo.InvariantCulture)+
                 (at==0?"":" OFFSET "+at.ToString(System.Globalization.CultureInfo.InvariantCulture));
             IReadOnlyList<QueryStreamChunk> chunks;
@@ -255,7 +259,7 @@ public sealed partial class InfluxHttpClient : IDisposable
                     budget.Token.ThrowIfCancellationRequested();
                     var item=page.GetValue(r,0);
                     if(++count>limit||item.Kind!=ResultValueKind.String||string.IsNullOrEmpty(item.Value)||!seen.Add(item.Value))throw Invalid();
-                    if(chars+item.Value.Length>maxChars)
+                    if(keys.Count==SeriesBrowseLimit||chars+item.Value.Length>maxChars)
                     {
                         if(keys.Count==0)throw TooLarge();
                         return new(offset,keys.AsReadOnly(),true);
@@ -265,7 +269,6 @@ public sealed partial class InfluxHttpClient : IDisposable
             }
             if(count<limit)return new(offset,keys.AsReadOnly(),false);
         }
-        return new(offset,keys.AsReadOnly(),true);
     }
 
     public async Task<IReadOnlyList<ContinuousQueryInfo>> ListContinuousQueriesAsync(string database,CancellationToken token=default)

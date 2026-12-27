@@ -285,8 +285,20 @@ internal static partial class ConnectionUiSmoke
             Require(listScroll.OffsetY>2_700_000&&FindOrNull(root.RootElement,"series-virtual-row-99999") is not null,"Dragging Series thumb to end failed: "+listScroll.OffsetY);
             Require(Walk(Find(root.RootElement,"series-virtual-list")).Count(e=>e.Classes.Contains("series-virtual-row"))<=80,"Large Series list realized excessive nodes.");
             Require(Find(root.RootElement,"series-drop-filtered").IsDisabled&&mutations.IsEmpty,"Database-wide browse enabled deletion.");
-            ClickLayout("series-next");WaitLayout("库级 Series（只读）：0 项；偏移 100000");
-            Require(FindOrNull(root.RootElement,"series-virtual-row-99999") is null&&Find(root.RootElement,"series-next").IsDisabled,"Tail window retained stale rows or allowed endless next.");
+            Require(FindOrNull(root.RootElement,"series-next") is null&&FindOrNull(root.RootElement,"series-prev") is null,"Exactly 100000 Series still displayed redundant navigation.");
+            Set(root,"series-key","");Set(root,"series-value","");Set(root,"series-measurement","small");
+            ClickLayout("series-filter");WaitLayout("Series 匹配结果：2953 项");
+            Require(FindOrNull(root.RootElement,"series-next") is null&&FindOrNull(root.RootElement,"series-prev") is null,"Complete 2953-item view showed disabled navigation.");
+            Set(root,"series-measurement","big");ClickLayout("series-filter");WaitLayout("Series 匹配结果：100000 项");
+            Require(FindOrNull(root.RootElement,"series-next") is{IsDisabled:false}&&FindOrNull(root.RootElement,"series-prev") is null,"Overflow window has incorrect navigation.");
+            ClickLayout("series-next");WaitLayout("Series 匹配结果：1 项；偏移 100000");
+            Require(FindOrNull(root.RootElement,"series-next") is null&&FindOrNull(root.RootElement,"series-prev") is{IsDisabled:false}&&
+                FindOrNull(root.RootElement,"series-virtual-row-99999") is null&&Find(root.RootElement,"series-virtual-list").TextContent.Contains("big,site=s100000"),"Tail navigation or key identity incorrect.");
+            ClickLayout("series-prev");WaitLayout("Series 匹配结果：100000 项");
+            Require(FindOrNull(root.RootElement,"series-next") is{IsDisabled:false}&&FindOrNull(root.RootElement,"series-prev") is null,"Return to first window did not update navigation.");
+            Set(root,"series-measurement","small");
+            Require(FindOrNull(root.RootElement,"series-next") is null&&FindOrNull(root.RootElement,"series-prev") is null,"Changed filter left stale navigation.");
+            Console.WriteLine("SERIES_NAVIGATION: 2953, exactly 100000, 100001 across windows, return and filter invalidation.");
             ClickLayout("back-to-query");
             Console.WriteLine("SERIES_VIRTUAL: 100000 keys, actual thumb drag renders final row, bounded UI nodes, no mutation.");
             ObjectClick(root,"measurement-m","Series");Frame();WaitLayout("序列：100000 项");
@@ -362,13 +374,15 @@ internal static partial class ConnectionUiSmoke
         return "{\"results\":[{\"series\":[{\"columns\":"+(values?"[\"key\",\"value\"]":"[\"tagKey\"]")+",\"values\":["+
             string.Join(",",Enumerable.Range(offset,count).Select(i=>values?$"[\"tag204\",\"v{i:D3}\"]":$"[\"tag{i:D3}\"]"))+"]}]}]}";
     }
-    private static string SeriesFixturePage(string request)
+    private static string SeriesFixturePage(string request,int total=100000,string measurement="m")
     {
         var match=System.Text.RegularExpressions.Regex.Match(request,@" OFFSET (\d+)");
         int offset=match.Success?int.Parse(match.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture):0;
-        int count=Math.Clamp(100_000-offset,0,5000);
+        var limitMatch=System.Text.RegularExpressions.Regex.Match(request,@" LIMIT (\d+)");
+        int limit=limitMatch.Success?int.Parse(limitMatch.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture):5000;
+        int count=Math.Clamp(total-offset,0,limit);
         return "{\"results\":[{\"series\":[{\"columns\":[\"key\"],\"values\":["+
-            string.Join(",",Enumerable.Range(offset,count).Select(i=>$"[\"m,site=s{i:D6}\"]"))+"]}]}]}";
+            string.Join(",",Enumerable.Range(offset,count).Select(i=>$"[\"{measurement},site=s{i:D6}\"]"))+"]}]}]}";
     }
     private static async Task ServeServerAsync(TcpListener listener,ConcurrentQueue<string> mutations,CancellationToken token)
     {
@@ -399,8 +413,10 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
                     var q when q.Contains("q=SHOW RETENTION POLICIES")=>"{\"results\":[{\"series\":[{\"columns\":[\"name\",\"duration\",\"shardGroupDuration\",\"replicaN\",\"futureWriteLimit\",\"pastWriteLimit\",\"default\"],\"values\":["+string.Join(",",Enumerable.Range(0,12).Select(i=>$"[\"rp{i}\",\"0s\",\"168h0m0s\",1,\"0s\",\"0s\",{(i==0?"true":"false")}]"))+"]}]}]}",
-                    var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>SeriesFixturePage(q),
-                    var q when q.Contains("q=SHOW SERIES FROM \"m\" LIMIT 5000")=>SeriesFixturePage(q),
+                    var q when q.Contains("q=SHOW SERIES LIMIT ")=>SeriesFixturePage(q),
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" LIMIT ")=>SeriesFixturePage(q),
+                    var q when q.Contains("q=SHOW SERIES FROM \"small\" LIMIT ")=>SeriesFixturePage(q,2953,"small"),
+                    var q when q.Contains("q=SHOW SERIES FROM \"big\" LIMIT ")=>SeriesFixturePage(q,100001,"big"),
                     var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>DirectoryFixturePage(q,false),
                     var q when q.Contains("q=SHOW TAG VALUES FROM \"m\" WITH KEY = \"tag204\"")=>DirectoryFixturePage(q,true),
 
