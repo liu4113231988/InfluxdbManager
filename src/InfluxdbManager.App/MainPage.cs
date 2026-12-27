@@ -1478,17 +1478,46 @@ internal sealed partial class MainPage : Component
         .database-list { min-height:60px; max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:8px; border:1px solid var(--aw-border); border-radius:4px; }
         .status-bar { display:flex; flex-direction:row; min-height:26px; flex-shrink:0; align-items:center; gap:12px; padding:4px 9px; border-top:1px solid var(--aw-border); background-color:var(--aw-bg); }
         .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; }
-        .aw-dialog-content { width:640px; max-width:calc(100vw - 48px); max-height:calc(100vh - 48px); padding:0; gap:0; border-radius:6px; overflow:auto; }
-        .aw-dialog-title { padding:13px 17px; font-size:16px; border-bottom:1px solid var(--aw-border); }
-        .management-dialog-body { display:flex; flex-direction:column; min-width:0; max-height:calc(100vh - 120px); overflow:hidden; }
-        .management-dialog-body > .panel { height:auto; max-height:calc(100vh - 190px); flex:0 1 auto; overflow-y:auto; min-height:0; }
-        .management-footer { flex-shrink:0; display:flex; flex-direction:row; align-items:center; gap:8px; padding:8px 16px; border-top:1px solid var(--aw-border); background-color:var(--aw-surface); }
+        .app-dialog-overlay { position:fixed; inset:0; pointer-events:none; background-color:#0006; }
+        .app-dialog-frame { position:fixed; display:flex; flex-direction:column; align-items:stretch; gap:0; padding:0; min-width:0; min-height:0; border:1px solid var(--aw-border); border-radius:6px; background-color:var(--aw-surface); color:var(--aw-text); overflow:hidden; }
+        .app-dialog-header { display:flex; flex-direction:row; align-items:center; min-height:40px; padding:6px 14px; gap:8px; flex-shrink:0; border-bottom:1px solid var(--aw-border); }
+        .app-dialog-title { font-size:16px; font-weight:600; flex:1; min-width:0; overflow-wrap:anywhere; }
+        .dialog-size-button { width:28px; height:26px; min-height:26px; padding:2px; flex-shrink:0; }
+        .app-dialog-main { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; margin-right:6px; margin-bottom:6px; overflow:hidden; }
+        .app-dialog-main text { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+        .app-dialog-main .aw-button { min-width:0; max-width:100%; overflow:hidden; }
+        .app-dialog-main .row,.app-dialog-main .field,.app-dialog-main .status,.app-dialog-main .account-list,.app-dialog-main .database-list { min-width:0; max-width:100%; }
+        .app-dialog-main .account-list,.app-dialog-main .database-list { overflow-x:hidden; }
+        .dialog-resize-grip { position:absolute; z-index:9; touch-action:none; }
+        .dialog-resize-right { top:42px; bottom:20px; right:0; width:5px; cursor:ew-resize; }
+        .dialog-resize-bottom { left:0; right:20px; bottom:0; height:5px; cursor:ns-resize; }
+        .dialog-resize-corner { bottom:0; right:0; width:19px; height:19px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:center; }
+        .dialog-resize-symbol { font-size:14px; color:var(--aw-text-muted); pointer-events:none; }
+        .management-dialog-body { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:hidden; }
+        .management-dialog-body .dialog-scroll-host > .panel { height:auto; flex:1; min-width:0; min-height:0; padding-right:20px; overflow-x:hidden; overflow-y:auto; }
+        .management-footer { flex-shrink:0; display:flex; flex-direction:row; align-items:center; gap:8px; padding:8px 26px 8px 16px; border-top:1px solid var(--aw-border); background-color:var(--aw-surface); }
         .management-footer-status { flex:1; min-width:0; overflow:hidden; }
-        .connection-dialog-body { display:flex; flex-direction:column; gap:10px; padding:12px 16px 14px; min-width:0; }
+        .connection-dialog-body { display:flex; flex-direction:column; flex:1; gap:10px; padding:12px 22px 14px 16px; min-width:0; min-height:0; overflow:hidden; }
+        .dialog-scroll-host > .connection-form,.delete-dialog-scroll { flex:1; min-width:0; min-height:0; overflow-x:hidden; overflow-y:auto; display:flex; flex-direction:column; gap:9px; }
+        .connection-form > *,.delete-dialog-scroll > * { flex-shrink:0; }
+        .connection-dialog-body > .dialog-toolbar,.connection-dialog-body > .dialog-footer,.connection-dialog-body > text { flex-shrink:0; }
+        .dialog-scroll-host { display:flex; flex-direction:row; flex:1; min-height:0; min-width:0; overflow:hidden; }
+        .dialog-scroll-host > .panel,.dialog-scroll-host > .connection-form,.dialog-scroll-host > .connection-table,.dialog-scroll-host > .delete-dialog-scroll { flex:1; min-width:0; min-height:0; }
+        .dialog-scroll-host > .account-list,.dialog-scroll-host > .database-list,.dialog-scroll-host > .connection-preview { flex:1; min-width:0; min-height:0; overflow-x:hidden; overflow-y:auto; }
+        .delete-dialog-scroll .delete-target { max-height:none; overflow:visible; }
+        .dialog-scroll-rail { width:12px; flex-shrink:0; align-self:stretch; position:relative; touch-action:none; }
+        .dialog-scroll-rail.scroll-active { background-color:var(--aw-bg); border-radius:4px; cursor:default; }
+        .dialog-scroll-thumb { position:absolute; left:2px; right:2px; border-radius:4px; background-color:var(--aw-text-muted); pointer-events:none; }
+        .dialog-scroll-rail:hover .dialog-scroll-thumb { background-color:var(--aw-text); }
+        .rp-policy-row { width:100%; min-width:0; padding:8px 10px; justify-content:flex-start; text-align:left; }
+        .rp-policy-content { width:100%; min-width:0; display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+        .rp-policy-name { font-weight:600; min-width:0; }
+        .rp-policy-properties { display:flex; flex-direction:row; flex-wrap:wrap; gap:4px 12px; min-width:0; }
+        .rp-policy-property { font-size:12px; max-width:100%; overflow-wrap:anywhere; }
         .dialog-toolbar,.dialog-footer { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; }
-        .dialog-footer { padding-top:10px; border-top:1px solid var(--aw-border); }
+        .dialog-footer { padding-top:10px; padding-right:4px; border-top:1px solid var(--aw-border); }
         .dialog-spacer { flex:1; min-width:0; }
-        .connection-table { min-height:226px; max-height:305px; overflow-y:auto; border:1px solid var(--aw-border); display:flex; flex-direction:column; }
+        .connection-table { flex:1; min-height:0; min-width:0; overflow-x:hidden; overflow-y:auto; border:1px solid var(--aw-border); display:flex; flex-direction:column; }
         .connection-table-head,.connection-table-row { display:flex; flex-direction:row; align-items:center; gap:8px; padding:6px 9px; width:100%; min-width:0; min-height:29px; border-radius:0; }
         .connection-table-head { flex-shrink:0; font-size:12px; font-weight:600; background-color:var(--aw-bg); border-bottom:1px solid var(--aw-border); }
         .connection-table-row { background-color:transparent; color:var(--aw-text); text-align:left; justify-content:flex-start; border:0; border-bottom:1px solid var(--aw-border); font-size:13px; font-weight:400; }

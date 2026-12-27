@@ -42,7 +42,7 @@ internal sealed partial class MainPage
     private void ResetServer()
     {
         ClearServerConfirmation();_serverDraft.Value=new();_serverUsers.Value=[];_serverGrants.Value=[];_serverTokens.Value=[];
-        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_serverFocus.Value=ServerFocus.Accounts;_statsModule.Value="runtime";
+        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_dialogAccountScroll.JumpTo(0,0);_serverFocus.Value=ServerFocus.Accounts;_statsModule.Value="runtime";
         _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;_runningQueries.Value=[];_selectedRunning.Value=null;_runningFilter.Value="";
     }
     private void EditServer(Func<ServerDraft,ServerDraft> edit)
@@ -269,8 +269,8 @@ internal sealed partial class MainPage
         {
             var matches=_serverTokens.Value.Where(t=>Match(t.Name)).Take(201).ToArray();
             nodes.Add(new Text($"命名 Token（{Math.Min(matches.Length,200)}"+(matches.Length>200?"+": "")+$" / {_serverTokens.Value.Count}）"){Class="section"});
-            nodes.Add(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配 Token"){Class="note"}]:
-                [..matches.Take(200).Select(t=>(Node)ActionButton("server-token-"+t.Id,t.Name+" · "+t.Permissions+" · "+t.Prefix+(t.CreatedAt is{} stamp?" · "+stamp:""),()=>_selectedToken.Value=t,enabled,_selectedToken.Value==t))]});
+            nodes.Add(DialogScroll(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配 Token"){Class="note"}]:
+                [..matches.Take(200).Select(t=>(Node)ActionButton("server-token-"+t.Id,t.Name+" · "+t.Permissions+" · "+t.Prefix+(t.CreatedAt is{} stamp?" · "+stamp:""),()=>_selectedToken.Value=t,enabled,_selectedToken.Value==t))]},_dialogAccountScroll,"account-list-scrollbar",Math.Clamp(matches.Length*33+10,44,220)));
             if(_selectedToken.Value is{} selected)
                 nodes.Add(ActionButton("server-revoke-token","撤销所选 Token",()=>PrepareServer(new(s,ServerMutation.RevokeToken,selected.Name,$"撤销 Token {selected.Name}（ID {selected.Id}）",Token:selected)),enabled));
             nodes.Add(Field("新 Token 名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
@@ -291,8 +291,8 @@ internal sealed partial class MainPage
         {
             var matches=_serverUsers.Value.Where(u=>Match(u.Name)).Take(201).ToArray();
             nodes.Add(new Text($"用户列表（{Math.Min(matches.Length,200)}"+(matches.Length>200?"+":"")+$" / {_serverUsers.Value.Count}）"){Class="section"});
-            nodes.Add(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配用户"){Class="note"}]:
-                [..matches.Take(200).Select(user=>(Node)ActionButton("server-user-"+user.Name,user.Name+(user.Administrator?" · 管理员":" · 普通用户"),()=>EditServer(x=>x with{Name=user.Name}),enabled,d.Name==user.Name))]});
+            nodes.Add(DialogScroll(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配用户"){Class="note"}]:
+                [..matches.Take(200).Select(user=>(Node)ActionButton("server-user-"+user.Name,user.Name+(user.Administrator?" · 管理员":" · 普通用户"),()=>EditServer(x=>x with{Name=user.Name}),enabled,d.Name==user.Name))]},_dialogAccountScroll,"account-list-scrollbar",Math.Clamp(matches.Length*33+10,44,220)));
             bool existing=_serverUsers.Value.Any(u=>u.Name==d.Name);
             nodes.Add(Field("用户名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
             nodes.Add(new CheckBoxCtl{Id="server-admin",IsChecked=d.Admin,IsEnabled=enabled&&!existing,IsCheckedChanged=v=>EditServer(x=>x with{Admin=v==true}),Children=[new Text("创建为全局管理员")]});

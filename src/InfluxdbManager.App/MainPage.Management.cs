@@ -21,6 +21,7 @@ internal sealed partial class MainPage
 
     private void ResetManagement()
     {
+        _managementDialogScroll.JumpTo(0,0);
         _managementMode.Value = false;
         _createDatabaseMode.Value = false;
         _retentionOnly.Value=false;
@@ -218,11 +219,10 @@ internal sealed partial class MainPage
         string title=_createDatabaseMode.Value?"创建数据库":_serverMode.Value?
             ServerDialogTitle(session):
             _writeMode.Value?"数据写入 / Line Protocol":_advancedMode.Value?AdvancedDialogTitle():_retentionOnly.Value?"保留策略管理":"数据库管理";
-        return new DialogHost{Id="management-dialog",Title=title,IsOpen=true,
-            ShowCloseButton=false,IsLightDismissEnabled=false,
-            IsOpenChanged=open=>{if(!open&&!_busy.Value&&!_mutating.Value)ResetManagement();},
+        return new ResizableDialog{DialogId="management-dialog",Title=title,CanClose=!_busy.Value&&!_mutating.Value,
+            CloseRequested=ResetManagement,
             Children=[new Div{Id="management-dialog-body",Key=title,Class="management-dialog-body",Children=[
-                BuildManagementPanel(),
+                DialogScroll((Div)BuildManagementPanel(),_managementDialogScroll,"management-scrollbar"),
                 new Div{Class="management-footer",Children=[
                     new Text(_busy.Value?_status.Value:""){Class="note management-footer-status"},
                     _busy.Value&&!_mutating.Value?ActionButton("management-cancel-operation","取消读取",()=>{if(_busy.Value&&!_mutating.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}}):new Div{Style="display:none;"},
@@ -294,8 +294,18 @@ internal sealed partial class MainPage
             {
                 int row = i;
                 string name = ColumnValues(page, "name").ElementAtOrDefault(i) ?? "";
-                string detail = string.Join(" · ", page.Columns.Select((col, index) => col + "=" + page.GetValue(row,index).DisplayText(100)));
-                nodes.Add(ActionButton("manage-rp-" + i, detail, () => SelectPolicy(page,row), enabled, name == d.Policy));
+                // The old single centered button could be wider than the viewport.
+                // Keep the entire row clickable, but lay out the name and every
+                // property as separate wrapping text rather than one unbreakable label.
+                var button=ActionButton("manage-rp-"+i,name,()=>SelectPolicy(page,row),enabled,name==d.Policy);
+                button.Class="rp-policy-row";
+                button.AriaLabel=name;
+                button.Children=[new Div{Class="rp-policy-content",Children=[
+                    new Text(name){Class="rp-policy-name"},
+                    new Div{Class="rp-policy-properties",Children=[..page.Columns.Select((col,index)=>(Node)
+                        new Text(col+"="+page.GetValue(row,index).DisplayText(100)){Class="rp-policy-property"}).Where((_,index)=>page.Columns[index]!="name")]}
+                ]}];
+                nodes.Add(button);
             }
         }
         nodes.AddRange([

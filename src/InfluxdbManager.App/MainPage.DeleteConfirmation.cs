@@ -26,12 +26,14 @@ internal sealed partial class MainPage
     {
         var yes=ActionButton(confirmId,"确认删除",confirm,!_busy.Value);
         yes.Class="danger-confirm";
-        return new DialogHost{Id=id,Title=title,IsOpen=true,ShowCloseButton=false,IsLightDismissEnabled=false,
-            IsOpenChanged=open=>{if(!open)cancel();},
+        return new ResizableDialog{DialogId=id,Title=title,CanClose=!_busy.Value,DefaultWidth=620,DefaultHeight=340,
+            CloseRequested=cancel,
             Children=[new Div{Class="connection-dialog-body",Children=[
-                new Text("请再次确认以下目标。"){Class="section"},
-                new Div{Class="delete-target",Children=[..lines.Select(line=>(Node)new Text(line))]},
-                new Text(caution){Class="delete-warning"},
+                DialogScroll(new Div{Class="delete-dialog-scroll",Children=[
+                    new Text("请再次确认以下目标。"){Class="section"},
+                    new Div{Class="delete-target",Children=[..lines.Select(line=>(Node)new Text(line))]},
+                    new Text(caution){Class="delete-warning"}
+                ]},_deleteDialogScroll,"delete-scrollbar"),
                 new Div{Class="dialog-footer",Children=[new Div{Class="dialog-spacer"},
                     ActionButton(cancelId,"取消",cancel,!_busy.Value),yes]}
             ]}]};

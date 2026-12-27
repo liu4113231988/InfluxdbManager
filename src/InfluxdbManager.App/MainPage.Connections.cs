@@ -142,7 +142,7 @@ internal sealed partial class MainPage
                 ToolbarAction("up","上移","up",()=>Move(-1),idle&&at>0&&_canSave.Value),
                 ToolbarAction("down","下移","down",()=>Move(1),idle&&at>=0&&at+1<_items.Value.Count&&_canSave.Value)
             ]},
-            new Div{Id="saved-connections-table",Class="connection-table",Children=[..rows]},
+            DialogScroll(new Div{Id="saved-connections-table",Class="connection-table",Children=[..rows]},_connectionListScroll,"connection-list-scrollbar"),
             new Text($"{_items.Value.Count} 个已保存连接"){Class="note"},
             new Text(_status.Value){Class="dialog-status"},
             new Div{Class="dialog-footer",Children=[
@@ -169,7 +169,7 @@ internal sealed partial class MainPage
                 new CheckBoxCtl{Id="use-ssl",IsChecked=ep.Ssl,IsEnabled=idle,IsCheckedChanged=v=>ChangeEndpoint(x=>x with{Ssl=v==true}),Children=[new Text("SSL")]}
             ]};
         return new Div{Id="connection-edit-dialog",Class="connection-dialog-body",Children=[
-            new Div{Class="connection-form",Children=[
+            DialogScroll(new Div{Class="connection-form",Children=[
                 FormRow("连接名称",FormInput("name","连接名称",d.Name,v=>Change(x=>x with{Name=v}),idle,watermark:"例如 Local")),
                 FormRow("服务地址",endpoint),
                 FormRow("",new Div{Class="endpoint-help",Children=[
@@ -185,8 +185,8 @@ internal sealed partial class MainPage
                 ]}),
                 FormRow("安全",new CheckBoxCtl{Id="allow-http-auth",IsChecked=d.AllowHttpAuth,IsEnabled=idle&&d.Address.StartsWith("http://",StringComparison.OrdinalIgnoreCase),IsCheckedChanged=v=>Change(x=>x with{AllowHttpAuth=v==true}),Children=[new Text("明确允许 HTTP 明文认证（不推荐）")]}),
                 new Text(_status.Value){Class="dialog-status"},
-                _databases.Value.Count>0?new Div{Class="connection-preview",Children=[new Text("数据库预览"){Class="note"},.._databases.Value.Take(200).Select(x=>(Node)new Text(x))]}:new Div{Style="display:none;"}
-            ]},
+                _databases.Value.Count>0?DialogScroll(new Div{Class="connection-preview",Children=[new Text("数据库预览"){Class="note"},.._databases.Value.Take(200).Select(x=>(Node)new Text(x))]},_dialogPreviewScroll,"connection-preview-scrollbar",65):new Div{Style="display:none;"}
+            ]},_connectionEditScroll,"connection-edit-scrollbar"),
             new Div{Class="dialog-footer",Children=[
                 ActionButton("test","测试",StartTest,idle),
                 ActionButton("ping","Ping",StartPing,idle),
@@ -202,9 +202,9 @@ internal sealed partial class MainPage
     {
         var mode=_connectionDialog.Value;
         bool editing=mode==ConnectionDialog.Edit;
-        return new DialogHost{Id="connection-dialog",Title=editing?HasSavedSelection?"连接设置 · 编辑":"连接设置 · 新建":"管理 InfluxDB 连接",
-            IsOpen=mode!=ConnectionDialog.None&&!_configurationMode.Value,IsLightDismissEnabled=false,ShowCloseButton=false,
-            IsOpenChanged=open=>{if(!open&&_connectionDialog.Value!=ConnectionDialog.None){if(editing)CancelConnectionEdit();else CloseConnectionManager();}},
+        return new ResizableDialog{DialogId="connection-dialog",Title=editing?HasSavedSelection?"连接设置 · 编辑":"连接设置 · 新建":"管理 InfluxDB 连接",
+            Open=mode!=ConnectionDialog.None&&!_configurationMode.Value,CanClose=!_mutating.Value,DefaultWidth=700,DefaultHeight=editing?620:460,
+            CloseRequested=()=>{if(_connectionDialog.Value!=ConnectionDialog.None){if(editing)CancelConnectionEdit();else CloseConnectionManager();}},
             Children=[editing?ConnectionEditor():ConnectionList()]};
     }
 }

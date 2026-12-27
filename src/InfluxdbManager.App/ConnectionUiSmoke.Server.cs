@@ -167,6 +167,80 @@ internal static partial class ConnectionUiSmoke
                 Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Report popup changed query/result.");
             }
             Require(mutations.IsEmpty,"Opening reports sent mutations.");
+            window.Resize(new Size(790,766),1);Frame();
+            ClickLayout("menu-manage-retention");WaitLayout("保留策略：12 项");
+            var rpPanel=Find(root.RootElement,"retention-management-panel");
+            var rpScroll=rpPanel.ScrollController??throw new Exception("RP dialog has no scroll controller.");
+            Require(rpScroll.MaxOffset.Y>0&&rpScroll.MaxOffset.X<=1,"Long RP metadata overflows horizontally: "+rpScroll.MaxOffset);
+            Element ModalFrame()=>Walk(root.RootElement).Single(e=>e.Classes.Contains("app-dialog-frame"));
+            Rect ModalBounds()=>ModalFrame().GetBoundingClientRect();
+            void CheckBounds(float width,float height)
+            {
+                var box=ModalBounds();
+                Require(box.X>=0&&box.Y>=0&&box.Right<=width+1&&box.Bottom<=height+1,"Modal overflow: "+box);
+                var footer=Find(root.RootElement,"back-to-query").GetBoundingClientRect();
+                Require(footer.Bottom<=box.Bottom&&footer.Right<=box.Right,"Close footer clipped.");
+            }
+            var policy=Find(root.RootElement,"manage-rp-0").GetBoundingClientRect();
+            var scrollBox=rpPanel.GetBoundingClientRect();
+            Require(policy.X>=scrollBox.X&&policy.Right<=scrollBox.Right&&policy.Height>34,"RP card did not wrap inside dialog: "+policy);
+            foreach(var property in Walk(Find(root.RootElement,"manage-rp-0")).Where(e=>e.Classes.Contains("rp-policy-property")))
+            {
+                var r=property.GetBoundingClientRect();
+                Require(r.X>=policy.X-1&&r.Right<=policy.Right+1,"RP property escaped container: "+r);
+            }
+            void Drag(Point start,Point finish)
+            {
+                root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Down,PointerType.Mouse,91,start,PointerButtons.Left,PointerButtons.Left,KeyModifiers.None,TimeSpan.Zero,1,0,0,true));Frame();
+                root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move,PointerType.Mouse,91,finish,PointerButtons.Left,PointerButtons.None,KeyModifiers.None,TimeSpan.Zero,1,0,0,true));Frame();
+                root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Up,PointerType.Mouse,91,finish,PointerButtons.None,PointerButtons.Left,KeyModifiers.None,TimeSpan.Zero,0,0,0,true));Frame();
+            }
+            Point Center(Element element){var rect=element.GetBoundingClientRect();return new Point(rect.X+rect.Width/2,rect.Y+rect.Height/2);}
+            var originalBounds=ModalBounds();
+            var grip=Center(Find(root.RootElement,"management-dialog-resize-corner"));
+            Drag(grip,new Point(grip.X-65,grip.Y-75));
+            var resized=ModalBounds();
+            Require(resized.Width<originalBounds.Width-80&&resized.Height<originalBounds.Height-80,"Pointer resize did not update both dimensions: "+originalBounds+" -> "+resized);
+            CheckBounds(790,766);
+            rpPanel=Find(root.RootElement,"retention-management-panel");rpScroll=rpPanel.ScrollController!;
+            Require(rpScroll.MaxOffset.Y>0&&rpScroll.MaxOffset.X<=1,"Shrinking reintroduced horizontal overflow.");
+            // Actual scrollbar thumb down/move/up via hit testing, not JumpTo to move the thumb.
+            rpScroll.JumpTo(0,0);Frame();
+            var rpBounds=rpPanel.GetBoundingClientRect();
+            var thumbStart=Center(Find(root.RootElement,"management-scrollbar-thumb"));
+            Drag(thumbStart,new Point(thumbStart.X,thumbStart.Y+Math.Min(100,rpBounds.Height/3)));
+            Require(rpScroll.OffsetY>1,"Actual scrollbar thumb drag did not scroll RP form.");
+            ClickLayout("management-dialog-maximize");CheckBounds(790,766);
+            Require(ModalBounds().Width>resized.Width+80,"Maximize failed.");
+            ClickLayout("management-dialog-maximize");
+            Require(Math.Abs(ModalBounds().Width-resized.Width)<2,"Restore did not recover user size.");
+            var edgeBase=ModalBounds();grip=Center(Find(root.RootElement,"management-dialog-resize-right"));
+            Drag(grip,new Point(grip.X+20,grip.Y));
+            Require(ModalBounds().Width>edgeBase.Width+30&&Math.Abs(ModalBounds().Height-edgeBase.Height)<2,"Right-edge resize failed.");
+            edgeBase=ModalBounds();grip=Center(Find(root.RootElement,"management-dialog-resize-bottom"));
+            Drag(grip,new Point(grip.X,grip.Y+20));
+            Require(ModalBounds().Height>edgeBase.Height+30&&Math.Abs(ModalBounds().Width-edgeBase.Width)<2,"Bottom-edge resize failed.");
+            window.Resize(new Size(520,400),1);Frame();CheckBounds(520,400);
+            window.Resize(new Size(630,480),1.25f);Frame();CheckBounds(root.ViewportSize.Width,root.ViewportSize.Height);
+            ClickLayout("back-to-query");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Resize lost query workspace.");
+            window.Resize(new Size(790,766),1);Frame();
+            ClickLayout("back");
+            var listBounds=ModalBounds();grip=Center(Find(root.RootElement,"connection-dialog-resize-corner"));
+            Drag(grip,new Point(grip.X-70,grip.Y-40));
+            Require(ModalBounds().Width<listBounds.Width-80,"Connection dialog could not resize.");
+            ClickLayout("manager-new");Set(root,"name","Resize draft");
+            var editorBounds=ModalBounds();grip=Center(Find(root.RootElement,"connection-dialog-resize-corner"));
+            Drag(grip,new Point(grip.X+40,grip.Y+30));
+            Require(ModalBounds().Width>editorBounds.Width+60&&((InputElement)Find(root.RootElement,"name")).Value=="Resize draft","Connection editor resize lost form.");
+            ClickLayout("editor-cancel");ClickLayout("manager-close");
+            ObjectClick(root,"measurement-m","DropMeasurement");Frame();
+            var deletionBounds=ModalBounds();grip=Center(Find(root.RootElement,"delete-object-dialog-resize-corner"));
+            Drag(grip,new Point(grip.X-50,grip.Y-30));
+            Require(ModalBounds().Width<deletionBounds.Width-60,"Delete confirmation could not resize.");
+            ClickLayout("manage-cancel");
+            Require(mutations.IsEmpty,"Resize or cancel sent mutation.");
+            Console.WriteLine("DIALOG_RESIZE: RP properties contained; vertical thumb drag, maximize/restore, host shrink, connection and confirmation resizing passed.");
         }
         finally
         {
@@ -204,6 +278,7 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SELECT value FROM m")=>"""{"results":[{"series":[{"name":"m","columns":["time","value"],"values":[["2026-01-01T00:00:00Z",42]]}]}]}""",
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
+                    var q when q.Contains("q=SHOW RETENTION POLICIES")=>"{\"results\":[{\"series\":[{\"columns\":[\"name\",\"duration\",\"shardGroupDuration\",\"replicaN\",\"futureWriteLimit\",\"pastWriteLimit\",\"default\"],\"values\":["+string.Join(",",Enumerable.Range(0,12).Select(i=>$"[\"rp{i}\",\"0s\",\"168h0m0s\",1,\"0s\",\"0s\",{(i==0?"true":"false")}]"))+"]}]}]}",
                     var q when q.Contains("q=SHOW USERS")=>userCreated?
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false],["newuser",false]]}]}]}""":
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false]]}]}]}""",

@@ -45,7 +45,7 @@ internal sealed partial class MainPage
     }
     private void ClearAdvancedResults()
     {
-        _seriesTarget.Value=null; _filteredSeries.Value=null; _seriesOffset.Value=0;_databaseSeries.Value=false;
+        _dialogCqScroll.JumpTo(0,0);_dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null; _filteredSeries.Value=null; _seriesOffset.Value=0;_databaseSeries.Value=false;
         _continuousQueries.Value=[]; _chosenCq.Value=null; _preparedBackfill.Value=null;_cqFilter.Value="";
     }
     private void ResetAdvanced()
@@ -265,7 +265,7 @@ internal sealed partial class MainPage
             ]}
         };
         if(_filteredSeries.Value is{} page)
-            items.Add(new Div{Class="database-list",Children=[..ColumnValues(page,"key").Select(k=>(Node)new Text(new ResultValue(ResultValueKind.String,k).DisplayText(256)))]});
+            items.Add(DialogScroll(new Div{Class="database-list",Children=[..ColumnValues(page,"key").Select(k=>(Node)new Text(new ResultValue(ResultValueKind.String,k).DisplayText(256)))]},_dialogSeriesScroll,"series-list-scrollbar",Math.Clamp(page.RowCount*27+16,60,180)));
         int cqStart=items.Count;
         items.AddRange([
             new Text("连续查询（CQ）"){Class="section"},
@@ -275,8 +275,8 @@ internal sealed partial class MainPage
         ]);
         var matchedCqs=_continuousQueries.Value.Where(c=>c.Name.Contains(_cqFilter.Value,StringComparison.OrdinalIgnoreCase)).Take(201).ToArray();
         if(matchedCqs.Length>200)items.Add(new Text("仅显示前 200 个匹配 CQ，请继续筛选。"){Class="note"});
-        if(matchedCqs.Length>0)items.Add(new Div{Class="database-list",Children=[..matchedCqs.Take(200)
-            .Select(cq=>(Node)ActionButton("cq-"+cq.Name,cq.Name,()=>_chosenCq.Value=cq,enabled,_chosenCq.Value==cq))]});
+        if(matchedCqs.Length>0)items.Add(DialogScroll(new Div{Class="database-list",Children=[..matchedCqs.Take(200)
+            .Select(cq=>(Node)ActionButton("cq-"+cq.Name,cq.Name,()=>_chosenCq.Value=cq,enabled,_chosenCq.Value==cq))]},_dialogCqScroll,"cq-list-scrollbar",Math.Clamp(matchedCqs.Length*34+16,60,180)));
         if(_chosenCq.Value is{} selected)
         {
             items.Add(new Text(new ResultValue(ResultValueKind.String,selected.Query).DisplayText(8192)){Class="status"});

@@ -62,3 +62,6 @@ RetentionQuery 是严格的固定只读模板，使用实际库作为 HTTP db �
 
 ## 独立管理弹窗职责
 统一 DialogHost 生命周期（单活动管理表单、固定底栏）下按功能专用视图渲染。ServerFocus 独立 Accounts/Diagnostics/Statistics/Running，菜单与右键直达，自动启动该类读取，关闭后清理秘密、筛选、结果及确认状态；统计模块只存在于统计视图，查询终止只存在于运行查询视图。AdvancedFocus 分离 Series/CQ/Backfill；数据库与 RP 管理分别渲染，写入/LP 共享目标与确认但无跨功能导航。CQ→回填是显式类型化表单交接，重新初始化工作区后仅恢复聚合定义。管理视图身份变化重建弹窗正文，避免旧滚动位置或旧状态沿用；关闭管理仍不卸载查询工作台。
+
+## 可调整尺寸的共享模态与滚动
+ResizableDialog 继续基于 AwAUI Dialog.Root/Portal/Content 的模态屏蔽、焦点捕获与恢复，不使用固定 640px 的 DialogHost。视口度量（布局完成）计算无 transform 的居中 frame，可调整 DIP 尺寸并限制于当前客户区；指针捕获处理边缘与右下角、键盘箭头/Shift 步进、最大化/还原。统一内容/固定底栏 flex 分区。DialogScrollbar 使用原 ScrollController 度量、滚轮和跳转能力，单独可命中轨道及滑块接管指针拖动，禁止原生叠加滚动条覆盖；只在实际存在垂直溢出时显示滑块，连接、管理、确认及有界子列表复用。RP 属性卡使用普通换行的名称/属性文本，避免长居中按钮撑开横向内容。设置缩放/滑块状态不改变 SQL、目标或确认权限。
