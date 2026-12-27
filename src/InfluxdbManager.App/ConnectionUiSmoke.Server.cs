@@ -60,6 +60,16 @@ internal static partial class ConnectionUiSmoke
 
             Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Diagnostics");WaitFor(root,dispatcher,timeout.Token,"服务器诊断：2 个结果批次");
             Require(root.RootElement.TextContent.Contains("[已隐藏]")&&!root.RootElement.TextContent.Contains("diag-secret"),"Diagnostics credential not redacted.");
+            Require(FindOrNull(root.RootElement,"report-property-0-0") is not null&&FindOrNull(root.RootElement,"report-property-0-1") is not null,"Diagnostic attributes not rendered individually.");
+            Click(root,"report-json");
+            var formatted=Find(root.RootElement,"report-json-text").TextContent;
+            Require(formatted.Contains("\n")&&formatted.Contains("[已隐藏]")&&!formatted.Contains("diag-secret"),"Formatted JSON was flattened or exposed a secret.");
+            using(var json=System.Text.Json.JsonDocument.Parse(formatted))
+                Require(json.RootElement.GetProperty("section").GetString()=="config"&&json.RootElement.GetProperty("rows")[0].GetProperty("value").GetString()=="[已隐藏]","JSON view format invalid.");
+            Click(root,"report-next");Require(Find(root.RootElement,"report-json-text").TextContent.Contains("1.12.3"),"Batch navigation did not update JSON.");
+            Click(root,"report-properties");Require(Find(root.RootElement,"report-property-0-0").TextContent.Contains("Branch")&&Find(root.RootElement,"report-property-0-3").TextContent.Contains("1.12.3"),"Build metadata fields missing.");
+            Require(FindOrNull(root.RootElement,"report-next-col") is null,"Report still hides properties behind column paging.");
+
             Require(FindOrNull(root.RootElement,"server-diagnostics-panel") is not null,"Diagnostics popup not focused.");
             Absent("server-stats-module","server-running-filter","server-refresh-accounts","server-back");
             Click(root,"back-to-query");Click(root,"menu-statistics");WaitFor(root,dispatcher,timeout.Token,"服务器统计：1 个结果批次");
@@ -163,6 +173,18 @@ internal static partial class ConnectionUiSmoke
                 ClickLayout(toolbar);WaitLayout(loaded);Visible(button);Visible("back-to-query");
                 Require(FindOrNull(root.RootElement,panelId) is not null&&FindOrNull(root.RootElement,"server-back") is null,"Independent popup navigation missing: "+panelId);
                 Require(Find(root.RootElement,"run-sql").IsDisabled,"Query allowed through popup.");
+                if(toolbar=="toolbar-diagnostics")
+                {
+                    var box=Find(root.RootElement,"server-report-list").GetBoundingClientRect();
+                    var first=Find(root.RootElement,"report-property-0-0").GetBoundingClientRect();
+                    var second=Find(root.RootElement,"report-property-0-1").GetBoundingClientRect();
+                    Require(second.Y>=first.Bottom-1&&second.Right<=box.Right+1,"Report property layout does not wrap into rows.");
+                    ClickLayout("report-json");
+                    var json=Find(root.RootElement,"report-json-text").GetBoundingClientRect();
+                    Require(json.Height>60,"JSON not rendered as multiline text.");
+                    ClickLayout("report-next");ClickLayout("report-properties");
+                    Require(Find(root.RootElement,"report-property-0-3").TextContent.Contains("1.12.3"),"Build version missing from property display.");
+                }
                 ClickLayout("back-to-query");
                 Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Report popup changed query/result.");
             }
@@ -238,6 +260,23 @@ internal static partial class ConnectionUiSmoke
             var list=Find(root.RootElement,"series-virtual-list");
             var listScroll=list.ScrollController!;
             Require(listScroll.MaxOffset.Y>2_700_000&&Walk(list).Count(e=>e.Classes.Contains("series-virtual-row"))<=80,"Series virtual extent or realization count invalid: "+listScroll.MaxOffset.Y);
+            var beforeListHeight=list.GetBoundingClientRect().Height;
+            ClickLayout("management-dialog-maximize");
+            list=Find(root.RootElement,"series-virtual-list");
+            var maxListHeight=list.GetBoundingClientRect().Height;
+            var bottomGap=ModalBounds().Bottom-list.GetBoundingClientRect().Bottom;
+            Console.WriteLine($"SERIES_RESIZE: before={beforeListHeight} max={maxListHeight} gap={bottomGap}");
+            Require(maxListHeight>beforeListHeight+150&&bottomGap<45,"Expanded dialog left unused list space: "+beforeListHeight+" -> "+maxListHeight+" gap "+bottomGap);
+            ClickLayout("management-dialog-maximize");
+            list=Find(root.RootElement,"series-virtual-list");
+            Require(Math.Abs(list.GetBoundingClientRect().Height-beforeListHeight)<3,"Restored dialog did not restore list height.");
+            var resizeGrip=Center(Find(root.RootElement,"management-dialog-resize-bottom"));
+            Drag(resizeGrip,new Point(resizeGrip.X,resizeGrip.Y+50));
+            var dragHeight=Find(root.RootElement,"series-virtual-list").GetBoundingClientRect().Height;
+            Require(dragHeight>beforeListHeight+60,"Dragging dialog did not resize list.");
+            window.Resize(new Size(520,400),1);Frame();CheckBounds(520,400);
+            Require(Find(root.RootElement,"series-virtual-list").GetBoundingClientRect().Height>=100,"Shrinking dialog collapsed the list.");
+            window.Resize(new Size(1200,900),1);Frame();
             var outer=Walk(Find(root.RootElement,"management-dialog-body")).First(e=>e.Classes.Contains("panel")).ScrollController!;
             outer.JumpTo(0,outer.MaxOffset.Y);Frame();
             var rail=Find(root.RootElement,"series-list-scrollbar").GetBoundingClientRect();
@@ -274,6 +313,17 @@ internal static partial class ConnectionUiSmoke
                 FindOrNull(root.RootElement,"metadata-tag-next") is null,"Tag values directory cannot select tail key/value.");
             ClickLayout("metadata-back");
             Console.WriteLine("FULL_METADATA_VIRTUAL: 100000 Series, 205 tag keys and 205 values, actual thumb drags reach last row with bounded nodes.");
+            ObjectClick(root,"db-db","SearchMeasurements");Frame();
+            Set(root,"measurement-search-term","m");ClickLayout("measurement-search-run");WaitLayout("查找结果：1 项");
+            Element SearchList()=>Walk(ModalFrame()).Single(e=>e.Classes.Contains("measurement-search-list"));
+            var searchHeight=SearchList().GetBoundingClientRect().Height;
+            ClickLayout("management-dialog-maximize");
+            var searchMax=SearchList().GetBoundingClientRect().Height;
+            var searchOpen=Find(root.RootElement,"measurement-search-open").GetBoundingClientRect();
+            Require(searchHeight>150&&searchMax>searchHeight+150&&searchOpen.Bottom<=ModalBounds().Bottom,
+                $"Search list failed adaptive size: {searchHeight} -> {searchMax}; action {searchOpen}.");
+            ClickLayout("back-to-query");
+            Console.WriteLine($"SEARCH_RESIZE: before={searchHeight} max={searchMax}, query action retained.");
 
             window.Resize(new Size(790,766),1);Frame();
             ClickLayout("back");
@@ -360,7 +410,7 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW GRANTS FOR \"reader\"")=>"""{"results":[{"series":[{"columns":["database","privilege"],"values":[["db","READ"]]}]}]}""",
                     var q when q.Contains("q=SHOW GRANTS FOR \"newuser\"")=>"""{"results":[{}]}""",
                     var q when q.Contains("q=SHOW STATS")=>"""{"results":[{"series":[{"name":"runtime","columns":["value"],"values":[[42]]}]}]}""",
-                    var q when q.Contains("q=SHOW DIAGNOSTICS")=>"""{"results":[{"series":[{"name":"config","columns":["key","value"],"values":[["password","diag-secret"]]},{"name":"empty"}]}]}""",
+                    var q when q.Contains("q=SHOW DIAGNOSTICS")=>"""{"results":[{"series":[{"name":"config","columns":["key","value"],"values":[["password","diag-secret"]]},{"name":"build","columns":["Branch","Build Time","Commit","Version"],"values":[["unknown","","fixturecommit","1.12.3"]]}]}]}""",
                     var q when q.Contains("q=SHOW QUERIES")=>killed?"""{"results":[{}]}""":
                     ++queryReads==1?"""{"results":[{"series":[{"columns":["qid","database","query","duration"],"values":[[42,"db","SELECT a FROM m","2s"]]}]}]}""":
                     """{"results":[{"series":[{"columns":["qid","database","query","duration"],"values":[[42,"db","SELECT b FROM m","2s"]]}]}]}""",

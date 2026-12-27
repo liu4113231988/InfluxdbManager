@@ -209,10 +209,42 @@ public sealed partial class InfluxHttpClient
             {
                 bool sensitiveKey=key>=0&&Sensitive(p.GetValue(r,key).Value??"");
                 rows.Add(p.Columns.Select((name,col)=>Sensitive(name)||(sensitiveKey&&col!=key)?
-                    new ResultValue(ResultValueKind.String,"[已隐藏]"):p.GetValue(r,col)).ToArray());
+                    new ResultValue(ResultValueKind.String,"[已隐藏]"):RedactStructuredReportValue(p.GetValue(r,col))).ToArray());
             }
             return c with{Page=new QueryResultPage(p.Columns,rows),Tags=c.Tags.Select(t=>new KeyValuePair<string,string>(t.Key,Sensitive(t.Key)?"[已隐藏]":t.Value)).ToArray()};
         }).ToArray();
+    }
+    // JSON-valued diagnostic cells can themselves contain named credentials.
+    // Sanitize nested objects before either property view or JSON copy.
+    private static ResultValue RedactStructuredReportValue(ResultValue value)
+    {
+        if(value.Kind!=ResultValueKind.Json||value.Value is not{} json)return value;
+        using var parsed=JsonDocument.Parse(json);
+        using var buffer=new MemoryStream();
+        using(var writer=new Utf8JsonWriter(buffer,QueryChunkCodec.WriterOptions))
+            RedactElement(writer,parsed.RootElement);
+        return new(ResultValueKind.Json,Encoding.UTF8.GetString(buffer.ToArray()));
+    }
+    private static void RedactElement(Utf8JsonWriter writer,JsonElement element)
+    {
+        if(element.ValueKind==JsonValueKind.Object)
+        {
+            bool sensitiveKey=element.EnumerateObject().Any(p=>p.Name.Equals("key",StringComparison.OrdinalIgnoreCase)&&
+                p.Value.ValueKind==JsonValueKind.String&&Sensitive(p.Value.GetString()??""));
+            writer.WriteStartObject();
+            foreach(var property in element.EnumerateObject())
+            {
+                writer.WritePropertyName(property.Name);
+                if(Sensitive(property.Name)||(sensitiveKey&&!property.Name.Equals("key",StringComparison.OrdinalIgnoreCase)))writer.WriteStringValue("[已隐藏]");
+                else RedactElement(writer,property.Value);
+            }
+            writer.WriteEndObject();
+        }
+        else if(element.ValueKind==JsonValueKind.Array)
+        {
+            writer.WriteStartArray();foreach(var item in element.EnumerateArray())RedactElement(writer,item);writer.WriteEndArray();
+        }
+        else element.WriteTo(writer);
     }
     private static string RedactQuery(string query)=>Sensitive(query)?"[包含可能的认证信息，已隐藏查询文本]":query;
     public async Task<IReadOnlyList<RunningQueryInfo>> ListRunningQueriesAsync(CancellationToken token=default)

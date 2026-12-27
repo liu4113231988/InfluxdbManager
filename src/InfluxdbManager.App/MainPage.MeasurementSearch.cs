@@ -105,7 +105,7 @@ internal sealed partial class MainPage
                 row.AriaLabel=name;row.Class="measurement-search-row";list.Add(row);
             }
             if(list.Count==0)list.Add(new Text("无匹配测量"){Class="note"});
-            rows.Add(DialogScroll(new Div{Class="database-list measurement-search-list",Children=[..list]},_measurementSearchScroll,"measurement-search-scrollbar",Math.Clamp(names.Count*34+10,60,300)));
+            rows.Add(DialogScroll(new Div{Class="database-list measurement-search-list",Children=[..list]},_measurementSearchScroll,"measurement-search-scrollbar",Math.Clamp(names.Count*34+10,60,120)));
             if(_measurementSearchSelected.Value is{} selected)rows.Add(new Text("已选择："+selected){Class="note"});
             rows.Add(ActionButton("measurement-search-open","新建独立查询",OpenSearchResult,enabled&&_measurementSearchSelected.Value is not null&&CanAddQueryTab(target.Session),true));
         }

@@ -79,9 +79,13 @@ internal sealed partial class MainPage
     private readonly ScrollController _managementDialogScroll=DialogController(),_connectionListScroll=DialogController(),
         _connectionEditScroll=DialogController(),_deleteDialogScroll=DialogController(),
         _dialogAccountScroll=DialogController(),_dialogCqScroll=DialogController(),_dialogSeriesScroll=new(){ScrollbarWidth=ScrollbarWidth.None,ScrollAnchoring=false},_dialogPreviewScroll=DialogController();
-    private static Node DialogScroll(Div content,ScrollController controller,string id,float? height=null)
+    private static Node DialogScroll(Div content,ScrollController controller,string id,float? minimumHeight=null)
     {
         content.ScrollController=controller;
-        return new Div{Class="dialog-scroll-host",Style=height is{} h?$"flex:0 0 {h.ToString(CultureInfo.InvariantCulture)}px;height:{h.ToString(CultureInfo.InvariantCulture)}px;":default,Children=[content,new DialogScrollbar{TrackId=id,Controller=controller}]};
+        // Nested result lists reserve a small scrollable area when the form is
+        // crowded, then grow into any spare height as the dialog is resized.
+        // The outer form remains scrollable when its other controls do not fit.
+        string? style=minimumHeight is{} h?$"flex:1 0 {h.ToString(CultureInfo.InvariantCulture)}px;min-height:{h.ToString(CultureInfo.InvariantCulture)}px;":null;
+        return new Div{Class=minimumHeight is null?"dialog-scroll-host":"dialog-scroll-host dialog-scroll-fill",Style=style??"",Children=[content,new DialogScrollbar{TrackId=id,Controller=controller}]};
     }
 }

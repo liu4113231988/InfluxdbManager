@@ -61,11 +61,18 @@ internal static class ServerAdministrationSmoke
         }
         using(var hidden=new InfluxHttpClient(profile,"fixture",false,null,new Handler((request,_)=>Task.FromResult(Json(
             request.RequestUri!.Query.Contains("QUERIES")?"""{"results":[{"series":[{"columns":["qid","query","database","duration"],"values":[[1,"CREATE USER x WITH PASSWORD 'secret123'","db",100]]}]}]}""":
-            """{"results":[{"series":[{"name":"config","columns":["key","value"],"values":[["password","secret123"],["mode","safe"]]}]}]}""")))))
+            """{"results":[{"series":[{"name":"config","columns":["key","value"],"values":[["password","secret123"],["mode","safe"],["nested",{"password":"nested-secret","count":9223372036854775807,"info":{"key":"token","value":"nested-token"}}]]}]}]}""")))))
         {
             Require(!(await hidden.ListRunningQueriesAsync()).Single().Query.Contains("secret123"),"Running-query secret not redacted.");
-            var report=(await hidden.ReadSystemReportAsync(ServerReportKind.Diagnostics)).Single().Page;
+            var chunk=(await hidden.ReadSystemReportAsync(ServerReportKind.Diagnostics)).Single();
+            var report=chunk.Page;
             Require(report.GetValue(0,1).Value=="[已隐藏]"&&report.GetValue(1,1).Value=="safe","Report redaction wrong.");
+            var json=ServerReportJson.Format(chunk);
+            Require(!json.Contains("secret123")&&!json.Contains("nested-secret")&&!json.Contains("nested-token")&&json.Contains("9223372036854775807"),"JSON redaction or precision wrong.");
+            using var doc=System.Text.Json.JsonDocument.Parse(json);
+            Require(doc.RootElement.GetProperty("rows")[2].GetProperty("value").GetProperty("count").GetInt64()==long.MaxValue&&
+                doc.RootElement.GetProperty("rows")[2].GetProperty("value").GetProperty("password").GetString()=="[已隐藏]","JSON structure wrong.");
+
         }
         Require(InfluxHttpClient.DurationMilliseconds("1h2m3.5s")==3723500&&InfluxHttpClient.DurationMilliseconds("123")==123&&
             InfluxHttpClient.DurationMilliseconds("n/a") is null,"Duration parse mismatch.");

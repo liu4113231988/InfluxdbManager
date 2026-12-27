@@ -185,7 +185,7 @@ internal sealed partial class MainPage
         AddRowSpacer(rows,page.Keys.Count-end);
         if(page.Keys.Count==0)rows.Add(new Text("未找到匹配 Series"){Class="note"});
         return DialogScroll(new Div{Id="series-virtual-list",Class="series-virtual-list",Children=[..rows]},_dialogSeriesScroll,
-            "series-list-scrollbar",Math.Clamp(page.Keys.Count*rowHeight+2,60,300));
+            "series-list-scrollbar",Math.Clamp(page.Keys.Count*rowHeight+2,60,140));
     }
 
     private void LoadCqs()

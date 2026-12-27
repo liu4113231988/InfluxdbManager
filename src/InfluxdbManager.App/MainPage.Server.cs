@@ -29,7 +29,9 @@ internal sealed partial class MainPage
     private readonly State<bool> _showNewToken=new(false);
     private readonly State<string> _serverFilter=new("");
     private readonly State<IReadOnlyList<QueryStreamChunk>> _serverReport=new(Array.Empty<QueryStreamChunk>());
-    private readonly State<int> _reportIndex=new(0),_reportRow=new(0),_reportCol=new(0);
+    private readonly State<int> _reportIndex=new(0),_reportRow=new(0);
+    private readonly State<bool> _reportJson=new(false);
+    private readonly ScrollController _reportScroll=DialogController();
     private readonly State<IReadOnlyList<RunningQueryInfo>> _runningQueries=new(Array.Empty<RunningQueryInfo>());
     private readonly State<RunningQueryInfo?> _selectedRunning=new((RunningQueryInfo?)null);
     private readonly State<string> _runningFilter=new("");
@@ -42,8 +44,8 @@ internal sealed partial class MainPage
     private void ResetServer()
     {
         ClearServerConfirmation();_serverDraft.Value=new();_serverUsers.Value=[];_serverGrants.Value=[];_serverTokens.Value=[];
-        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_dialogAccountScroll.JumpTo(0,0);_serverFocus.Value=ServerFocus.Accounts;_statsModule.Value="runtime";
-        _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;_runningQueries.Value=[];_selectedRunning.Value=null;_runningFilter.Value="";
+        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_reportJson.Value=false;_dialogAccountScroll.JumpTo(0,0);_serverFocus.Value=ServerFocus.Accounts;_statsModule.Value="runtime";
+        _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=0;_reportScroll.JumpTo(0,0);_runningQueries.Value=[];_selectedRunning.Value=null;_runningFilter.Value="";
     }
     private void EditServer(Func<ServerDraft,ServerDraft> edit)
     {
@@ -183,7 +185,7 @@ internal sealed partial class MainPage
     }
     private void LoadReport(ServerReportKind report)
     {
-        if(_busy.Value)return;_serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;
+        if(_busy.Value)return;_serverReport.Value=[];_reportIndex.Value=_reportRow.Value=0;_reportScroll.JumpTo(0,0);
         BeginAdvancedLoad(async(client,token)=>
         {
             var rows=await client.ReadSystemReportAsync(report,token).ConfigureAwait(false);
@@ -195,7 +197,7 @@ internal sealed partial class MainPage
         if(_busy.Value||_active.Value is not{} s)return;
         string module=_statsModule.Value;
         string? database=s.Profile.MiniInflux&&!string.IsNullOrWhiteSpace(_queryDatabase.Value)?_queryDatabase.Value:null;
-        _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;
+        _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=0;_reportScroll.JumpTo(0,0);
         BeginAdvancedLoad(async(client,token)=>
         {
             var rows=await client.ReadStatisticsForAsync(module,database,token).ConfigureAwait(false);
@@ -334,23 +336,64 @@ internal sealed partial class MainPage
         {
             var report=reports[_reportIndex.Value];var p=report.Page;
             nodes.Add(new Text($"结果批次 {_reportIndex.Value+1}/{reports.Count} · {report.SeriesName} · {p.RowCount} 行/{p.Columns.Count} 列"){Class="section"});
-            if(report.Tags.Count>0)nodes.Add(new Text(new ResultValue(ResultValueKind.String,string.Join(" · ",report.Tags.Select(t=>t.Key+"="+t.Value))).DisplayText(512)){Class="note"});
-            if(p.RowCount==0)nodes.Add(new Text("该结果项无数据。"){Class="note"});
+            int rowWindow=Math.Clamp(256/Math.Max(1,p.Columns.Count),1,25);
+            void ResetReportRows(){_reportRow.Value=0;_reportScroll.JumpTo(0,0);}
             nodes.Add(new Div{Class="row",Children=[
-                ActionButton("report-prev","上一批",()=>{_reportIndex.Value--;_reportRow.Value=_reportCol.Value=0;},enabled&&_reportIndex.Value>0),
-                ActionButton("report-next","下一批",()=>{_reportIndex.Value++;_reportRow.Value=_reportCol.Value=0;},enabled&&_reportIndex.Value+1<reports.Count),
-                ActionButton("report-prev-row","上一组行",()=>_reportRow.Value-=25,enabled&&_reportRow.Value>=25),
-                ActionButton("report-next-row","下一组行",()=>_reportRow.Value+=25,enabled&&_reportRow.Value+25<p.RowCount),
-                ActionButton("report-prev-col","上一组列",()=>_reportCol.Value-=6,enabled&&_reportCol.Value>=6),
-                ActionButton("report-next-col","下一组列",()=>_reportCol.Value+=6,enabled&&_reportCol.Value+6<p.Columns.Count)
+                ActionButton("report-prev","上一批",()=>{_reportIndex.Value--;ResetReportRows();},enabled&&_reportIndex.Value>0),
+                ActionButton("report-next","下一批",()=>{_reportIndex.Value++;ResetReportRows();},enabled&&_reportIndex.Value+1<reports.Count),
+                ActionButton("report-prev-row","上一组行",()=>{_reportRow.Value-=rowWindow;_reportScroll.JumpTo(0,0);},enabled&&_reportRow.Value>=rowWindow),
+                ActionButton("report-next-row","下一组行",()=>{_reportRow.Value+=rowWindow;_reportScroll.JumpTo(0,0);},enabled&&_reportRow.Value+rowWindow<p.RowCount),
+                ActionButton("report-properties","属性 / 值",()=>{_reportJson.Value=false;_reportScroll.JumpTo(0,0);},enabled,!_reportJson.Value),
+                ActionButton("report-json","JSON",()=>{_reportJson.Value=true;_reportScroll.JumpTo(0,0);},enabled,_reportJson.Value),
+                ActionButton("report-copy-json","复制本批 JSON",()=>_=CopyReportJsonAsync(report),enabled)
             ]});
-            for(int r=_reportRow.Value;r<Math.Min(p.RowCount,_reportRow.Value+25);r++)
+            if(p.RowCount>0)nodes.Add(new Text($"第 {_reportRow.Value+1}–{Math.Min(p.RowCount,_reportRow.Value+rowWindow)} 行 · 全部属性"){Class="note"});
+            var display=new List<Node>();
+            if(_reportJson.Value)
             {
-                int row=r;nodes.Add(new Text(string.Join(" · ",Enumerable.Range(_reportCol.Value,Math.Min(6,p.Columns.Count-_reportCol.Value))
-                    .Select(c=>p.Columns[c]+"="+p.GetValue(row,c).DisplayText(100)))){Class="note"});
+                string json=ServerReportJson.Format(report,_reportRow.Value,rowWindow);
+                if(json.Length>128*1024)display.Add(new Text("当前 JSON 预览过大，请复制本批 JSON 查看完整内容。"){Class="note"});
+                else display.Add(new Text(json){Id="report-json-text",Class="report-json"});
             }
+            else
+            {
+                if(report.Tags.Count>0)
+                {
+                    display.Add(new Text("标签"){Class="section"});
+                    for(int i=0;i<report.Tags.Count;i++)display.Add(ReportProperty("tag-"+i,report.Tags[i].Key,report.Tags[i].Value));
+                }
+                if(p.RowCount==0)display.Add(new Text("该结果项无数据。"){Class="note"});
+                for(int row=_reportRow.Value;row<Math.Min(p.RowCount,_reportRow.Value+rowWindow);row++)
+                {
+                    if(p.RowCount>1)display.Add(new Text("第 "+(row+1)+" 行"){Class="section"});
+                    for(int col=0;col<p.Columns.Count;col++)
+                    {
+                        var value=p.GetValue(row,col);
+                        string raw=value.Kind==ResultValueKind.Missing?"(缺失)":value.Kind==ResultValueKind.Null?"NULL":value.Value??"";
+                        // Avoid huge visual text nodes; JSON copy retains full redacted data.
+                        if(raw.Length>4096){int take=char.IsHighSurrogate(raw[4095])?4095:4096;raw=raw[..take]+"…";}
+                        display.Add(ReportProperty($"{row}-{col}",p.Columns[col],raw));
+                    }
+                }
+            }
+            nodes.Add(DialogScroll(new Div{Id="server-report-list",Class="server-report-list",Children=[..display]},_reportScroll,"server-report-scrollbar",100));
         }
         else nodes.Add(new Text(_busy.Value?"正在读取…":"无统计或诊断数据"){Class="empty-result"});
+    }
+
+    private static Node ReportProperty(string id,string key,string value)=>new Div{Id="report-property-"+id,Class="report-property",Children=[
+        new Text(key){Class="report-property-key"},new Text(value.Length==0?"(空字符串)":value){Class="report-property-value"}
+    ]};
+
+    private async Task CopyReportJsonAsync(QueryStreamChunk report)
+    {
+        if(_busy.Value||_reportIndex.Value>=_serverReport.Value.Count||!ReferenceEquals(report,_serverReport.Value[_reportIndex.Value]))return;
+        var clipboard=Root?.Platform.Clipboard;var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
+        if(clipboard?.IsSupported!=true||dispatcher is null){_status.Value="剪贴板不可用。";return;}
+        bool ok=false;long generation=_generation;
+        try{string json=await Task.Run(()=>ServerReportJson.Format(report)).ConfigureAwait(false);ok=await clipboard.SetTextAsync(json).ConfigureAwait(false);}catch{}
+        try{dispatcher.Post(()=>{if(generation==_generation&&_reportIndex.Value<_serverReport.Value.Count&&ReferenceEquals(report,_serverReport.Value[_reportIndex.Value]))
+            _status.Value=ok?"已复制本批脱敏 JSON。":"复制 JSON 失败。";});}catch(ObjectDisposedException){}catch(InvalidOperationException){}
     }
 
     private void BuildRunningQueries(List<Node> nodes,bool enabled,WorkspaceSession s)

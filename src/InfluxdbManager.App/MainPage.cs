@@ -1519,6 +1519,14 @@ internal sealed partial class MainPage : Component
         .series-virtual-row { height:28px; min-height:28px; max-height:28px; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; padding:2px 8px; border-bottom:1px solid var(--aw-border); }
         .app-dialog-main .series-virtual-row text { white-space:nowrap; overflow:hidden; }
         .dialog-scroll-host > .account-list,.dialog-scroll-host > .database-list,.dialog-scroll-host > .connection-preview { flex:1; min-width:0; min-height:0; overflow-x:hidden; overflow-y:auto; }
+        .dialog-scroll-fill > .account-list,.dialog-scroll-fill > .database-list,.dialog-scroll-fill > .connection-preview { max-height:none; }
+        .server-report-list { flex:1; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; border:1px solid var(--aw-border); }
+        .server-report-list > * { flex-shrink:0; }
+        .report-property { display:flex; flex-direction:row; min-width:0; padding:7px 10px; gap:12px; border-bottom:1px solid var(--aw-border); align-items:flex-start; }
+        .report-property-key { flex:0 0 34%; min-width:0; font-weight:600; color:var(--aw-text-muted); overflow-wrap:anywhere; }
+        .app-dialog-main .report-property-value { flex:1; min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+        .app-dialog-main .report-json { padding:8px 10px; white-space:pre-wrap; overflow-wrap:anywhere; font-family:Consolas,monospace; }
+
         .delete-dialog-scroll .delete-target { max-height:none; overflow:visible; }
         .dialog-scroll-rail { width:12px; flex-shrink:0; align-self:stretch; position:relative; touch-action:none; }
         .dialog-scroll-rail.scroll-active { background-color:var(--aw-bg); border-radius:4px; cursor:default; }
