@@ -134,6 +134,8 @@ internal static class RealManagementFixture
         for(int batch=0;batch<6;batch++)
             await Write(string.Join("\n",Enumerable.Range(batch*1000,1000).Select(i=>$"large,site=s{i:D5} value=1i")));
         var large=await admin.BrowseSeriesAsync(db,new(db,"large"));
+        var directory=await admin.ReadMeasurementSeriesAsync(db,"large");
+        Require(directory.Items.Count==6000&&!directory.HasMore&&directory.Items.Contains("large,site=s05999"),"Full Series directory failed across backend batches.");
         Require(large.Keys.Count==6000&&!large.HasMore&&large.Keys.Distinct().Count()==6000&&large.Keys.Contains("large,site=s05999"),"Series virtual browse failed across backend batches.");
         await Write("exact,site=a,zone=x value=1i\nexact,site=a,zone=y value=2i\nexact,site=b,zone=x value=3i");
         await Write("exact,site=a,zone=x value=4i\nexact,site=b,zone=x value=5i","autogen");

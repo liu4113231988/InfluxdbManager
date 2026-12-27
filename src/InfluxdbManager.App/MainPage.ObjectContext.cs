@@ -25,7 +25,7 @@ internal sealed partial class MainPage
         return _active.Value is{} s?new(s):null;
     }
     private void SelectTreeTarget(ObjectTarget t)=>_treeSelection.Value=t;
-    private void CloseMetadataView(){_rpQueryTarget=null;_metadataView.Value=null;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;}
+    private void CloseMetadataView(){ResetFullDirectory();_rpQueryTarget=null;_metadataView.Value=null;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;}
 
     // Opening the menu selects only the displayed node. It does not activate a connection,
     // switch a database, replace a query, fetch anything, or prepare any mutation.
@@ -187,6 +187,7 @@ internal sealed partial class MainPage
     private void ShowMetadata(QueryAction action)
     {
         ResetManagement();_metadataView.Value=action;_metadataRow.Value=_metadataColumn.Value=0;_metadataCell.Value=null;
+        if(IsFullDirectory(action)){StartFullDirectory(action);return;}
         if(action==QueryAction.Values)
         {
             if(_tags.Value is null)StartQuery(QueryAction.Tags);
@@ -309,6 +310,7 @@ internal sealed partial class MainPage
 
     private Node BuildMetadataResult(QueryAction kind)
     {
+        if(IsFullDirectory(kind))return BuildFullDirectoryResult(kind);
         var page=MetadataPage(kind);bool busy=_busy.Value;
         var content=new List<Node>();
         if(kind==QueryAction.Values)

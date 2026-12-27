@@ -2,6 +2,8 @@ using AwAUI;
 using System.Globalization;
 using AwAUI.Controls.Primitives;
 using AwAUI.Platform;
+using AwAUI.Controls;
+using AwAUI.Svg;
 using AwAUI.UI;
 using ButtonCtl=AwAUI.Controls.Button;
 
@@ -104,6 +106,17 @@ internal sealed partial class ResizableDialog : Component
         OnPointerUp=e=>_drag.EndIfMatches(e),OnPointerCancel=_=>_drag.End(),OnKeyDown=keyboard?ResizeKey:null,
         Children=keyboard?[new Text("◢"){Class="dialog-resize-symbol"}]:[]
     };
+    private static readonly SvgDocument MaximizeGlyph=SvgDocument.Parse("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.2'><rect x='3' y='3' width='10' height='10'/></svg>");
+    private static readonly SvgDocument RestoreGlyph=SvgDocument.Parse("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.2'><path d='M6 5V2.5H13.5V10H11'/><rect x='2.5' y='5.5' width='8' height='8'/></svg>");
+    private Node BuildSizeButton()
+    {
+        bool restore=_maximized.Value;string label=restore?"还原弹窗":"最大化弹窗";
+        var button=new ButtonCtl{Id=DialogId+"-maximize",Class="dialog-size-button",AriaLabel=label,
+            OnClick=_=>{_drag.End();_maximized.Value=!_maximized.Value;},
+            Children=[new AwAUI.UI.Svg(restore?RestoreGlyph:MaximizeGlyph){Id=DialogId+(restore?"-restore-glyph":"-maximize-glyph"),Width=15,Height=15,Class="dialog-size-glyph",AriaHidden=true}]};
+        return new ToolTip{Content=label,ShowDelay=350,Children=[new Div{Class="toolbar-tip-target",Children=[button]}]};
+    }
+
     protected override Node Build()
     {
         var viewport=_viewport.Value;var size=CurrentSize();
@@ -125,9 +138,7 @@ internal sealed partial class ResizableDialog : Component
                         Children=[
                             new Div{Class="app-dialog-header",Children=[
                                 new Dialog.Title{Class="app-dialog-title",Children=[Title]},
-                                new ButtonCtl{Id=DialogId+"-maximize",Class="dialog-size-button",AriaLabel=_maximized.Value?"还原弹窗":"最大化弹窗",
-                                    OnClick=_=>{_drag.End();_maximized.Value=!_maximized.Value;},
-                                    Children=[new Text(_maximized.Value?"还原":"最大化")]},
+                                BuildSizeButton(),
                                 new ButtonCtl{Id=CloseId??DialogId+"-close",Class="dialog-close-button",AriaLabel="关闭弹窗",IsEnabled=CanClose,
                                     OnClick=_=>{if(CanClose)CloseRequested?.Invoke();},Children=[new Text("×")]}
                             ]},

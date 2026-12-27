@@ -1044,7 +1044,7 @@ internal sealed partial class MainPage : Component
             }
         }
         catch (OperationCanceledException) { status = "已取消导出，原文件未被未完成结果替换。"; }
-        catch (InvalidDataException) { status = metadataTitle is not null?"元数据导出失败：重复页、列变化或超出 4 万行/容量限制，原文件保留。":"导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
+        catch (InvalidDataException) { status = metadataTitle is not null?"元数据导出失败：重复页、列变化或超出容量限制，原文件保留。":"导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
         catch (InfluxClientException ex) { status = "查询导出中断（" + ex.Failure + "），原文件保留。"; }
         catch { status = "导出失败（容量、路径、文件权限、列结构或连接异常）；未完成文件不替换原文件。"; }
         try
@@ -1484,7 +1484,8 @@ internal sealed partial class MainPage : Component
         .app-dialog-frame { position:fixed; display:flex; flex-direction:column; align-items:stretch; gap:0; padding:0; min-width:0; min-height:0; border:1px solid var(--aw-border); border-radius:6px; background-color:var(--aw-surface); color:var(--aw-text); overflow:hidden; }
         .app-dialog-header { display:flex; flex-direction:row; align-items:center; min-height:40px; padding:6px 14px; gap:8px; flex-shrink:0; border-bottom:1px solid var(--aw-border); }
         .app-dialog-title { font-size:16px; font-weight:600; flex:1; min-width:0; overflow-wrap:anywhere; }
-        .dialog-size-button { width:64px; height:26px; min-height:26px; padding:2px; flex-shrink:0; }
+        .dialog-size-button { width:30px; height:26px; min-height:26px; padding:2px; flex-shrink:0; }
+        .dialog-size-glyph { flex-shrink:0; pointer-events:none; }
         .dialog-close-button { width:30px; height:26px; min-height:26px; padding:2px; font-size:18px; flex-shrink:0; }
         .app-dialog-main { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; margin-right:6px; margin-bottom:6px; overflow:hidden; }
         .app-dialog-main text { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
@@ -1508,6 +1509,12 @@ internal sealed partial class MainPage : Component
         .dialog-scroll-host > .panel,.dialog-scroll-host > .connection-form,.dialog-scroll-host > .connection-table,.dialog-scroll-host > .delete-dialog-scroll { flex:1; min-width:0; min-height:0; }
         .series-filter-pair { display:flex; flex-direction:row; gap:10px; min-width:0; }
         .series-filter-pair > .field { flex:1; min-width:0; }
+        .metadata-directory-split { display:flex; flex-direction:row; gap:8px; flex:1; min-height:0; margin:0 8px; }
+        .metadata-directory-keys { flex:0 0 32%; min-width:100px; min-height:0; display:flex; flex-direction:column; }
+        .metadata-directory-values { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
+        .metadata-directory-list { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; overflow-y:auto; overflow-x:hidden; border:1px solid var(--aw-border); }
+        .metadata-directory-row { height:28px; min-height:28px; max-height:28px; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; }
+        .metadata-directory-cell { flex:1; min-width:0; width:auto; height:28px; min-height:28px; justify-content:flex-start; text-align:left; overflow:hidden; white-space:nowrap; }
         .series-virtual-list { flex:1; min-height:0; min-width:0; overflow-x:hidden; overflow-y:auto; display:flex; flex-direction:column; border:1px solid var(--aw-border); }
         .series-virtual-row { height:28px; min-height:28px; max-height:28px; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; padding:2px 8px; border-bottom:1px solid var(--aw-border); }
         .app-dialog-main .series-virtual-row text { white-space:nowrap; overflow:hidden; }

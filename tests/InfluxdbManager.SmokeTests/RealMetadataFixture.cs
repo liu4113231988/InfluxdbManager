@@ -26,6 +26,14 @@ internal static class RealMetadataFixture
             await Verify(o=>scoped.ListFieldKeysPageAsync(db,measurement,o),205,0,i=>$"field{i:D3}");
             await Verify(o=>scoped.ListTagKeysPageAsync(db,measurement,o),206,0,i=>i==205?"site":$"tag{i:D3}");
             await Verify(o=>scoped.ListTagValuesPageAsync(db,measurement,"site",o),205,1,i=>$"s{i:D3}");
+            var allKeys=await scoped.ReadTagKeysAsync(db,measurement);
+            var allValues=await scoped.ReadTagValuesAsync(db,measurement,"site");
+            var allSeries=await scoped.ReadMeasurementSeriesAsync(db,measurement);
+            if(allKeys.HasMore||allKeys.Items.Count!=206||!allKeys.Items.Contains("tag204")||
+                allValues.HasMore||allValues.Items.Count!=205||!allValues.Items.Contains("s204")||
+                allSeries.HasMore||allSeries.Items.Count!=205)
+                throw new Exception("Full directory lost rows or reported an incomplete result.");
+
             await Verify(o=>scoped.ListMeasurementSeriesPageAsync(db,measurement,o),205,0,i=>$"{measurement},site=s{i:D3},tag{i:D3}=yes");
             try{await scoped.ListTagKeysPageAsync("allowed_db",measurement,200);throw new Exception("Paged metadata bypassed scope.");}
             catch(InvalidOperationException){}

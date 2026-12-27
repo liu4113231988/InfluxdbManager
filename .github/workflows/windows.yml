@@ -90,13 +90,15 @@ jobs:
           # Ship only runtime files, the build identity and required license notices.
           # Documentation and release notes remain in the repository / GitHub Release.
           Copy-Item "$dir/InfluxdbManager.exe","$dir/BUILD_INFO.txt" -Destination $stage -Force
-          Copy-Item "$dir/THIRD-PARTY" -Destination "$stage/THIRD-PARTY" -Recurse -Force
+          New-Item -ItemType Directory -Force "$stage/THIRD-PARTY" | Out-Null
+          Copy-Item "$dir/THIRD-PARTY/*.txt" -Destination "$stage/THIRD-PARTY" -Force
+          Copy-Item "$dir/THIRD-PARTY/README.md" -Destination "$stage/THIRD-PARTY/NOTICE.txt" -Force
           $package = "artifacts/candidate/InfluxdbManager-win-x64-aot-candidate.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $package -Force
           $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $package).Path)
           try {
             $files = @($zip.Entries | Where-Object { $_.Name } | ForEach-Object { $_.FullName.Replace([char]92,[char]47) })
-            $required = @("InfluxdbManager.exe","BUILD_INFO.txt","THIRD-PARTY/AwAUI-LICENSE.txt","THIRD-PARTY/AwAUI-Unicode-LICENSE.txt","THIRD-PARTY/InfluxDBStudio-LICENSE.txt","THIRD-PARTY/DotNet-LICENSE.txt","THIRD-PARTY/DotNet-ThirdPartyNotices.txt","THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt")
+            $required = @("InfluxdbManager.exe","BUILD_INFO.txt","THIRD-PARTY/AwAUI-LICENSE.txt","THIRD-PARTY/AwAUI-Unicode-LICENSE.txt","THIRD-PARTY/InfluxDBStudio-LICENSE.txt","THIRD-PARTY/DotNet-LICENSE.txt","THIRD-PARTY/DotNet-ThirdPartyNotices.txt","THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt","THIRD-PARTY/NOTICE.txt")
             foreach ($file in $required) {
               if ($file -cnotin $files) { throw "Missing package file: $file" }
             }
@@ -176,7 +178,7 @@ jobs:
               names=set(z.namelist())
               required={'InfluxdbManager.exe','BUILD_INFO.txt',
                         'THIRD-PARTY/AwAUI-LICENSE.txt','THIRD-PARTY/AwAUI-Unicode-LICENSE.txt','THIRD-PARTY/InfluxDBStudio-LICENSE.txt',
-                        'THIRD-PARTY/DotNet-LICENSE.txt','THIRD-PARTY/DotNet-ThirdPartyNotices.txt','THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt'}
+                        'THIRD-PARTY/DotNet-LICENSE.txt','THIRD-PARTY/DotNet-ThirdPartyNotices.txt','THIRD-PARTY/ProtectedData-THIRD-PARTY-NOTICES.txt','THIRD-PARTY/NOTICE.txt'}
               assert required<=names, f'Missing files: {required-names}'
               build_info=dict(line.split('=',1) for line in z.read('BUILD_INFO.txt').decode('utf-8-sig').splitlines())
               assert build_info=={'Version':version,'Commit':os.environ['GITHUB_SHA'],

@@ -101,6 +101,7 @@ internal static partial class ConnectionUiSmoke
                 ObjectClick(root,"measurement-fixture","TagKeys");
                 WaitFor(root, dispatcher, timeout.Token, "标签键：1 项");
                 ObjectClick(root,"measurement-fixture","TagValues");
+                WaitFor(root,dispatcher,timeout.Token,"标签键：1 项");
                 Click(root,"tag-site");
                 WaitFor(root, dispatcher, timeout.Token, "标签值：1 项");
                 Require(root.RootElement.TextContent.Contains("alpha"), "Tag values tree missing.");
@@ -136,7 +137,8 @@ internal static partial class ConnectionUiSmoke
                     Require(Find(root.RootElement, "result-25-6").TextContent.Contains("last25"), "First result / paging was not restored.");
                     Require(!root.RootElement.TextContent.Contains("second-only"),"Session metadata leaked.");
                     ObjectClick(root,"measurement-fixture","TagValues");
-                    Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("alpha"),"Cached metadata not restored.");
+                    WaitFor(root,dispatcher,timeout.Token,"标签值：1 项");
+                    Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("alpha"),"Tag metadata not restored by re-opening.");
                     Click(root,"metadata-refresh");
                     WaitFor(root, dispatcher, timeout.Token, "标签值：1 项");
                     Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("alpha"),"Tag values refresh missing.");
@@ -475,7 +477,7 @@ internal static partial class ConnectionUiSmoke
 
     private static async Task ServeAsync(TcpListener listener, Task releaseSecondChunk, CancellationToken token)
     {
-        for (int i = 0; i < 12; i++)
+        for (int i = 0; i < 16; i++)
         {
             using var connection = await listener.AcceptTcpClientAsync(token);
             await using var stream = connection.GetStream();
@@ -484,14 +486,14 @@ internal static partial class ConnectionUiSmoke
             await RequireAuthAsync(reader, token, "first-user:first-secret");
             Require(first?.StartsWith(i == 0 ? "GET /api/ping " : "GET /api/query?", StringComparison.Ordinal) == true,
                 "UI targeted wrong URL.");
-            if (i >= 10)
+            if (i >= 14)
             {
                 string decoded = Uri.UnescapeDataString(first ?? "");
                 Require(decoded.StartsWith("GET /api/query?db=testdb&chunked=true&chunk_size=200&q=SELECT value", StringComparison.Ordinal),
                     "Stream query routed to incorrect database/method.");
                 const string alpha = """{"results":[{"series":[{"name":"fixture","tags":{"site":"alpha"},"columns":["time","value"],"values":[["t","stream-alpha"]],"partial":true}]}]}""";
                 const string beta = """{"results":[{"series":[{"name":"fixture","tags":{"site":"beta"},"columns":["time","value"],"values":[["u","stream-beta"]]}]}]}""";
-                if (i == 10)
+                if (i == 14)
                 {
                     string firstBody = alpha + "\n";
                     int count = Encoding.UTF8.GetByteCount(firstBody + beta);
@@ -511,7 +513,7 @@ internal static partial class ConnectionUiSmoke
             {
                 string decoded = Uri.UnescapeDataString(first ?? "");
                 Require(decoded.StartsWith("GET /api/query?db=testdb&q=", StringComparison.Ordinal), "First connection database scope changed.");
-                string expectedQuery = i switch { 2 => "SHOW MEASUREMENTS", 3 => "SELECT * FROM", 4 => "SHOW RETENTION POLICIES", 5 => "SHOW FIELD KEYS", 6 => "SHOW SERIES", 7 => "SHOW TAG KEYS", _ => "SHOW TAG VALUES" };
+                string expectedQuery = i switch { 2 => "SHOW MEASUREMENTS", 3 => "SELECT * FROM", 4 => "SHOW RETENTION POLICIES", 5 => "SHOW FIELD KEYS", 6 => "SHOW SERIES", 7 or 8 or 10 or 12 => "SHOW TAG KEYS", _ => "SHOW TAG VALUES" };
                 Require(decoded.Contains("&q=" + expectedQuery, StringComparison.Ordinal), "Unexpected metadata request.");
             }
             string json = i switch
@@ -523,8 +525,8 @@ internal static partial class ConnectionUiSmoke
                 4 => """{"results":[{"series":[{"columns":["name","duration","default"],"values":[["autogen","0s",true]]}]}]}""",
                 5 => """{"results":[{"series":[{"columns":["fieldKey","fieldType"],"values":[["value","integer"]]}]}]}""",
                 6 => """{"results":[{"series":[{"columns":["key"],"values":[["fixture,site=alpha"]]}]}]}""",
-                7 => """{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
-                8 or 9 => """{"results":[{"series":[{"columns":["key","value"],"values":[["site","alpha"]]}]}]}""",
+                7 or 8 or 10 or 12 => """{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
+                9 or 11 or 13 => """{"results":[{"series":[{"columns":["key","value"],"values":[["site","alpha"]]}]}]}""",
                 _ => """{"results":[{"series":[{"columns":["name"],"values":[["testdb"]]}]}]}"""
             };
             string response = i == 0

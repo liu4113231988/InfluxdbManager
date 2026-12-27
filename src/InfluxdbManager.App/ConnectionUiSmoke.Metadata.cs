@@ -41,16 +41,19 @@ internal static partial class ConnectionUiSmoke
             Require(originalExport.SequenceEqual(File.ReadAllBytes(destination)),"Repeated metadata page overwrote existing export.");
             Volatile.Write(ref repeat,0);
             Click(root,"metadata-prev-page");WaitFor(root,dispatcher,timeout.Token,"字段：200 项");
-            ObjectClick(root,"measurement-m","TagValues");WaitFor(root,dispatcher,timeout.Token,"标签键：200 项");
-            Click(root,"metadata-tag-next");WaitFor(root,dispatcher,timeout.Token,"标签键：5 项");
-            Click(root,"tag-tag200");WaitFor(root,dispatcher,timeout.Token,"标签值：200 项");
-            Click(root,"metadata-next-page");WaitFor(root,dispatcher,timeout.Token,"标签值：5 项");
-            Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("v204"),"Tag value second page missing.");
-            Click(root,"metadata-tag-prev");WaitFor(root,dispatcher,timeout.Token,"标签键：200 项");
-            Require(!Find(root.RootElement,"metadata-grid").TextContent.Contains("v204"),"Changed tag key page retained old values.");
-            ObjectClick(root,"measurement-m","Series");WaitFor(root,dispatcher,timeout.Token,"序列：200 项");
-            Click(root,"metadata-next-page");WaitFor(root,dispatcher,timeout.Token,"序列：5 项");
-            Require(Find(root.RootElement,"metadata-grid").TextContent.Contains("m,site=s204"),"Series second page missing.");
+            ObjectClick(root,"measurement-m","TagKeys");WaitFor(root,dispatcher,timeout.Token,"标签键：205 项");
+            Require(FindOrNull(root.RootElement,"metadata-next-page") is null&&Find(root.RootElement,"metadata-grid").TextContent.Contains("tag000"),"Tag keys did not use virtual directory.");
+            Volatile.Write(ref repeat,1);Click(root,"metadata-refresh");WaitFor(root,dispatcher,timeout.Token,"元数据读取失败");
+            Require(!Find(root.RootElement,"metadata-grid").TextContent.Contains("tag000"),"Failed directory read retained stale content.");
+            Volatile.Write(ref repeat,0);Click(root,"metadata-refresh");WaitFor(root,dispatcher,timeout.Token,"标签键：205 项");
+            ObjectClick(root,"measurement-m","TagValues");WaitFor(root,dispatcher,timeout.Token,"标签键：205 项");
+            Click(root,"tag-tag000");WaitFor(root,dispatcher,timeout.Token,"标签值：205 项");
+            Require(FindOrNull(root.RootElement,"metadata-next-page") is null&&FindOrNull(root.RootElement,"metadata-tag-next") is null&&Find(root.RootElement,"metadata-grid").TextContent.Contains("v000"),"Tag values did not use virtual directory.");
+            ObjectClick(root,"measurement-m","Series");WaitFor(root,dispatcher,timeout.Token,"序列：205 项");
+            Require(FindOrNull(root.RootElement,"metadata-next-page") is null&&Find(root.RootElement,"metadata-grid").TextContent.Contains("m,site=s000"),"Series virtual directory missing.");
+            int seriesRequests=requests.Count;
+            Click(root,"metadata-export-all");WaitFor(root,dispatcher,timeout.Token,"元数据导出完成：2 批 / 205 行");
+            Require(requests.Count==seriesRequests&&File.ReadAllText(destination).Contains("m,site=s204"),"Series export incomplete or reloaded.");
             ObjectClick(root,"measurement-other","FieldKeys");WaitFor(root,dispatcher,timeout.Token,"字段：1 项");
             Require(Find(root.RootElement,"metadata-prev-page").IsDisabled&&Find(root.RootElement,"metadata-grid").TextContent.Contains("other_field"),"New measurement retained old offset or page.");
             Set(root,"sql-editor","SELECT value FROM other");
@@ -90,8 +93,8 @@ internal static partial class ConnectionUiSmoke
                 var q when q.Contains("SHOW FIELD KEYS FROM \"other\"")=>Page("\"fieldKey\",\"fieldType\"","[\"other_field\",\"integer\"]"),
                 var q when q.Contains("SHOW FIELD KEYS FROM \"m\"")=>Page("\"fieldKey\",\"fieldType\"",Rows(i=>$"[\"field{i:D3}\",\"integer\"]")),
                 var q when q.Contains("SHOW TAG KEYS FROM \"m\"")=>Page("\"tagKey\"",Rows(i=>$"[\"tag{i:D3}\"]")),
-                var q when q.Contains("SHOW TAG VALUES FROM \"m\" WITH KEY = \"tag200\"")=>Page("\"key\",\"value\"",Rows(i=>$"[\"tag200\",\"v{i:D3}\"]")),
-                var q when q.Contains("SHOW SERIES FROM \"m\"")=>Page("\"key\"",Rows(i=>$"[\"m,site=s{i:D3}\"]")),
+                var q when q.Contains("SHOW TAG VALUES FROM \"m\" WITH KEY = \"tag000\"")=>Page("\"key\",\"value\"",Rows(i=>$"[\"tag000\",\"v{i:D3}\"]")),
+                var q when q.Contains("SHOW SERIES FROM \"m\"")=>Page("\"key\"",string.Join(",",Enumerable.Range(0,205).Select(i=>$"[\"m,site=s{i:D3}\"]"))),
                 _=>throw new InvalidOperationException("Unexpected metadata test query: "+first)
             };
             await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(json)}\r\nConnection: close\r\n\r\n{json}"),token);

@@ -211,7 +211,11 @@ internal static partial class ConnectionUiSmoke
             var thumbStart=Center(Find(root.RootElement,"management-scrollbar-thumb"));
             Drag(thumbStart,new Point(thumbStart.X,thumbStart.Y+Math.Min(100,rpBounds.Height/3)));
             Require(rpScroll.OffsetY>1,"Actual scrollbar thumb drag did not scroll RP form.");
+            var sizeButton=Find(root.RootElement,"management-dialog-maximize");
+            Require(sizeButton.GetAttribute("aria-label")=="最大化弹窗"&&sizeButton.TextContent==""&&FindOrNull(root.RootElement,"management-dialog-maximize-glyph") is not null&&
+                Math.Abs(sizeButton.GetBoundingClientRect().Width-Find(root.RootElement,"back-to-query").GetBoundingClientRect().Width)<2,"Maximize must be icon-only and match close size.");
             ClickLayout("management-dialog-maximize");CheckBounds(790,766);
+            Require(Find(root.RootElement,"management-dialog-maximize").GetAttribute("aria-label")=="还原弹窗"&&FindOrNull(root.RootElement,"management-dialog-restore-glyph") is not null,"Restore glyph/label not updated.");
             Require(ModalBounds().Width>resized.Width+80,"Maximize failed.");
             ClickLayout("management-dialog-maximize");
             Require(Math.Abs(ModalBounds().Width-resized.Width)<2,"Restore did not recover user size.");
@@ -227,7 +231,7 @@ internal static partial class ConnectionUiSmoke
             Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Resize lost query workspace.");
             window.Resize(new Size(1200,900),1);Frame();
             ObjectClick(root,"db-db","ManageSeries");Frame();
-            Require(Walk(ModalFrame()).Count(e=>e.Classes.Contains("dialog-close-button"))==1&&Find(root.RootElement,"management-dialog-maximize").TextContent=="最大化","Dialog close duplicated or maximize ambiguous.");
+            Require(Walk(ModalFrame()).Count(e=>e.Classes.Contains("dialog-close-button"))==1&&FindOrNull(root.RootElement,"management-dialog-maximize-glyph") is not null,"Dialog close duplicated or maximize ambiguous.");
             Require(!Find(root.RootElement,"series-key").IsDisabled,"Database Series filter not editable.");
             Set(root,"series-measurement","m");Set(root,"series-key","site");Set(root,"series-value","alpha");
             ClickLayout("series-db");WaitLayout("库级 Series（只读）：100000 项");
@@ -246,6 +250,31 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"series-virtual-row-99999") is null&&Find(root.RootElement,"series-next").IsDisabled,"Tail window retained stale rows or allowed endless next.");
             ClickLayout("back-to-query");
             Console.WriteLine("SERIES_VIRTUAL: 100000 keys, actual thumb drag renders final row, bounded UI nodes, no mutation.");
+            ObjectClick(root,"measurement-m","Series");Frame();WaitLayout("序列：100000 项");
+            var directoryGrid=Find(root.RootElement,"metadata-grid");
+            var directoryScroll=directoryGrid.ScrollController!;
+            Require(directoryScroll.MaxOffset.Y>2_700_000&&Walk(directoryGrid).Count(e=>e.Classes.Contains("metadata-directory-row"))<=80&&
+                FindOrNull(root.RootElement,"metadata-next-page") is null,"Measurement Series directory not virtual.");
+            rail=Find(root.RootElement,"metadata-directory-scrollbar").GetBoundingClientRect();
+            grip=Center(Find(root.RootElement,"metadata-directory-scrollbar-thumb"));Drag(grip,new Point(grip.X,rail.Bottom-2));
+            Require(FindOrNull(root.RootElement,"metadata-directory-row-99999") is not null,"Series directory scroll did not show last item.");
+            ClickLayout("metadata-back");
+            Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Series browsing replaced previous query result.");
+            ObjectClick(root,"measurement-m","TagKeys");Frame();WaitLayout("标签键：205 项");
+            rail=Find(root.RootElement,"metadata-directory-scrollbar").GetBoundingClientRect();
+            grip=Center(Find(root.RootElement,"metadata-directory-scrollbar-thumb"));Drag(grip,new Point(grip.X,rail.Bottom-2));
+            Require(FindOrNull(root.RootElement,"metadata-directory-row-204") is not null,"Full tag key directory cannot scroll to tail.");
+            ObjectClick(root,"measurement-m","TagValues");Frame();WaitLayout("标签键：205 项");
+            rail=Find(root.RootElement,"metadata-keys-scrollbar").GetBoundingClientRect();
+            grip=Center(Find(root.RootElement,"metadata-keys-scrollbar-thumb"));Drag(grip,new Point(grip.X,rail.Bottom-2));
+            ClickLayout("tag-tag204");WaitLayout("标签值：205 项");
+            rail=Find(root.RootElement,"metadata-directory-scrollbar").GetBoundingClientRect();
+            grip=Center(Find(root.RootElement,"metadata-directory-scrollbar-thumb"));Drag(grip,new Point(grip.X,rail.Bottom-2));
+            Require(FindOrNull(root.RootElement,"metadata-directory-row-204") is not null&&Find(root.RootElement,"metadata-grid").TextContent.Contains("v204")&&
+                FindOrNull(root.RootElement,"metadata-tag-next") is null,"Tag values directory cannot select tail key/value.");
+            ClickLayout("metadata-back");
+            Console.WriteLine("FULL_METADATA_VIRTUAL: 100000 Series, 205 tag keys and 205 values, actual thumb drags reach last row with bounded nodes.");
+
             window.Resize(new Size(790,766),1);Frame();
             ClickLayout("back");
             AssertSingleDialogHeading(root,"管理 InfluxDB 连接");
@@ -275,6 +304,14 @@ internal static partial class ConnectionUiSmoke
         }
     }
 
+    private static string DirectoryFixturePage(string request,bool values)
+    {
+        var match=System.Text.RegularExpressions.Regex.Match(request,@" OFFSET (\d+)");
+        int offset=match.Success?int.Parse(match.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture):0;
+        int count=Math.Clamp(205-offset,0,200);
+        return "{\"results\":[{\"series\":[{\"columns\":"+(values?"[\"key\",\"value\"]":"[\"tagKey\"]")+",\"values\":["+
+            string.Join(",",Enumerable.Range(offset,count).Select(i=>values?$"[\"tag204\",\"v{i:D3}\"]":$"[\"tag{i:D3}\"]"))+"]}]}]}";
+    }
     private static string SeriesFixturePage(string request)
     {
         var match=System.Text.RegularExpressions.Regex.Match(request,@" OFFSET (\d+)");
@@ -313,6 +350,10 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
                     var q when q.Contains("q=SHOW RETENTION POLICIES")=>"{\"results\":[{\"series\":[{\"columns\":[\"name\",\"duration\",\"shardGroupDuration\",\"replicaN\",\"futureWriteLimit\",\"pastWriteLimit\",\"default\"],\"values\":["+string.Join(",",Enumerable.Range(0,12).Select(i=>$"[\"rp{i}\",\"0s\",\"168h0m0s\",1,\"0s\",\"0s\",{(i==0?"true":"false")}]"))+"]}]}]}",
                     var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>SeriesFixturePage(q),
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" LIMIT 5000")=>SeriesFixturePage(q),
+                    var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>DirectoryFixturePage(q,false),
+                    var q when q.Contains("q=SHOW TAG VALUES FROM \"m\" WITH KEY = \"tag204\"")=>DirectoryFixturePage(q,true),
+
                     var q when q.Contains("q=SHOW USERS")=>userCreated?
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false],["newuser",false]]}]}]}""":
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false]]}]}]}""",
