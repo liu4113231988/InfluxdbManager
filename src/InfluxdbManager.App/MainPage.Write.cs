@@ -136,7 +136,6 @@ internal sealed partial class MainPage
             new Text("连接："+_active.Value?.Profile.Name+" · 目标库："+_queryDatabase.Value){Class="note"},
             new Div{Class="status",Children=[new Text(_status.Value)]},
             new Div{Class="row",Children=[
-                ActionButton("write-back","返回对象管理",()=>{if(!_busy.Value){ResetWrite();_writeMode.Value=false;}},enabled),
                 ActionButton("write-stop","停止后续写入",()=>{if(_writing.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}},_writing.Value)
             ]},
             new Text("写入须验证既有 RP（需要读取元数据）；相同测量/Tag/时间可能覆盖字段。未给时间戳则由服务器决定。"){Class="note"},

@@ -138,7 +138,7 @@ internal static partial class ConnectionUiSmoke
             var menu=Walk(Find(root.RootElement,"menu-database")).First(e=>e.Classes.Contains("aw-drop-down-button-trigger"));
             root.Input.Click(menu);Frame();
             var labels=Walk(root.RootElement).Where(e=>e.Classes.Contains("main-menu-label")).ToArray();
-            Require(labels.Length==10,"Missing menu rows.");
+            Require(labels.Length==12,"Missing menu rows.");
             var content=labels.Select(e=>e.Children[0].GetBoundingClientRect()).ToArray();
             Require(content.All(b=>Math.Abs(b.X-content[0].X)<2),"Main menu labels are not left-aligned: "+string.Join(",",content.Select(b=>b.X)));
             ClickLayout("menu-manage-objects");Require(FindOrNull(root.RootElement,"manage-create-db") is not null&&FindOrNull(root.RootElement,"management-dialog-body") is not null,"Database menu did not open modal.");
@@ -165,7 +165,7 @@ internal static partial class ConnectionUiSmoke
             ClickLayout("manage-cancel");
             ObjectClick(root,"db-db","Backfill");Frame();
             Require(FindOrNull(root.RootElement,"backfill-start") is not null&&FindOrNull(root.RootElement,"series-filter") is null,"Backfill not focused.");
-            ClickLayout("advanced-back");ClickLayout("back-to-query");
+            ClickLayout("back-to-query");
             Require(requests.Count(q=>q.StartsWith("SELECT "))==1,"Context actions unexpectedly executed query.");
             ClickLayout("back");
             Require(FindOrNull(root.RootElement,"saved-connections-table") is not null,"Connection list did not open over workspace.");

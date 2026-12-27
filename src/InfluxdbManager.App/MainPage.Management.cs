@@ -16,12 +16,14 @@ internal sealed partial class MainPage
     private readonly State<string> _confirmManagementText = new("");
     private readonly State<bool> _managementMode = new(false);
     private readonly State<bool> _createDatabaseMode = new(false);
+    private readonly State<bool> _retentionOnly = new(false);
     private readonly State<bool> _mutating = new(false);
 
     private void ResetManagement()
     {
         _managementMode.Value = false;
         _createDatabaseMode.Value = false;
+        _retentionOnly.Value=false;
         _writeMode.Value=false;
         ResetWrite();
         _serverMode.Value = false;
@@ -39,7 +41,13 @@ internal sealed partial class MainPage
         CloseMetadataView();
         ResetManagement();
         _managementMode.Value = true;
-        _status.Value = "选择明确的数据库、保留策略或测量；先检查命令，再执行。";
+        _status.Value = "核对当前连接及数据库后执行管理操作。";
+    }
+
+    private void OpenRetentionManagement()
+    {
+        if(_busy.Value||_active.Value is null||string.IsNullOrWhiteSpace(_queryDatabase.Value))return;
+        OpenManagement();_retentionOnly.Value=true;StartQuery(QueryAction.Retention);
     }
 
     private void OpenCreateDatabase()
@@ -208,12 +216,12 @@ internal sealed partial class MainPage
             (_pendingServer.Value is{} server&&IsServerDeletion(server)))
             return new Div{Style="display:none;"};
         string title=_createDatabaseMode.Value?"创建数据库":_serverMode.Value?
-            (_reportMode.Value?"服务器运维":session.Profile.MiniInflux?"命名 Token 管理":"用户与权限管理"):
-            _writeMode.Value?"数据写入 / Line Protocol":_advancedMode.Value?"Series / CQ / 历史回填":"数据库对象管理";
+            ServerDialogTitle(session):
+            _writeMode.Value?"数据写入 / Line Protocol":_advancedMode.Value?AdvancedDialogTitle():_retentionOnly.Value?"保留策略管理":"数据库管理";
         return new DialogHost{Id="management-dialog",Title=title,IsOpen=true,
             ShowCloseButton=false,IsLightDismissEnabled=false,
             IsOpenChanged=open=>{if(!open&&!_busy.Value&&!_mutating.Value)ResetManagement();},
-            Children=[new Div{Id="management-dialog-body",Class="management-dialog-body",Children=[
+            Children=[new Div{Id="management-dialog-body",Key=title,Class="management-dialog-body",Children=[
                 BuildManagementPanel(),
                 new Div{Class="management-footer",Children=[
                     new Text(_busy.Value?_status.Value:""){Class="note management-footer-status"},
@@ -233,7 +241,6 @@ internal sealed partial class MainPage
         bool extended = !session.Profile.MiniInflux;
         bool dbSelected = !string.IsNullOrWhiteSpace(db);
         bool actualDb = _databases.Value.Contains(db);
-        bool actualMeasurement = _measurements.Value.Contains(_measurement.Value);
         bool existingPolicy = ColumnValues(_retention.Value, "name").Contains(d.Policy);
         int Replication() => int.TryParse(d.Replication, System.Globalization.NumberStyles.None,
             System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 0;
@@ -263,27 +270,24 @@ internal sealed partial class MainPage
         if(_serverMode.Value) return BuildServerPanel();
         if(_advancedMode.Value) return BuildAdvancedManagementPanel();
         var nodes = new List<Node> {
-            new Text("数据库与对象管理") { Class = "section" },
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
-            new Text("当前库：" + (dbSelected ? db : "未选择；如需管理指定库，请关闭后在对象树选择数据库。")) { Class = "note" },
-            new Div { Class = "row", Children = [
-                ActionButton("manage-advanced","Series / CQ / 回填", () => { if(!_busy.Value) { ClearAdvancedResults(); _advancedMode.Value=true; } },enabled),
-                ActionButton("manage-server","用户权限 / 服务器运维",()=>OpenServerAccounts(),enabled),
-                ActionButton("manage-write","数据写入 / LP 导入",OpenWrite,enabled&&dbSelected),
-                ActionButton("manage-reload-dbs", "刷新数据库", () => StartQuery(QueryAction.Databases), enabled),
-                ActionButton("manage-reload-rps", "刷新保留策略", () => StartQuery(QueryAction.Retention), enabled && dbSelected),
-                ActionButton("manage-reload-measurements", "刷新测量", () => LoadMeasurementPage(0), enabled && dbSelected)
-            ] },
-            new Div { Class = "status", Children = [new Text(_status.Value)] },
-            new Text("数据库") { Class = "section" },
-            Field("新数据库名称", "manage-db-name", d.Name, v => EditManagement(x => x with { Name = v }), enabled && unscoped),
-            new Div { Class = "row", Children = [
-                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(d.Name)), enabled && unscoped && !string.IsNullOrWhiteSpace(d.Name)),
-                ActionButton("manage-drop-db", "删除当前数据库", () => PrepareManagement(() => ManagementCommand.DropDatabase(db)), enabled && unscoped && actualDb)
-            ] },
-            new Text(unscoped ? "当前数据库由打开弹窗前选中的对象决定。" : "限定库连接不能创建/删除数据库。") { Class = "note" },
-            new Text("保留策略") { Class = "section" }
+            new Text("当前库：" + (dbSelected ? db : "未选择")) { Class = "note" },
+            new Text(_status.Value) { Class = "status" }
         };
+        if(!_retentionOnly.Value)
+        {
+            nodes.AddRange([
+                ActionButton("manage-reload-dbs","刷新数据库",()=>StartQuery(QueryAction.Databases),enabled),
+                Field("新数据库名称","manage-db-name",d.Name,v=>EditManagement(x=>x with{Name=v}),enabled&&unscoped),
+                new Div{Class="row",Children=[
+                    ActionButton("manage-create-db","创建数据库",()=>PrepareManagement(()=>ManagementCommand.CreateDatabase(d.Name)),enabled&&unscoped&&!string.IsNullOrWhiteSpace(d.Name)),
+                    ActionButton("manage-drop-db","删除当前数据库",()=>PrepareManagement(()=>ManagementCommand.DropDatabase(db)),enabled&&unscoped&&actualDb)
+                ]},
+                new Text(unscoped?"当前库由打开弹窗前选中的对象决定。":"限定库连接不能创建或删除数据库。"){Class="note"}
+            ]);
+            return new Div{Id="database-management-panel",Class="panel",Children=[..nodes]};
+        }
+        nodes.Add(ActionButton("manage-reload-rps","刷新保留策略",()=>StartQuery(QueryAction.Retention),enabled&&dbSelected));
         if (_retention.Value is { } page)
         {
             for (int i = 0; i < page.RowCount; i++)
@@ -306,14 +310,8 @@ internal sealed partial class MainPage
                 ActionButton("manage-create-rp", "创建策略", () => PrepareManagement(() => ManagementCommand.CreateRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && !existingPolicy),
                 ActionButton("manage-alter-rp", "修改策略", () => PrepareManagement(() => ManagementCommand.AlterRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && existingPolicy),
                 ActionButton("manage-drop-rp", "删除策略", () => PrepareManagement(() => ManagementCommand.DropRetentionPolicy(db,d.Policy)), enabled && dbSelected && existingPolicy)
-            ] },
-            new Text("测量与序列（数据库级、跨保留策略，删除不可撤销）") { Class = "section" },
-            new Text("已选测量：" + (actualMeasurement ? _measurement.Value : "请从左侧测量列表明确选择")) { Class = "note" },
-            new Div { Class = "row", Children = [
-                ActionButton("manage-drop-measurement", "删除测量", () => PrepareManagement(() => ManagementCommand.DropMeasurement(db,_measurement.Value)), enabled && dbSelected && actualMeasurement),
-                ActionButton("manage-drop-series", "删除该测量全部 Series", () => PrepareManagement(() => ManagementCommand.DropMeasurementSeries(db,_measurement.Value)), enabled && dbSelected && actualMeasurement)
             ] }
         ]);
-        return new Div { Class = "panel", Children = [..nodes] };
+        return new Div{Id="retention-management-panel",Class="panel",Children=[..nodes]};
     }
 }

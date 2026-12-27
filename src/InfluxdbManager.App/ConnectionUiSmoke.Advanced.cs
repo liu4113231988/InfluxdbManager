@@ -25,7 +25,8 @@ internal static partial class ConnectionUiSmoke
             Click(root,"new");Set(root,"name","advanced fixture");Set(root,"address",$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/advanced");
             Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"db-a");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
-            Click(root,"measurement-m");Click(root,"open-objects-menu");Click(root,"manage-advanced");
+            Click(root,"measurement-m");ObjectClick(root,"measurement-m","ManageSeries");
+            Require(FindOrNull(root.RootElement,"cq-load") is null&&FindOrNull(root.RootElement,"backfill-start") is null,"Series dialog contains unrelated forms.");
             Click(root,"series-db");WaitFor(root,dispatcher,timeout.Token,"库级 Series（只读）：1 项");
             Click(root,"series-drop-filtered");Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Database-wide drop enabled.");
             Set(root,"series-key","site");Set(root,"series-value","alpha");
@@ -41,7 +42,8 @@ internal static partial class ConnectionUiSmoke
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
             Require(posts.Count==1&&posts.First().Contains("WHERE \"site\" = 'beta'"),"Wrong filtered POST.");
 
-            Click(root,"cq-load");WaitFor(root,dispatcher,timeout.Token,"连续查询：2 项");
+            Click(root,"back-to-query");Click(root,"menu-manage-cq");WaitFor(root,dispatcher,timeout.Token,"连续查询：2 项");
+            Require(FindOrNull(root.RootElement,"series-filter") is null&&FindOrNull(root.RootElement,"backfill-start") is null,"CQ dialog contains unrelated forms.");
             Require(FindOrNull(root.RootElement,"cq-other") is null,"Cross-database CQ leaked.");
             Click(root,"cq-my_cq");Require(root.RootElement.TextContent.Contains("stored query")&&Find(root.RootElement,"cq-use-backfill").IsDisabled,"Unsupported CQ definition should be visible but not reusable.");
             Set(root,"rollup-source","m");Set(root,"rollup-field","value");Set(root,"rollup-target","rollup");
@@ -56,7 +58,6 @@ internal static partial class ConnectionUiSmoke
                 root.RootElement.TextContent.Contains("SUM(\"quality\") AS \"total\""),"Multi-field CQ confirmation not shown.");
             Click(root,"manage-cancel");
             Require(posts.Count==1,"Cancel wrote CQ.");
-            Set(root,"backfill-start","2023-11-14T22:14:00Z");Set(root,"backfill-end","2023-11-14T22:15:00Z");
             Click(root,"cq-reusable_cq");Click(root,"cq-use-backfill");
             string Value(string id)=>((InputElement)Find(root.RootElement,id)).Value;
             Require(Value("rollup-source")=="m"&&Value("rollup-extra-field-0")=="quality"&&Value("rollup-extra-output-0")=="total"&&
@@ -74,7 +75,7 @@ internal static partial class ConnectionUiSmoke
             Set(root,"manage-confirm-name","second_rollup");Click(root,"manage-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器报告写入 1 行");
             Require(posts.Count==2&&posts.Last().Contains("SUM(\"quality\") AS \"total\" INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill POST not pinned.");
-            Click(root,"advanced-back");Click(root,"back-to-query");Click(root,"close-session");
+            Click(root,"back-to-query");Click(root,"close-session");
         }
         finally
         {

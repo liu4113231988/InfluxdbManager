@@ -9,7 +9,7 @@ namespace InfluxdbManager.App;
 internal sealed partial class MainPage
 {
     private sealed record ObjectTarget(WorkspaceSession Session,string? Database=null,string? Measurement=null);
-    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,QueryRetention,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,DropMeasurement,DropSeries,Write }
+    private enum ObjectCommand { Refresh,PreviousMeasurements,NextMeasurements,NewQuery,QueryRetention,CreateDatabase,Retention,ManageRetention,Users,Running,Statistics,Diagnostics,Disconnect,ContinuousQueries,Backfill,DropDatabase,TagKeys,TagValues,FieldKeys,Series,ManageSeries,DropMeasurement,DropSeries,Write }
     private sealed record ObjectAction(ObjectCommand Command,string Label,string Icon,bool Enabled=true,bool Destructive=false);
     private readonly State<ObjectTarget?> _treeSelection=new((ObjectTarget?)null);
     private readonly State<QueryAction?> _metadataView=new((QueryAction?)null);
@@ -81,6 +81,7 @@ internal sealed partial class MainPage
                 A(ObjectCommand.ManageRetention,"管理保留策略…","retention",dbAction),
                 A(ObjectCommand.ContinuousQueries,"查看连续查询","cq",dbAction&&unscoped),
                 A(ObjectCommand.Backfill,"历史数据回填…","backfill",dbAction),
+                A(ObjectCommand.ManageSeries,"Series 浏览与管理…","series",dbAction),
                 A(ObjectCommand.Write,"数据写入 / LP 导入…","write",dbAction),
                 A(ObjectCommand.DropDatabase,"删除数据库…","delete",dbAction&&unscoped&&actualDb,true)
             ];
@@ -91,6 +92,7 @@ internal sealed partial class MainPage
             A(ObjectCommand.TagValues,"查看标签值","tag-values",measurementAction),
             A(ObjectCommand.FieldKeys,"查看字段","measurement",measurementAction),
             A(ObjectCommand.Series,"查看 Series","series",measurementAction),
+            A(ObjectCommand.ManageSeries,"Series 浏览与管理…","series",measurementAction),
             A(ObjectCommand.DropMeasurement,"删除测量…","delete",measurementAction&&actualMeasurement,true),
             A(ObjectCommand.DropSeries,"删除测量全部 Series…","delete",measurementAction&&actualMeasurement,true)
         ];
@@ -126,16 +128,17 @@ internal sealed partial class MainPage
                 if(t.Database is null){t.Session.TreeSessionCollapsed=false;StartQuery(QueryAction.Databases);}
                 return;
             case ObjectCommand.CreateDatabase:OpenCreateDatabase();return;
-            case ObjectCommand.ManageRetention:OpenManagement();StartQuery(QueryAction.Retention);return;
+            case ObjectCommand.ManageRetention:OpenRetentionManagement();return;
             case ObjectCommand.Retention:
                 if(string.IsNullOrWhiteSpace(_queryDatabase.Value)){OpenManagement();_status.Value="请选择数据库后查看该库的保留策略。";return;}
                 ShowMetadata(QueryAction.Retention);return;
             case ObjectCommand.Users:OpenServerAccounts();return;
-            case ObjectCommand.Running:OpenManagement();_serverMode.Value=true;_reportMode.Value=true;LoadRunning();return;
-            case ObjectCommand.Statistics:OpenManagement();_serverMode.Value=true;_reportMode.Value=true;LoadReport(ServerReportKind.Statistics);return;
-            case ObjectCommand.Diagnostics:OpenManagement();_serverMode.Value=true;_reportMode.Value=true;LoadReport(ServerReportKind.Diagnostics);return;
-            case ObjectCommand.ContinuousQueries:OpenManagement();_advancedMode.Value=true;_advancedFocus.Value=AdvancedFocus.Cq;LoadCqs();return;
-            case ObjectCommand.Backfill:OpenManagement();_advancedMode.Value=true;_advancedFocus.Value=AdvancedFocus.Backfill;_status.Value="填写源/目标及时间范围，必须先只读预览再确认回填。";return;
+            case ObjectCommand.Running:OpenServerTool(ServerFocus.Running);return;
+            case ObjectCommand.Statistics:OpenServerTool(ServerFocus.Statistics);return;
+            case ObjectCommand.Diagnostics:OpenServerTool(ServerFocus.Diagnostics);return;
+            case ObjectCommand.ContinuousQueries:OpenAdvanced(AdvancedFocus.Cq);return;
+            case ObjectCommand.Backfill:OpenAdvanced(AdvancedFocus.Backfill);return;
+            case ObjectCommand.ManageSeries:OpenAdvanced(AdvancedFocus.Series);return;
             case ObjectCommand.Write:OpenManagement();OpenWrite();return;
             case ObjectCommand.DropDatabase:
                 if(t.Database is null||t.Session.Profile.Database is not null||!_databases.Value.Contains(t.Database))return;

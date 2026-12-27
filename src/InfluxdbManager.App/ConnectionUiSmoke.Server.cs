@@ -30,11 +30,15 @@ internal static partial class ConnectionUiSmoke
             string address=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/server";
             Click(root,"new");Set(root,"name","influx account");Set(root,"address",address);Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");
             Click(root,"db-db");WaitFor(root,dispatcher,timeout.Token,"测量列表：1 项");
-            Click(root,"measurement-m");
+            Click(root,"measurement-m");Set(root,"sql-editor","SELECT value FROM m");Click(root,"run-sql");
+            WaitFor(root,dispatcher,timeout.Token,"查询完成：1 个结果集 / 1 行");
+            void Original(){Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Opening a server popup changed original query/results.");}
             Require(!Find(root.RootElement,"toolbar-users").IsDisabled,"Server accounts disabled on measurement selection.");
             Click(root,"toolbar-users");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
             Require(FindOrNull(root.RootElement,"server-user-reader") is not null,"Toolbar did not actually load users.");
-            Click(root,"server-back");Click(root,"back-to-query");
+            void Absent(params string[] ids){foreach(var id in ids)Require(FindOrNull(root.RootElement,id) is null,"Unrelated server control in dedicated popup: "+id);}
+            Absent("server-back","server-reports","server-accounts","server-diagnostics","server-running","server-stats-module");
+            Click(root,"back-to-query");Original();
             Click(root,"menu-manage-server");WaitFor(root,dispatcher,timeout.Token,"用户：2 项");
             Click(root,"server-user-reader");Click(root,"server-load-grants");WaitFor(root,dispatcher,timeout.Token,"reader 的数据库权限：1 项");
             Require(root.RootElement.TextContent.Contains("db · READ"),"Grant target not shown.");
@@ -54,9 +58,17 @@ internal static partial class ConnectionUiSmoke
             Set(root,"server-password","cancel-secret");Set(root,"server-password-repeat","cancel-secret");Click(root,"server-cancel");
             Require(mutations.Count==1&&FindOrNull(root.RootElement,"server-password") is null,"Cancelled password mutation posted or retained.");
 
-            Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Diagnostics");WaitFor(root,dispatcher,timeout.Token,"读取 Diagnostics：2 个结果批次");
+            Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Diagnostics");WaitFor(root,dispatcher,timeout.Token,"服务器诊断：2 个结果批次");
             Require(root.RootElement.TextContent.Contains("[已隐藏]")&&!root.RootElement.TextContent.Contains("diag-secret"),"Diagnostics credential not redacted.");
+            Require(FindOrNull(root.RootElement,"server-diagnostics-panel") is not null,"Diagnostics popup not focused.");
+            Absent("server-stats-module","server-running-filter","server-refresh-accounts","server-back");
+            Click(root,"back-to-query");Click(root,"menu-statistics");WaitFor(root,dispatcher,timeout.Token,"服务器统计：1 个结果批次");
+            Require(FindOrNull(root.RootElement,"server-statistics-panel") is not null,"Statistics popup not focused.");
+            Absent("server-diagnostics","server-running-filter","server-refresh-accounts","server-back");
+            Set(root,"server-stats-module","runtime");Click(root,"server-target-stats");WaitFor(root,dispatcher,timeout.Token,"统计 runtime：1 个结果批次");
             Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            Require(FindOrNull(root.RootElement,"server-running-panel") is not null,"Running query popup not focused.");
+            Absent("server-diagnostics","server-stats-module","server-refresh-accounts","server-back");
             Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"目标状态已变化");
             Require(mutations.Count==1,"Reused query identity killed.");
@@ -64,10 +76,10 @@ internal static partial class ConnectionUiSmoke
             Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已接受终止请求");
             Require(mutations.Count==2&&mutations.Last()=="kill-42","Wrong KILL POST.");
-            Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
+            Click(root,"back-to-query");Click(root,"close-session");
 
             Click(root,"new");Set(root,"name","mini account");Set(root,"address",address);Click(root,"mini-backend");
-            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"open-objects-menu");Click(root,"manage-server");
+            Click(root,"open-query");WaitFor(root,dispatcher,timeout.Token,"数据库列表：1 项");Click(root,"menu-manage-server");
             WaitFor(root,dispatcher,timeout.Token,"命名 Token：1 项");
             Require(FindOrNull(root.RootElement,"server-create-user") is null,"MiniInflux displayed unsupported user CRUD.");
             Set(root,"server-name","newtoken");Click(root,"server-token-permission-Read");Click(root,"server-create-token");
@@ -79,7 +91,7 @@ internal static partial class ConnectionUiSmoke
             Click(root,"server-token-id2");Click(root,"server-revoke-token");Require(FindOrNull(root.RootElement,"delete-server-dialog") is not null&&FindOrNull(root.RootElement,"server-confirm-name") is null,"Token revoke not modal.");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认管理命令成功");
             Require(mutations.Count==4&&mutations.Last()=="revoke-token","Wrong token revoke.");
-            Click(root,"server-back");Click(root,"back-to-query");Click(root,"close-session");
+            Click(root,"back-to-query");Click(root,"close-session");
         }
         finally
         {
@@ -142,6 +154,19 @@ internal static partial class ConnectionUiSmoke
             var closeAfter=Find(root.RootElement,"back-to-query").GetBoundingClientRect();
             Require(Math.Abs(closeBefore.Y-closeAfter.Y)<1,"Management close footer scrolled away.");
             ClickLayout("back-to-query");Require(FindOrNull(root.RootElement,"management-dialog-body") is null&&FindOrNull(root.RootElement,"sql-editor") is not null,"Close failed to return to intact workspace.");
+            Set(root,"sql-editor","SELECT value FROM m");ClickLayout("run-sql");WaitLayout("查询完成：1 个结果集 / 1 行");
+            foreach(var (toolbar,loaded,panelId,button) in new[]{
+                ("toolbar-diagnostics","服务器诊断：2 个结果批次","server-diagnostics-panel","server-diagnostics"),
+                ("toolbar-stats","服务器统计：1 个结果批次","server-statistics-panel","server-target-stats"),
+                ("toolbar-running","运行查询：1 项","server-running-panel","server-running")})
+            {
+                ClickLayout(toolbar);WaitLayout(loaded);Visible(button);Visible("back-to-query");
+                Require(FindOrNull(root.RootElement,panelId) is not null&&FindOrNull(root.RootElement,"server-back") is null,"Independent popup navigation missing: "+panelId);
+                Require(Find(root.RootElement,"run-sql").IsDisabled,"Query allowed through popup.");
+                ClickLayout("back-to-query");
+                Require(((InputElement)Find(root.RootElement,"sql-editor")).Value=="SELECT value FROM m"&&Find(root.RootElement,"result-0-1").TextContent=="42","Report popup changed query/result.");
+            }
+            Require(mutations.IsEmpty,"Opening reports sent mutations.");
         }
         finally
         {
@@ -176,6 +201,7 @@ internal static partial class ConnectionUiSmoke
             {
                 result=first switch
                 {
+                    var q when q.Contains("q=SELECT value FROM m")=>"""{"results":[{"series":[{"name":"m","columns":["time","value"],"values":[["2026-01-01T00:00:00Z",42]]}]}]}""",
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["db"]]}]}]}""",
                     var q when q.Contains("q=SHOW USERS")=>userCreated?
@@ -183,6 +209,7 @@ internal static partial class ConnectionUiSmoke
                     """{"results":[{"series":[{"columns":["user","admin"],"values":[["admin",true],["reader",false]]}]}]}""",
                     var q when q.Contains("q=SHOW GRANTS FOR \"reader\"")=>"""{"results":[{"series":[{"columns":["database","privilege"],"values":[["db","READ"]]}]}]}""",
                     var q when q.Contains("q=SHOW GRANTS FOR \"newuser\"")=>"""{"results":[{}]}""",
+                    var q when q.Contains("q=SHOW STATS")=>"""{"results":[{"series":[{"name":"runtime","columns":["value"],"values":[[42]]}]}]}""",
                     var q when q.Contains("q=SHOW DIAGNOSTICS")=>"""{"results":[{"series":[{"name":"config","columns":["key","value"],"values":[["password","diag-secret"]]},{"name":"empty"}]}]}""",
                     var q when q.Contains("q=SHOW QUERIES")=>killed?"""{"results":[{}]}""":
                     ++queryReads==1?"""{"results":[{"series":[{"columns":["qid","database","query","duration"],"values":[[42,"db","SELECT a FROM m","2s"]]}]}]}""":

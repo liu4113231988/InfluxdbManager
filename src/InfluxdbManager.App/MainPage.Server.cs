@@ -14,7 +14,8 @@ internal sealed partial class MainPage
     private sealed record ServerPending(WorkspaceSession Session,ServerMutation Kind,string Target,string Description,
         UserChange? User=null,MiniTokenInfo? Token=null,MiniTokenPermission TokenPermission=MiniTokenPermission.Read,RunningQueryInfo? Query=null);
     private readonly State<bool> _serverMode=new(false);
-    private readonly State<bool> _reportMode=new(false);
+    private enum ServerFocus { Accounts,Diagnostics,Statistics,Running }
+    private readonly State<ServerFocus> _serverFocus=new(ServerFocus.Accounts);
     private readonly State<ServerDraft> _serverDraft=new(new());
     private readonly State<ServerPending?> _pendingServer=new((ServerPending?)null);
     private readonly State<string> _serverConfirm=new("");
@@ -41,7 +42,7 @@ internal sealed partial class MainPage
     private void ResetServer()
     {
         ClearServerConfirmation();_serverDraft.Value=new();_serverUsers.Value=[];_serverGrants.Value=[];_serverTokens.Value=[];
-        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_reportMode.Value=false;
+        _selectedToken.Value=null;_newToken.Value=null;_showNewToken.Value=false;_serverFilter.Value="";_serverFocus.Value=ServerFocus.Accounts;_statsModule.Value="runtime";
         _serverReport.Value=[];_reportIndex.Value=_reportRow.Value=_reportCol.Value=0;_runningQueries.Value=[];_selectedRunning.Value=null;_runningFilter.Value="";
     }
     private void EditServer(Func<ServerDraft,ServerDraft> edit)
@@ -50,14 +51,28 @@ internal sealed partial class MainPage
         if(next.Name!=previous.Name)_serverGrants.Value=[];
         _serverDraft.Value=next;ClearServerConfirmation();
     }
-    private void OpenServerAccounts()
+    private void OpenServerAccounts()=>OpenServerTool(ServerFocus.Accounts);
+
+    private void OpenServerTool(ServerFocus focus)
     {
-        if (_busy.Value || _mutating.Value || _active.Value is not { } session) return;
+        if(_busy.Value||_mutating.Value||_active.Value is not{Profile.Database:null})return;
         OpenManagement();
-        _serverMode.Value = true;
-        if(session.Profile.Database is null) LoadServerAccounts();
-        else _status.Value = "当前为限定库连接。查看或管理服务器用户，请编辑连接并清空限定数据库后重新连接。";
+        _serverMode.Value=true;_serverFocus.Value=focus;
+        switch(focus)
+        {
+            case ServerFocus.Accounts:LoadServerAccounts();break;
+            case ServerFocus.Diagnostics:LoadReport(ServerReportKind.Diagnostics);break;
+            case ServerFocus.Statistics:LoadReport(ServerReportKind.Statistics);break;
+            case ServerFocus.Running:LoadRunning();break;
+        }
     }
+    private string ServerDialogTitle(WorkspaceSession session)=>_serverFocus.Value switch
+    {
+        ServerFocus.Diagnostics=>"服务器诊断",
+        ServerFocus.Statistics=>"服务器统计",
+        ServerFocus.Running=>"运行查询",
+        _=>session.Profile.MiniInflux?"命名 Token 管理":"用户与权限管理"
+    };
 
     private void LoadServerAccounts()
     {
@@ -172,7 +187,7 @@ internal sealed partial class MainPage
         BeginAdvancedLoad(async(client,token)=>
         {
             var rows=await client.ReadSystemReportAsync(report,token).ConfigureAwait(false);
-            return ()=>{_serverReport.Value=rows;_status.Value=$"读取 {report}：{rows.Count} 个结果批次。";};
+            return ()=>{_serverReport.Value=rows;_status.Value=$"{(report==ServerReportKind.Diagnostics?"服务器诊断":"服务器统计")}：{rows.Count} 个结果批次。";};
         });
     }
     private void LoadTargetStats()
@@ -232,20 +247,19 @@ internal sealed partial class MainPage
             return new Div{Class="panel",Children=[..items]};
         }
         var nodes=new List<Node>{
-            new Text("服务器运维 · "+(s.Profile.MiniInflux?"MiniInflux":"InfluxDB 1.x")){Class="section"},
             new Text("连接："+s.Profile.Name+" · "+s.Profile.Address){Class="note"},
-            new Div{Class="status",Children=[new Text(_status.Value)]},
-            new Div{Class="row",Children=[
-                ActionButton("server-back","返回对象管理",()=>{if(!_busy.Value){ResetServer();_serverMode.Value=false;}},enabled),
-                ActionButton("server-accounts","用户 / Token",()=>_reportMode.Value=false,enabled&&eligible,!_reportMode.Value),
-                ActionButton("server-reports","诊断 / 查询",()=>_reportMode.Value=true,enabled&&eligible,_reportMode.Value)
-            ]}
+            new Div{Class="status",Children=[new Text(_status.Value)]}
         };
-        if(!eligible){nodes.Add(new Text("限定库连接不允许读取或修改全服务器用户、Token、诊断或查询，请打开非限定连接。"){Class="note"});return new Div{Class="panel",Children=[..nodes]};}
-        if(_reportMode.Value)
+        if(!eligible){nodes.Add(new Text("限定库连接不可执行服务器级管理。"){Class="note"});return new Div{Class="panel",Children=[..nodes]};}
+        if(_serverFocus.Value==ServerFocus.Running)
         {
-            BuildServerReports(nodes,enabled,s);
-            return new Div{Class="panel",Children=[..nodes]};
+            BuildRunningQueries(nodes,enabled,s);
+            return new Div{Id="server-running-panel",Class="panel",Children=[..nodes]};
+        }
+        if(_serverFocus.Value is ServerFocus.Diagnostics or ServerFocus.Statistics)
+        {
+            BuildServerReport(nodes,enabled);
+            return new Div{Id=_serverFocus.Value==ServerFocus.Diagnostics?"server-diagnostics-panel":"server-statistics-panel",Class="panel",Children=[..nodes]};
         }
         nodes.Add(new Text(s.Profile.MiniInflux?"MiniInflux 支持命名 Token（read/write/all），不支持运行时 InfluxDB 用户或按库授权。":"InfluxDB 用户与全局/数据库权限；服务器实际鉴权决定是否允许。"){Class="note"});
         nodes.Add(ActionButton("server-refresh-accounts",s.Profile.MiniInflux?"刷新 Token 列表":"刷新用户列表",LoadServerAccounts,enabled));
@@ -264,7 +278,7 @@ internal sealed partial class MainPage
             nodes.Add(ActionButton("server-create-token","创建命名 Token",PrepareTokenCreate,enabled&&_newToken.Value is null&&!string.IsNullOrWhiteSpace(d.Name)));
             if(_newToken.Value is{} created)
             {
-                nodes.Add(new Text("新 Token 仅创建时返回；切换连接会清空，务必先保存。"){Class="note"});
+                nodes.Add(new Text("新 Token 仅创建时返回；关闭弹窗或切换连接会清空，务必先保存。"){Class="note"});
                 nodes.Add(new Text(_showNewToken.Value?created.Secret:"••••••••••••••••"){Class="status"});
                 nodes.Add(new Div{Class="row",Children=[
                     ActionButton("server-reveal-token",_showNewToken.Value?"隐藏":"显示",()=>_showNewToken.Value=!_showNewToken.Value,enabled),
@@ -305,22 +319,24 @@ internal sealed partial class MainPage
         }
         return new Div{Class="panel",Children=[..nodes]};
     }
-    private void BuildServerReports(List<Node> nodes,bool enabled,WorkspaceSession s)
+    private void BuildServerReport(List<Node> nodes,bool enabled)
     {
+        bool stats=_serverFocus.Value==ServerFocus.Statistics;
         nodes.Add(new Div{Class="row",Children=[
-            ActionButton("server-diagnostics","读取诊断",()=>LoadReport(ServerReportKind.Diagnostics),enabled),
-            ActionButton("server-stats","读取统计",()=>LoadReport(ServerReportKind.Statistics),enabled),
-            ActionButton("server-running","刷新运行查询",LoadRunning,enabled)
+            ActionButton(stats?"server-stats":"server-diagnostics","刷新",()=>LoadReport(stats?ServerReportKind.Statistics:ServerReportKind.Diagnostics),enabled)
         ]});
-        nodes.Add(Field("统计模块（如 runtime、database；MiniInflux 可用 indexes/测量）","server-stats-module",_statsModule.Value,v=>_statsModule.Value=v,enabled));
-        nodes.Add(ActionButton("server-target-stats","按模块读取统计",LoadTargetStats,enabled));
+        if(stats)
+        {
+            nodes.Add(Field("统计模块","server-stats-module",_statsModule.Value,v=>_statsModule.Value=v,enabled));
+            nodes.Add(ActionButton("server-target-stats","按模块读取",LoadTargetStats,enabled&&!string.IsNullOrWhiteSpace(_statsModule.Value)));
+        }
         var reports=_serverReport.Value;
         if(reports.Count>0&&_reportIndex.Value<reports.Count)
         {
             var report=reports[_reportIndex.Value];var p=report.Page;
             nodes.Add(new Text($"结果批次 {_reportIndex.Value+1}/{reports.Count} · {report.SeriesName} · {p.RowCount} 行/{p.Columns.Count} 列"){Class="section"});
             if(report.Tags.Count>0)nodes.Add(new Text(new ResultValue(ResultValueKind.String,string.Join(" · ",report.Tags.Select(t=>t.Key+"="+t.Value))).DisplayText(512)){Class="note"});
-            if(p.RowCount==0)nodes.Add(new Text("该统计项无数据。"){Class="note"});
+            if(p.RowCount==0)nodes.Add(new Text("该结果项无数据。"){Class="note"});
             nodes.Add(new Div{Class="row",Children=[
                 ActionButton("report-prev","上一批",()=>{_reportIndex.Value--;_reportRow.Value=_reportCol.Value=0;},enabled&&_reportIndex.Value>0),
                 ActionButton("report-next","下一批",()=>{_reportIndex.Value++;_reportRow.Value=_reportCol.Value=0;},enabled&&_reportIndex.Value+1<reports.Count),
@@ -335,9 +351,18 @@ internal sealed partial class MainPage
                     .Select(c=>p.Columns[c]+"="+p.GetValue(row,c).DisplayText(100)))){Class="note"});
             }
         }
-        nodes.Add(new Text("运行查询（仅当前快照，终止前重新读取 ID、文本指纹、数据库、主机及运行时长）"){Class="section"});
+        else nodes.Add(new Text(_busy.Value?"正在读取…":"无统计或诊断数据"){Class="empty-result"});
+    }
+
+    private void BuildRunningQueries(List<Node> nodes,bool enabled,WorkspaceSession s)
+    {
+        nodes.Add(ActionButton("server-running","刷新运行查询",LoadRunning,enabled));
+        nodes.Add(new Text($"当前运行查询：{_runningQueries.Value.Count} 项"){Class="section"});
         nodes.Add(Field("筛选 ID、数据库或查询","server-running-filter",_runningFilter.Value,v=>{_runningFilter.Value=v;_selectedRunning.Value=null;},enabled));
-        foreach(var q in _runningQueries.Value.Where(q=>q.Id.ToString(CultureInfo.InvariantCulture).Contains(_runningFilter.Value)||q.Database.Contains(_runningFilter.Value,StringComparison.OrdinalIgnoreCase)||q.Query.Contains(_runningFilter.Value,StringComparison.OrdinalIgnoreCase)).Take(200))
+        var matches=_runningQueries.Value.Where(q=>q.Id.ToString(CultureInfo.InvariantCulture).Contains(_runningFilter.Value)||q.Database.Contains(_runningFilter.Value,StringComparison.OrdinalIgnoreCase)||q.Query.Contains(_runningFilter.Value,StringComparison.OrdinalIgnoreCase)).Take(201).ToArray();
+        if(matches.Length==0)nodes.Add(new Text(_busy.Value?"正在读取…":_runningQueries.Value.Count==0?"当前没有运行中的查询":"无匹配查询"){Class="empty-result"});
+        if(matches.Length>200)nodes.Add(new Text("仅显示前 200 个匹配项，请继续筛选。"){Class="note"});
+        foreach(var q in matches.Take(200))
             nodes.Add(ActionButton("server-query-"+q.Id,$"#{q.Id} · {q.Database} · {q.Host} · {q.Duration} · {q.Status} · "+new ResultValue(ResultValueKind.String,q.Query).DisplayText(120),
                 ()=>_selectedRunning.Value=q,enabled,_selectedRunning.Value==q));
         if(_selectedRunning.Value is{} selected)

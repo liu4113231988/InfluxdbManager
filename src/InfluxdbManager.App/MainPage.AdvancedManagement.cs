@@ -14,8 +14,8 @@ internal sealed partial class MainPage
         RollupAggregate Aggregate=RollupAggregate.Mean,string Name="",string Every="",string For="",
         string Start="",string End="",IReadOnlyList<RollupFieldDraft>? Extra=null);
     private sealed record PreparedBackfill(ManagementCommand Command,IReadOnlyList<QueryStreamChunk> Preview);
-    private enum AdvancedFocus { All,Cq,Backfill }
-    private readonly State<AdvancedFocus> _advancedFocus=new(AdvancedFocus.All);
+    private enum AdvancedFocus { Series,Cq,Backfill }
+    private readonly State<AdvancedFocus> _advancedFocus=new(AdvancedFocus.Series);
     private readonly State<bool> _advancedMode=new(false);
     private readonly State<FilterDraft> _filterDraft=new(new());
     private readonly State<RollupDraft> _rollupDraft=new(new());
@@ -28,6 +28,21 @@ internal sealed partial class MainPage
     private readonly State<ContinuousQueryInfo?> _chosenCq=new((ContinuousQueryInfo?)null);
     private readonly State<PreparedBackfill?> _preparedBackfill=new((PreparedBackfill?)null);
 
+    private string AdvancedDialogTitle()=>_advancedFocus.Value switch
+    {
+        AdvancedFocus.Cq=>"连续查询（CQ）",
+        AdvancedFocus.Backfill=>"历史数据回填",
+        _=>"Series 浏览与管理"
+    };
+    private void OpenAdvanced(AdvancedFocus focus)
+    {
+        if(_busy.Value||_active.Value is null||string.IsNullOrWhiteSpace(_queryDatabase.Value))return;
+        if(focus==AdvancedFocus.Cq&&_active.Value.Profile.Database is not null)return;
+        OpenManagement();_advancedMode.Value=true;_advancedFocus.Value=focus;
+        if(focus==AdvancedFocus.Cq)LoadCqs();
+        else if(focus==AdvancedFocus.Series)_status.Value="选择标签筛选或浏览当前库 Series。";
+        else _status.Value="填写源/目标及时间范围，先只读预览再确认回填。";
+    }
     private void ClearAdvancedResults()
     {
         _seriesTarget.Value=null; _filteredSeries.Value=null; _seriesOffset.Value=0;_databaseSeries.Value=false;
@@ -35,7 +50,7 @@ internal sealed partial class MainPage
     }
     private void ResetAdvanced()
     {
-        ClearAdvancedResults();_filterDraft.Value=new();_rollupDraft.Value=new();_advancedFocus.Value=AdvancedFocus.All;
+        ClearAdvancedResults();_filterDraft.Value=new();_rollupDraft.Value=new();_advancedFocus.Value=AdvancedFocus.Series;
     }
     private void EditFilter(Func<FilterDraft,FilterDraft> edit)
     {
@@ -90,11 +105,11 @@ internal sealed partial class MainPage
         var first=rollup.Fields[0];
         // Reset the date range and all CQ-specific creation settings. Copy only
         // the typed aggregate definition, never raw executable server text.
-        EditRollup(_=>new(rollup.SourcePolicy,rollup.SourceMeasurement,first.Field,
+        var draft=new RollupDraft(rollup.SourcePolicy,rollup.SourceMeasurement,first.Field,
             rollup.TargetPolicy,rollup.TargetMeasurement,first.TargetField,
             rollup.BucketSeconds.ToString(CultureInfo.InvariantCulture),first.Aggregate,
-            Extra:rollup.Fields.Skip(1).Select(f=>new RollupFieldDraft(f.Field,f.TargetField,f.Aggregate)).ToArray()));
-        _advancedFocus.Value=AdvancedFocus.Backfill;
+            Extra:rollup.Fields.Skip(1).Select(f=>new RollupFieldDraft(f.Field,f.TargetField,f.Aggregate)).ToArray());
+        OpenAdvanced(AdvancedFocus.Backfill);_rollupDraft.Value=draft;
         _status.Value="已采用所选 CQ 聚合定义；请设置历史 UTC 时间范围并重新预览。尚未写入。";
     }
 
@@ -228,10 +243,9 @@ internal sealed partial class MainPage
         bool cqAllowed=dbSelected&&_active.Value?.Profile.Database is null;
         var f=_filterDraft.Value;var d=_rollupDraft.Value;
         var items=new List<Node>{
-            new Text("Series、连续查询与历史回填"){Class="section"},
+            new Text(AdvancedDialogTitle()){Class="section"},
             new Text("当前库："+_queryDatabase.Value+" · 当前测量："+_measurement.Value){Class="note"},
             new Div{Class="row",Children=[
-                ActionButton("advanced-back","返回数据库管理",()=>{if(!_busy.Value)_advancedMode.Value=false;},enabled),
                 ActionButton("advanced-measurements","刷新测量",()=>LoadMeasurementPage(0),enabled&&dbSelected)
             ]},
             new Div{Class="status",Children=[new Text(_status.Value)]},
@@ -334,6 +348,6 @@ internal sealed partial class MainPage
             return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(cqStart).Take(backfillStart-cqStart)]};
         if(focus==AdvancedFocus.Backfill)
             return new Div{Class="panel",Children=[..items.Take(4),..items.Skip(rollupStart).Take(cqFormStart-rollupStart),..items.Skip(backfillStart)]};
-        return new Div{Class="panel",Children=[..items]};
+        return new Div{Class="panel",Children=[..items.Take(cqStart)]};
     }
 }

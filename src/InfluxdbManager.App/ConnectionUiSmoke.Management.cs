@@ -65,8 +65,9 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null,"Management delete didn't open confirmation dialog.");
             Click(root,"manage-cancel");
             Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Cancel retained pending mutation.");
-            Click(root,"manage-reload-rps");
+            Click(root,"back-to-query");Click(root,"menu-manage-retention");
             WaitFor(root,dispatcher,timeout.Token,"保留策略：1 项");
+            Require(FindOrNull(root.RootElement,"retention-management-panel") is not null&&FindOrNull(root.RootElement,"manage-db-name") is null&&FindOrNull(root.RootElement,"manage-drop-measurement") is null,"Retention dialog has unrelated forms.");
             Click(root,"manage-rp-0");
             Set(root,"manage-duration","60d");
             Click(root,"manage-alter-rp");
@@ -79,7 +80,7 @@ internal static partial class ConnectionUiSmoke
             root.RunUntilIdle();
             Require(FindOrNull(root.RootElement,"management-dialog-body") is not null,"Escape closed an in-flight mutation dialog.");
             Click(root,"new"); // Cannot change connection while a mutation is in flight.
-            Require(FindOrNull(root.RootElement,"manage-db-name") is not null, "Mutation allowed session switch.");
+            Require(FindOrNull(root.RootElement,"manage-confirm") is not null || FindOrNull(root.RootElement,"retention-management-panel") is not null, "Mutation allowed session switch.");
             release.TrySetResult();
             WaitFor(root,dispatcher,timeout.Token,"服务器拒绝命令");
             Require(!root.RootElement.TextContent.Contains("服务器已确认命令成功"), "HTTP 200 statement error reported success.");
