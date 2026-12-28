@@ -140,6 +140,14 @@ internal static partial class ConnectionUiSmoke
             Require(root.RootElement.TextContent.Contains("第 201 行 · value：201"),"Scrolling discarded selected cell identity.");
             // Sequential thumb changes while cache I/O is pending must finish at the latest offset.
             scroll.JumpTo(0,80000L*28);scroll.JumpTo(0,25000L*28);Frame();WaitRow(25001);
+            // Returning to the displayed row before an off-screen disk read completes
+            // is still the newest thumb position, not a request to show the stale read.
+            scroll.JumpTo(0,80000L*28);host.RunFrame();
+            scroll.JumpTo(0,25000L*28);host.RunFrame();
+            do{timeout.Token.ThrowIfCancellationRequested();Frame();Thread.Sleep(2);}
+            while(Find(root.RootElement,"run-current").IsDisabled);
+            Require(Math.Abs(scroll.OffsetY-25000L*28)<1&&Mark(25001) is not null,
+                "Thumb returned to row 25001 but the renderer kept a superseded disk window.");
             scrollTimer.Restart();
             scroll.JumpTo(0,scroll.MaxOffset.Y);Frame();WaitRow(100000);
             double lastMs=scrollTimer.Elapsed.TotalMilliseconds;

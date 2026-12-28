@@ -31,6 +31,12 @@ internal static class EditorAndResultSmoke
         Require(ResultTime.Display(new(ResultValueKind.String,"2026-12-26T00:00:00.123456789Z"),ResultTimeMode.EpochNanoseconds)=="1798243200123456789","Nanosecond display lost precision.");
         Require(ResultTime.Display(new(ResultValueKind.String,"1969-12-31T23:59:59.999999999Z"),ResultTimeMode.EpochNanoseconds)=="-1","Negative timestamp wrong.");
         Require(ResultTime.Display(new(ResultValueKind.String,"2026-12-26T08:00:00.123456789+08:00"),ResultTimeMode.Utc)=="2026-12-26 00:00:00.123456789Z","UTC conversion wrong.");
+        // Both ends of the signed nanosecond epoch domain must retain all nine fractional digits.
+        Require(ResultTime.Display(new(ResultValueKind.String,"1677-09-21T00:12:43.145224194Z"),ResultTimeMode.EpochNanoseconds)=="-9223372036854775806","Earliest InfluxDB nanosecond timestamp conversion overflowed.");
+        Require(ResultTime.Display(new(ResultValueKind.String,"2262-04-11T23:47:16.854775806Z"),ResultTimeMode.EpochNanoseconds)=="9223372036854775806","Latest InfluxDB nanosecond timestamp conversion overflowed.");
+        Require(ResultTime.Display(new(ResultValueKind.String,"1677-09-21T08:12:43.145224194+08:00"),ResultTimeMode.Utc)=="1677-09-21 00:12:43.145224194Z","Lower timestamp UTC offset conversion lost value.");
+        const string outside="1677-09-21T00:12:43.145224191Z";
+        Require(ResultTime.Display(new(ResultValueKind.String,outside),ResultTimeMode.EpochNanoseconds)==outside,"Out-of-domain time must remain raw.");
         int requests=0;
         using var client=new InfluxHttpClient(new("fixture","https://example.invalid","db"),null,false,null,new Handler((request,_) =>
         {

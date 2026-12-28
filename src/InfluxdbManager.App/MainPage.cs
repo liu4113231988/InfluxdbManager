@@ -955,6 +955,9 @@ internal sealed partial class MainPage : Component
                     if(generation!=_generation||!ReferenceEquals(_active.Value,session)||!ReferenceEquals(session.Cache,cache))return;
                     var pending=_pendingScrollRow;_pendingScrollRow=null;_scrollReading=false;
                     _request=null;_busy.Value=false;_fileOperation.Value=false;
+                    // A return to the original viewport supersedes this read. Keep its
+                    // existing decoded rows instead of applying a stale disk window.
+                    if(pending==DisplayedRowStart)return;
                     if(window is not null)
                     {
                         ApplyDiskWindow(session,index,row,window,!fromScroll);

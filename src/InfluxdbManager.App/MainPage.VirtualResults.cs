@@ -155,13 +155,13 @@ internal sealed partial class MainPage
     {
         if(_syncingScroll||_result.Value is null||_metadataView.Value is not null||TotalResultRows==0)return;
         long row=Math.Min(LogicalPageEnd-1,LogicalPageStart+Math.Max(0,(long)Math.Floor(y/ResultRowHeight)));
-        if(row==DisplayedRowStart)return;
         if(_busy.Value)
         {
+            // The thumb can return to the currently displayed row before disk I/O settles.
             if(_scrollReading)_pendingScrollRow=row;
-            else SyncResultScroll();
+            else if(row!=DisplayedRowStart)SyncResultScroll();
             return;
         }
-        JumpResultRow(row,true);
+        if(row!=DisplayedRowStart)JumpResultRow(row,true);
     }
 }

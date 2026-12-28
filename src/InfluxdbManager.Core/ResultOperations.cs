@@ -31,7 +31,9 @@ public static class ResultTime
                 }
                 if(!DateTimeOffset.TryParseExact(seconds,seconds.EndsWith('Z')?"yyyy-MM-dd'T'HH:mm:ss'Z'":"yyyy-MM-dd'T'HH:mm:sszzz",
                     CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var stamp))return value.DisplayText(limit);
-                ns=checked(stamp.ToUnixTimeSeconds()*1_000_000_000+nanos);
+                // At the minimum valid epoch, whole seconds times 1e9 are below Int64.MinValue
+                // even though adding the positive fractional part brings the exact result into range.
+                ns=checked((long)((Int128)stamp.ToUnixTimeSeconds()*1_000_000_000+nanos));
             }
             else return value.DisplayText(limit);
             if(mode==ResultTimeMode.EpochNanoseconds)return ns.ToString(CultureInfo.InvariantCulture);
