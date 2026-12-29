@@ -87,8 +87,10 @@ public sealed class ManagementCommand
             " REPLICATION " + replication.ToString(CultureInfo.InvariantCulture);
         if (!string.IsNullOrEmpty(shardDuration)) sql += " SHARD DURATION " + ValidateDuration(shardDuration, false);
         if (makeDefault) sql += " DEFAULT";
-        // Any duration change can expire existing data; always require destructive confirmation for ALTER.
-        return new(database, policy, sql, false, alter, replication != 1 || !string.IsNullOrEmpty(shardDuration), !alter);
+        // Any duration change can expire existing data; ALTER always needs destructive
+        // confirmation. A new DEFAULT policy also changes where future writes land.
+        return new(database, policy, sql, false, alter || makeDefault,
+            replication != 1 || !string.IsNullOrEmpty(shardDuration), !alter);
     }
 
     private static string QuoteTarget(string name)

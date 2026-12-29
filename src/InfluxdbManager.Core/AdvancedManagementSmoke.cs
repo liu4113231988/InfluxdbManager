@@ -20,6 +20,20 @@ internal static class AdvancedManagementSmoke
         catch(ArgumentException){}
         var drop=ManagementCommand.DropFilteredSeries(new("db","测点",[new("site","a"),new("zone","01")]));
         Require(drop.Sql=="DROP SERIES FROM \"测点\" WHERE \"site\" = 'a' AND \"zone\" = '01'","Wrong typed Series SQL");
+        Require(SeriesKey.TryParse("测点,site=a,zone=01",out var exact)&&exact!.Measurement=="测点"&&exact.Tags.Count==2&&
+            exact.Tags[0].Key=="site"&&exact.Tags[0].Value=="a"&&exact.Tags[1].Key=="zone"&&exact.Tags[1].Value=="01",
+            "Exact series key was not parsed.");
+        Require(ManagementCommand.DropFilteredSeries(new("db",exact!.Measurement,exact.Tags)).Sql==drop.Sql,
+            "Exact series key did not reuse the typed filtered drop.");
+        Require(SeriesKey.TryParse("m",out var untagged)&&untagged!.Measurement=="m"&&untagged.Tags.Count==0,
+            "Untagged series key was rejected as malformed.");
+        Require(!SeriesKey.TryParse("nosite=1",out _),"Tag-only text parsed as a series key.");
+        foreach(string bad in new[]{"","m,","m,=a","m,site=","m,site=a,site=b","m,site=a\\,b","m,site=a\\=b",
+            "m,site=a;DROP","m,time=1","m,site=a,bad","m,site="+new string('x',300),"m\\,x,site=a","m,site=a\\\\b"})
+            Require(!SeriesKey.TryParse(bad,out _),"Ambiguous series key accepted: "+bad);
+        Require(ManagementCommand.CreateRetentionPolicy("db","rp","30d",1,makeDefault:true).Destructive&&
+            !ManagementCommand.CreateRetentionPolicy("db","rp","30d",1).Destructive,
+            "Default retention policy creation must require destructive confirmation.");
         var rollup=new RollupDefinition("db","rp","m","value","archive","dest","avg",60,RollupAggregate.Mean);
         var cq=ManagementCommand.CreateContinuousQuery("cq",rollup,60,120);
         Require(cq.Sql=="CREATE CONTINUOUS QUERY \"cq\" ON \"db\" RESAMPLE EVERY 60s FOR 120s BEGIN SELECT MEAN(\"value\") AS \"avg\" INTO \"db\".\"archive\".\"dest\" FROM \"db\".\"rp\".\"m\" GROUP BY time(60s),* fill(none) END"&&cq.RequiresUnrestricted,"CQ DDL mismatch");

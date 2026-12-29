@@ -44,6 +44,7 @@ internal static partial class ConnectionUiSmoke
             Require(((InputElement)Find(root.RootElement,"series-measurement")).Value=="m","Measurement entry did not seed explicit target.");
             Require(FindOrNull(root.RootElement,"cq-load") is null&&FindOrNull(root.RootElement,"backfill-start") is null,"Series dialog contains unrelated forms.");
             Click(root,"series-db");WaitFor(root,dispatcher,timeout.Token,"库级 Series（只读）：1 项");
+            Require(!Find(root.RootElement,"series-virtual-row-0").Classes.Contains("series-virtual-row-selectable"),"Database-wide browse exposed exact-delete selection.");
             Click(root,"series-drop-filtered");Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Database-wide drop enabled.");
             Set(root,"series-key","site");Set(root,"series-value","alpha");
             Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
@@ -57,6 +58,20 @@ internal static partial class ConnectionUiSmoke
             Click(root,"series-drop-filtered");Click(root,"manage-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
             Require(posts.Count==1&&posts.First().Contains("WHERE \"site\" = 'beta'"),"Wrong filtered POST.");
+
+            // Exact single-series deletion selected from the filtered result list.
+            Set(root,"series-key","site");Set(root,"series-value","alpha");
+            Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
+            Require(Find(root.RootElement,"series-virtual-row-0").Classes.Contains("series-virtual-row-selectable"),"Filtered Series row was not selectable.");
+            Require(Find(root.RootElement,"series-drop-key").IsDisabled,"Exact deletion enabled without a selected row.");
+            Click(root,"series-virtual-row-0");
+            Require(!Find(root.RootElement,"series-drop-key").IsDisabled,"Selecting a Series row did not enable exact deletion.");
+            Click(root,"series-drop-key");
+            Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null&&
+                root.RootElement.TextContent.Contains("WHERE \"site\" = 'alpha' AND \"zone\" = 'x'"),"Exact Series confirmation lost the full key.");
+            Click(root,"manage-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
+            Require(posts.Count==2&&posts.Last().Contains("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'alpha' AND \"zone\" = 'x'&db=a"),"Exact Series POST wrong.");
 
             Click(root,"back-to-query");Click(root,"menu-manage-cq");WaitFor(root,dispatcher,timeout.Token,"连续查询：2 项");
             AssertSingleDialogHeading(root,"连续查询（CQ）");
@@ -74,15 +89,15 @@ internal static partial class ConnectionUiSmoke
             Require(root.RootElement.TextContent.Contains("CREATE CONTINUOUS QUERY \"new_cq\" ON \"a\"")&&
                 root.RootElement.TextContent.Contains("SUM(\"quality\") AS \"total\""),"Multi-field CQ confirmation not shown.");
             Click(root,"manage-cancel");
-            Require(posts.Count==1,"Cancel wrote CQ.");
+            Require(posts.Count==2,"Cancel wrote CQ.");
             Click(root,"cq-reusable_cq");Click(root,"cq-use-backfill");
             AssertSingleDialogHeading(root,"历史数据回填");
             string Value(string id)=>((InputElement)Find(root.RootElement,id)).Value;
             Require(Value("rollup-source")=="m"&&Value("rollup-extra-field-0")=="quality"&&Value("rollup-extra-output-0")=="total"&&
-                Value("backfill-start")==""&&Value("backfill-end")==""&&posts.Count==1,"CQ reuse lost typed fields, retained old dates, or wrote data.");
+                Value("backfill-start")==""&&Value("backfill-end")==""&&posts.Count==2,"CQ reuse lost typed fields, retained old dates, or wrote data.");
             Set(root,"backfill-start","2023-11-14T22:14:00Z");Set(root,"backfill-end","2023-11-14T22:15:00Z");
             Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"当前后端不支持该操作");
-            Require(Find(root.RootElement,"backfill-execute").IsDisabled&&posts.Count==1,"Missing preview projection enabled write.");
+            Require(Find(root.RootElement,"backfill-execute").IsDisabled&&posts.Count==2,"Missing preview projection enabled write.");
             Click(root,"backfill-preview");WaitFor(root,dispatcher,timeout.Token,"只读回填预览：1 行");
             Set(root,"rollup-extra-output-0","quality_total");Click(root,"backfill-execute");
             Require(FindOrNull(root.RootElement,"manage-confirm") is null,"Changed aggregate retained preview.");
@@ -92,7 +107,7 @@ internal static partial class ConnectionUiSmoke
             Require(root.RootElement.TextContent.Contains("INTO \"a\".\"autogen\".\"second_rollup\"")&&root.RootElement.TextContent.Contains("SUM(\"quality\") AS \"total\""),"Backfill confirmation target or field wrong.");
             Set(root,"manage-confirm-name","second_rollup");Click(root,"manage-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器报告写入 1 行");
-            Require(posts.Count==2&&posts.Last().Contains("SUM(\"quality\") AS \"total\" INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill POST not pinned.");
+            Require(posts.Count==3&&posts.Last().Contains("SUM(\"quality\") AS \"total\" INTO \"a\".\"autogen\".\"second_rollup\""),"Backfill POST not pinned.");
             Click(root,"back-to-query");Click(root,"close-session");
         }
         finally
@@ -122,7 +137,8 @@ internal static partial class ConnectionUiSmoke
                 var body=Uri.UnescapeDataString(new string(chars).Replace("+"," "));
                 Require(body.EndsWith("&db=a"),"Wrong mutation database.");
                 posts.Enqueue(body);
-                response=body.StartsWith("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'beta'") ?
+                response=body.StartsWith("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'beta'")||
+                    body.StartsWith("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'alpha' AND \"zone\" = 'x'") ?
                     """{"results":[{"statement_id":0}]}""" :
                     body.StartsWith("q=SELECT MEAN(\"value\") AS \"value\", SUM(\"quality\") AS \"total\" INTO \"a\".\"autogen\".\"second_rollup\"") ?
                     """{"results":[{"series":[{"name":"result","columns":["time","written"],"values":[["t",1]]}]}]}""" :
@@ -135,10 +151,11 @@ internal static partial class ConnectionUiSmoke
                 {
                     var q when q.Contains("q=SHOW DATABASES")=>"""{"results":[{"series":[{"columns":["name"],"values":[["a"]]}]}]}""",
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
-                    var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>"""{"results":[{"series":[{"columns":["tagKey"],"values":[["site"]]}]}]}""",
-                    var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
-                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha"]]}]}]}""",
-                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'beta'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=beta"]]}]}]}""",
+                    var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>"""{"results":[{"series":[{"columns":["tagKey"],"values":[["site"],["zone"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha' AND \"zone\" = 'x'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'beta'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=beta,zone=y"]]}]}]}""",
                     var q when q.Contains("q=SHOW RETENTION POLICIES ON \"a\"")=>"""{"results":[{"series":[{"columns":["name","duration","replicaN","default"],"values":[["autogen","0s",1,true]]}]}]}""",
                     var q when q.Contains("q=SHOW CONTINUOUS QUERIES")=>"""{"results":[{"series":[{"name":"a","columns":["name","query"],"values":[["my_cq","stored query"],["reusable_cq","CREATE CONTINUOUS QUERY reusable_cq ON a BEGIN SELECT mean(value) AS value, sum(quality) AS total INTO a.autogen.rollup FROM a.autogen.m GROUP BY time(1m), * fill(none) END"]]},{"name":"b","columns":["name","query"],"values":[["other","private"]]}]}]}""",
                     var q when q.Contains("q=SELECT MEAN(\"value\") AS \"value\", SUM(\"quality\") AS \"total\" FROM \"a\".\"autogen\".\"m\"")&&!q.Contains(" INTO ")=>++previews==1?"""{"results":[{"series":[{"name":"m","tags":{"site":"x"},"columns":["time","value"],"values":[["t",3]]}]}]}""":"""{"results":[{"series":[{"name":"m","tags":{"site":"x"},"columns":["time","value","total"],"values":[["t",3,30]]}]}]}""",

@@ -69,6 +69,10 @@ internal static partial class ConnectionUiSmoke
             WaitFor(root,dispatcher,timeout.Token,"保留策略：1 项");
             Require(FindOrNull(root.RootElement,"retention-management-panel") is not null&&FindOrNull(root.RootElement,"manage-db-name") is null&&FindOrNull(root.RootElement,"manage-drop-measurement") is null,"Retention dialog has unrelated forms.");
             Click(root,"manage-rp-0");
+            Click(root,"manage-drop-rp");
+            Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null&&root.RootElement.TextContent.Contains("默认保留策略"),
+                "Dropping the default retention policy lacked a specific risk warning.");
+            Click(root,"manage-cancel");
             Set(root,"manage-duration","60d");
             Click(root,"manage-alter-rp");
             Require(root.RootElement.TextContent.Contains("ALTER RETENTION POLICY \"rp\" ON \"a\" DURATION 60d"), "SQL confirmation wrong.");
@@ -92,6 +96,9 @@ internal static partial class ConnectionUiSmoke
             Require(!Find(root.RootElement,"toolbar-create").IsDisabled,"Create database disabled when a child database is selected.");
             Click(root,"toolbar-create");
             Require(FindOrNull(root.RootElement,"create-database-panel") is not null,"Create action did not open focused form.");
+            Set(root,"manage-db-name","a");
+            Require(Find(root.RootElement,"manage-create-db").IsDisabled&&root.RootElement.TextContent.Contains("已存在"),
+                "Duplicate database creation was allowed.");
             Set(root,"manage-db-name","cancelled");
             Click(root,"manage-create-db");Click(root,"manage-cancel");
             Require(FindOrNull(root.RootElement,"create-database-panel") is not null,"Cancel did not return to focused create form.");

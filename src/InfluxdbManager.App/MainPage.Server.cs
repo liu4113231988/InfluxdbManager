@@ -177,9 +177,12 @@ internal sealed partial class MainPage
             if(generation!=_generation||!ReferenceEquals(_active.Value,p.Session))return;
             _busy.Value=false;_mutating.Value=false;_request=null;ClearServerConfirmation();
             if(p.Kind!=ServerMutation.Kill)InvalidateOtherQueryTabs(p.Session,true);
-            if(p.Kind==ServerMutation.User){_serverUsers.Value=users??[];_serverGrants.Value=grants??[];}
-            else if(p.Kind==ServerMutation.Kill){_runningQueries.Value=queries??[];_selectedRunning.Value=null;}
-            else {_serverTokens.Value=tokens??[];_selectedToken.Value=null;if(created is not null){_newToken.Value=created;_showNewToken.Value=false;}}
+            // Refresh failures keep the previously observed list; the status already
+            // reports that a manual refresh is required.
+            if(p.Kind==ServerMutation.User){if(users is not null){_serverUsers.Value=users;_serverGrants.Value=grants??[];}}
+            else if(p.Kind==ServerMutation.Kill){if(queries is not null)_runningQueries.Value=queries;_selectedRunning.Value=null;}
+            else {if(tokens is not null)_serverTokens.Value=tokens;_selectedToken.Value=null;
+                if(created is not null){_newToken.Value=created;_showNewToken.Value=false;}}
             _status.Value=status;
         });}catch(ObjectDisposedException){}catch(InvalidOperationException){}
     }

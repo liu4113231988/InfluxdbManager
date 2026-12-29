@@ -10,6 +10,18 @@ internal sealed partial class MainPage
     private static bool IsDeletion(ManagementCommand command)=>command.Sql.StartsWith("DROP ",StringComparison.Ordinal);
     private static bool IsServerDeletion(ServerPending p)=>p.Kind==ServerMutation.RevokeToken||p.User?.Operation==UserOperation.Drop;
 
+    private bool IsDefaultPolicy(string name)
+    {
+        if(_retention.Value is not{} page)return false;
+        int nameColumn=Array.IndexOf(page.Columns.ToArray(),"name");
+        int defaultColumn=Array.IndexOf(page.Columns.ToArray(),"default");
+        if(nameColumn<0||defaultColumn<0)return false;
+        for(int row=0;row<page.RowCount;row++)
+            if(page.GetValue(row,nameColumn).Kind==ResultValueKind.String&&page.GetValue(row,nameColumn).Value==name)
+                return page.GetValue(row,defaultColumn).Kind==ResultValueKind.Boolean&&
+                    bool.TryParse(page.GetValue(row,defaultColumn).Value,out bool value)&&value;
+        return false;
+    }
     private void CancelManagementDeletion(PendingManagement p)
     {
         if(_busy.Value||!ReferenceEquals(_pendingManagement.Value,p))return;
@@ -48,7 +60,9 @@ internal sealed partial class MainPage
                 c.Sql.StartsWith("DROP CONTINUOUS QUERY ",StringComparison.Ordinal)?"删除连续查询调度；已生成的数据不会随调度删除。":
                 c.Sql.StartsWith("DROP DATABASE ",StringComparison.Ordinal)?"永久删除整个数据库，包括其全部保留策略、测量及数据，无法撤销。":
                 c.Sql.StartsWith("DROP MEASUREMENT ",StringComparison.Ordinal)?"删除该测量及跨保留策略的数据，无法撤销。":
-                c.Sql.StartsWith("DROP RETENTION POLICY ",StringComparison.Ordinal)?"删除该保留策略及其保存的数据，无法撤销。":
+                c.Sql.StartsWith("DROP RETENTION POLICY ",StringComparison.Ordinal)?IsDefaultPolicy(c.Target)?
+                    "这是当前默认保留策略：删除后未指定 RP 的写入与查询可能失败，该策略下的数据也不可再用；无法撤销。":
+                    "删除该保留策略及其保存的数据，无法撤销。":
                 "删除对象及其数据（如适用），此操作不能撤销。";
             return ConfirmDeleteDialog("确认删除数据库对象","delete-object-dialog","manage-cancel","manage-confirm",
                 ["连接："+p.Session.Profile.Name+" · "+p.Session.Profile.Address,"数据库："+c.Database,"对象："+c.Target,"命令："+c.Sql],

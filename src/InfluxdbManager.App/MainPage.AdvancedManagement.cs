@@ -21,6 +21,7 @@ internal sealed partial class MainPage
     private readonly State<RollupDraft> _rollupDraft=new(new());
     private readonly State<SeriesSelection?> _seriesTarget=new((SeriesSelection?)null);
     private readonly State<InfluxHttpClient.SeriesBrowseWindow?> _filteredSeries=new((InfluxHttpClient.SeriesBrowseWindow?)null);
+    private readonly State<string?> _selectedSeriesKey=new((string?)null);
     private readonly State<string> _seriesMeasurement=new("");
     private readonly State<int> _seriesOffset=new(0);
     private readonly State<bool> _databaseSeries=new(false);
@@ -47,6 +48,7 @@ internal sealed partial class MainPage
     private void ClearAdvancedResults()
     {
         _dialogCqScroll.JumpTo(0,0);_dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null; _filteredSeries.Value=null; _seriesOffset.Value=0;_databaseSeries.Value=false;
+        _selectedSeriesKey.Value=null;
         _continuousQueries.Value=[]; _chosenCq.Value=null; _preparedBackfill.Value=null;_cqFilter.Value="";
     }
     private void ResetAdvanced()
@@ -61,7 +63,7 @@ internal sealed partial class MainPage
     private void ClearSeriesWindow()
     {
         _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;_seriesOffset.Value=0;_databaseSeries.Value=false;
-        _pendingManagement.Value=null;
+        _selectedSeriesKey.Value=null;_pendingManagement.Value=null;
     }
     private void EditSeriesMeasurement(string value)
     {
@@ -174,18 +176,38 @@ internal sealed partial class MainPage
         if(_databaseSeries.Value)LoadDatabaseSeries(offset);else LoadAdvancedSeries(offset);
     }
 
+    private SeriesKey? SelectedSeriesKey(InfluxHttpClient.SeriesBrowseWindow? page)
+    {
+        if(page is null||_seriesTarget.Value is not{} target||_selectedSeriesKey.Value is not{} key||
+            !page.Keys.Contains(key,StringComparer.Ordinal)||!SeriesKey.TryParse(key,out var parsed)||
+            parsed!.Measurement!=target.Measurement)return null;
+        return parsed;
+    }
+
     private Node BuildVirtualSeries(InfluxHttpClient.SeriesBrowseWindow page)
     {
         const int rowHeight=28;
         int start=Math.Clamp((int)Math.Floor(_dialogSeriesScroll.ReactiveOffsetY/rowHeight),0,Math.Max(0,page.Keys.Count-1));
         int visible=Math.Clamp((int)Math.Ceiling(_dialogSeriesScroll.ViewportSize.Height/rowHeight)+6,20,80);
         int end=Math.Min(page.Keys.Count,start+visible);
+        // Only an explicitly filtered measurement page can become a deletion target;
+        // database-wide browsing stays read-only.
+        bool selectable=_seriesTarget.Value is not null;
         var rows=new List<Node>();
         AddRowSpacer(rows,start);
         for(int i=start;i<end;i++)
-            rows.Add(new Div{Id="series-virtual-row-"+i,Class="series-virtual-row",Children=[
-                new Text((page.Offset+i+1).ToString(CultureInfo.InvariantCulture)+"   "+new ResultValue(ResultValueKind.String,page.Keys[i]).DisplayText(2048))
-            ]});
+        {
+            string key=page.Keys[i];
+            string label=(page.Offset+i+1).ToString(CultureInfo.InvariantCulture)+"   "+new ResultValue(ResultValueKind.String,key).DisplayText(2048);
+            if(selectable)
+            {
+                bool chosen=StringComparer.Ordinal.Equals(_selectedSeriesKey.Value,key);
+                var row=ActionButton("series-virtual-row-"+i,label,()=>_selectedSeriesKey.Value=key,true,chosen);
+                row.Class="series-virtual-row series-virtual-row-selectable";row.AriaLabel=key;
+                rows.Add(row);
+            }
+            else rows.Add(new Div{Id="series-virtual-row-"+i,Class="series-virtual-row",Children=[new Text(label)]});
+        }
         AddRowSpacer(rows,page.Keys.Count-end);
         if(page.Keys.Count==0)rows.Add(new Text("未找到匹配 Series"){Class="note"});
         return DialogScroll(new Div{Id="series-virtual-list",Class="series-virtual-list",Children=[..rows]},_dialogSeriesScroll,
@@ -284,7 +306,7 @@ internal sealed partial class MainPage
         {
             items.AddRange([
                 new Text("Series 标签筛选"){Class="section"},
-                new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。"){Class="note"},
+                new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。也可在结果中选择一行，按完整 Series 键精确删除。"){Class="note"},
                 Field("测量名称（筛选目标）","series-measurement",_seriesMeasurement.Value,EditSeriesMeasurement,enabled&&dbSelected),
                 new Div{Class="series-filter-pair",Children=[
                     Field("Tag Key 1","series-key",f.Key,v=>EditFilter(x=>x with{Key=v}),enabled&&dbSelected),
@@ -298,7 +320,10 @@ internal sealed partial class MainPage
                     ..(_filteredSeries.Value is{Offset:>0}?[ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled)]:Array.Empty<Node>()),
                     ..(CanContinueSeries(_filteredSeries.Value)&&_filteredSeries.Value is{} more?[ActionButton("series-next","加载后续记录",()=>NavigateSeries(more.Offset+more.Keys.Count),enabled)]:Array.Empty<Node>()),
                     ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
-                        enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0)
+                        enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0),
+                    ActionButton("series-drop-key","删除所选 Series",()=>{if(SelectedSeriesKey(_filteredSeries.Value) is{} exact)
+                        PrepareManagement(()=>ManagementCommand.DropFilteredSeries(new(_queryDatabase.Value,exact.Measurement,exact.Tags)));},
+                        enabled&&SelectedSeriesKey(_filteredSeries.Value) is{ Tags.Count:>0 })
                 ]}
             ]);
             if(_filteredSeries.Value is{} page)
@@ -307,6 +332,13 @@ internal sealed partial class MainPage
                 string suffix=CanContinueSeries(page)?"；达到窗口/内存上限，可加载后续记录。":
                     page.HasMore?"；已达偏移安全上限，未能确认全部记录。": "。";
                 items.Add(new Text($"已载入 {page.Keys.Count:N0} 项{position}{suffix}"){Class="note"});
+                if(_selectedSeriesKey.Value is{} selectedKey)
+                {
+                    var exact=SelectedSeriesKey(page);
+                    items.Add(new Text(exact is null?"所选 Series 含当前不支持安全删除的字符，或不属于当前测量的筛选目标；请使用标签条件删除。":
+                        exact.Tags.Count==0?"所选 Series 没有标签，无法按完整键单独删除；如需清除请使用「删除测量全部 Series」。":
+                        "已选择："+new ResultValue(ResultValueKind.String,selectedKey).DisplayText(512)){Class="note"});
+                }
                 items.Add(BuildVirtualSeries(page));
             }
             return new Div{Class="panel",Children=[..items]};

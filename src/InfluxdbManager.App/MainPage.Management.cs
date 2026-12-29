@@ -60,15 +60,23 @@ internal sealed partial class MainPage
         _status.Value = "填写新数据库名称。创建后自动刷新连接对象。";
     }
 
-    private Node BuildCreateDatabasePanel(bool enabled, WorkspaceSession session, ManagementDraft draft) =>
-        new Div { Id = "create-database-panel", Class = "panel", Children = [
+    private bool DatabaseExists(string name)=>!string.IsNullOrWhiteSpace(name)&&
+        _databases.Value.Contains(name,StringComparer.Ordinal);
+    private Node BuildCreateDatabasePanel(bool enabled, WorkspaceSession session, ManagementDraft draft)
+    {
+        bool exists=DatabaseExists(draft.Name);
+        var items=new List<Node>{
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
             new Text(_status.Value) { Class = "status" },
-            Field("数据库名称", "manage-db-name", draft.Name, v => EditManagement(x => x with { Name = v }), enabled),
-            new Div { Class = "row", Children = [
-                ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(draft.Name)), enabled && !string.IsNullOrWhiteSpace(draft.Name), true)
-            ] }
-        ] };
+            Field("数据库名称", "manage-db-name", draft.Name, v => EditManagement(x => x with { Name = v }), enabled)
+        };
+        if(exists)items.Add(new Text("该数据库已存在；无需再次创建，服务器不会产生新库。"){Class="note"});
+        items.Add(new Div { Class = "row", Children = [
+            ActionButton("manage-create-db", "创建数据库", () => PrepareManagement(() => ManagementCommand.CreateDatabase(draft.Name)),
+                enabled && !string.IsNullOrWhiteSpace(draft.Name) && !exists, true)
+        ] });
+        return new Div { Id = "create-database-panel", Class = "panel", Children = [..items] };
+    }
 
     private void EditManagement(Func<ManagementDraft, ManagementDraft> edit)
     {
@@ -109,6 +117,7 @@ internal sealed partial class MainPage
                 command.CqOperation==1 ? "连续查询创建后会周期性写入目标测量，相同时间/标签/字段可能覆盖已有值，请核对目标。" :
                 command.CqOperation==2 ? "删除 CQ 调度，不删除已生成的目标数据。" :
                 command.Selection is not null ? "将跨 RP 删除所有满足 AND 标签条件的 Series，请核对条件。" :
+                command.CreatesRetentionPolicy && command.Destructive ? "将新建保留策略并设为默认；此后未指定 RP 的写入可能进入该策略，请核对目标。" :
                 command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
         }
         catch (NotSupportedException) { _status.Value = "MiniInflux 不支持此副本数或分片组时长设置。"; }
@@ -186,10 +195,20 @@ internal sealed partial class MainPage
                 if(measurements is not null&&command.Database==_queryDatabase.Value&&ExpandBranch(pending.Session,command.Database) is not null)
                     CompleteBranch(pending.Session,command.Database,0,measurements);
                 ResetMeasurementObjects(); ResetResult(dropCache: true);
-                _measurement.Value = ""; _retention.Value = policies;
+                _measurement.Value = "";
+                // A failed metadata refresh must not erase the last known list;
+                // the status already tells the user that a manual refresh is due.
+                bool droppedCurrentDb=command.ServerScoped&&command.Destructive&&command.Database==_queryDatabase.Value;
+                if (policies is not null) _retention.Value = policies;
+                else if (droppedCurrentDb) _retention.Value = null;
                 if (command.ServerScoped)
                 {
-                    _databases.Value = databases ?? [];SynchronizeDatabaseList(pending.Session,_databases.Value,databases is not null);
+                    if (databases is not null)
+                    {
+                        _databases.Value = databases;SynchronizeDatabaseList(pending.Session,_databases.Value,true);
+                    }
+                    else if (command.Destructive && acknowledged)
+                        _databases.Value = _databases.Value.Where(name => name != command.Database).ToArray();
                     if (command.Destructive && command.Database == _queryDatabase.Value)
                         _queryDatabase.Value = "";
                     if (acknowledged && !command.Destructive && databases?.Contains(command.Database) == true)
@@ -280,10 +299,11 @@ internal sealed partial class MainPage
                 ActionButton("manage-reload-dbs","刷新数据库",()=>StartQuery(QueryAction.Databases),enabled),
                 Field("新数据库名称","manage-db-name",d.Name,v=>EditManagement(x=>x with{Name=v}),enabled&&unscoped),
                 new Div{Class="row",Children=[
-                    ActionButton("manage-create-db","创建数据库",()=>PrepareManagement(()=>ManagementCommand.CreateDatabase(d.Name)),enabled&&unscoped&&!string.IsNullOrWhiteSpace(d.Name)),
+                    ActionButton("manage-create-db","创建数据库",()=>PrepareManagement(()=>ManagementCommand.CreateDatabase(d.Name)),
+                        enabled&&unscoped&&!string.IsNullOrWhiteSpace(d.Name)&&!DatabaseExists(d.Name)),
                     ActionButton("manage-drop-db","删除当前数据库",()=>PrepareManagement(()=>ManagementCommand.DropDatabase(db)),enabled&&unscoped&&actualDb)
                 ]},
-                new Text(unscoped?"当前库由打开弹窗前选中的对象决定。":"限定库连接不能创建或删除数据库。"){Class="note"}
+                new Text(unscoped?DatabaseExists(d.Name)?"该数据库已存在；无需再次创建。":"当前库由打开弹窗前选中的对象决定。":"限定库连接不能创建或删除数据库。"){Class="note"}
             ]);
             return new Div{Id="database-management-panel",Class="panel",Children=[..nodes]};
         }
@@ -317,7 +337,8 @@ internal sealed partial class MainPage
             new CheckBoxCtl { Id = "manage-default", IsChecked = d.Default, IsEnabled = enabled && dbSelected,
                 IsCheckedChanged = v => EditManagement(x => x with { Default = v == true }), Children = [new Text("设为默认保留策略")] },
             new Div { Class = "row", Children = [
-                ActionButton("manage-create-rp", "创建策略", () => PrepareManagement(() => ManagementCommand.CreateRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && !existingPolicy),
+                ActionButton("manage-create-rp", "创建策略", () => PrepareManagement(() => ManagementCommand.CreateRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)),
+                    enabled && dbSelected && !string.IsNullOrWhiteSpace(d.Policy) && !existingPolicy),
                 ActionButton("manage-alter-rp", "修改策略", () => PrepareManagement(() => ManagementCommand.AlterRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && existingPolicy),
                 ActionButton("manage-drop-rp", "删除策略", () => PrepareManagement(() => ManagementCommand.DropRetentionPolicy(db,d.Policy)), enabled && dbSelected && existingPolicy)
             ] }

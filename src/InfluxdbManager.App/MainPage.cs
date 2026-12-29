@@ -1528,7 +1528,7 @@ internal sealed partial class MainPage : Component
         .metadata-directory-row { height:28px; min-height:28px; max-height:28px; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; }
         .metadata-directory-cell { flex:1; min-width:0; width:auto; height:28px; min-height:28px; justify-content:flex-start; text-align:left; overflow:hidden; white-space:nowrap; }
         .series-virtual-list { flex:1; min-height:0; min-width:0; overflow-x:hidden; overflow-y:auto; display:flex; flex-direction:column; border:1px solid var(--aw-border); }
-        .series-virtual-row { height:28px; min-height:28px; max-height:28px; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; padding:2px 8px; border-bottom:1px solid var(--aw-border); }
+        .series-virtual-row { height:28px; min-height:28px; max-height:28px; width:100%; flex-shrink:0; overflow:hidden; display:flex; flex-direction:row; align-items:center; justify-content:flex-start; text-align:left; padding:2px 8px; border-bottom:1px solid var(--aw-border); }
         .app-dialog-main .series-virtual-row text { white-space:nowrap; overflow:hidden; }
         .dialog-scroll-host > .account-list,.dialog-scroll-host > .database-list,.dialog-scroll-host > .connection-preview { flex:1; min-width:0; min-height:0; overflow-x:hidden; overflow-y:auto; }
         .dialog-scroll-fill > .account-list,.dialog-scroll-fill > .database-list,.dialog-scroll-fill > .connection-preview { max-height:none; }

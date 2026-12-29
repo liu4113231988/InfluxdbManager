@@ -24,19 +24,72 @@ public sealed record SeriesTagEquals
 
 public sealed class SeriesSelection
 {
+    public const int MaxTags=8;
     public string Database { get; }
     public string Measurement { get; }
     public IReadOnlyList<SeriesTagEquals> Tags { get; }
     public SeriesSelection(string database, string measurement, IEnumerable<SeriesTagEquals>? tags = null)
     {
         SeriesTagEquals.SafeAtom(database); SeriesTagEquals.SafeAtom(measurement);
-        var items=(tags ?? []).Take(9).ToArray();
-        if(items.Length>8 || items.Any(t=>t is null) || items.Select(t=>t.Key).Distinct(StringComparer.Ordinal).Count()!=items.Length)
+        var items=(tags ?? []).Take(MaxTags+1).ToArray();
+        if(items.Length>MaxTags || items.Any(t=>t is null) || items.Select(t=>t.Key).Distinct(StringComparer.Ordinal).Count()!=items.Length)
             throw new ArgumentException("Invalid tag predicates.");
         Database=database; Measurement=measurement; Tags=Array.AsReadOnly(items);
     }
     internal string FromWhere => " FROM " + InfluxHttpClient.QuoteIdentifier(Measurement) +
         (Tags.Count==0 ? "" : " WHERE " + string.Join(" AND ",Tags.Select(t=>t.Predicate)));
+}
+
+/// <summary>One exact series key as reported by SHOW SERIES, limited to literals that mean
+/// the same thing in both supported parsers. Any escaped or ambiguous form that cannot be
+/// reduced to a typed predicate is rejected instead of being widened to a broader delete.</summary>
+public sealed class SeriesKey
+{
+    public string Measurement { get; }
+    public IReadOnlyList<SeriesTagEquals> Tags { get; }
+    private SeriesKey(string measurement,IReadOnlyList<SeriesTagEquals> tags){Measurement=measurement;Tags=tags;}
+
+    public static bool TryParse(string? key,out SeriesKey? value)
+    {
+        value=null;
+        if(string.IsNullOrEmpty(key)||key.Length>4096)return false;
+        var parts=new List<string>();var part=new System.Text.StringBuilder();
+        for(int i=0;i<key.Length;i++)
+        {
+            char c=key[i];
+            if(c=='\\')
+            {
+                if(++i>=key.Length)return false;
+                char next=key[i];
+                // InfluxDB escapes commas, equal signs, spaces and backslashes in a series key.
+                if(next is not (',' or '=' or ' ' or '\\'))return false;
+                part.Append(next);
+            }
+            else if(c==','){parts.Add(part.ToString());part.Clear();}
+            else part.Append(c);
+        }
+        parts.Add(part.ToString());
+        if(parts.Count<1||parts.Count>SeriesSelection.MaxTags+1)return false;
+        string measurement=parts[0];
+        if(measurement.Length==0)return false;
+        var tags=new List<SeriesTagEquals>();
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            foreach(string text in parts.Skip(1))
+            {
+                int equals=text.IndexOf('=');
+                if(equals<=0||equals==text.Length-1)return false;
+                var tag=new SeriesTagEquals(text[..equals],text[(equals+1)..]);
+                if(!seen.Add(tag.Key))return false;
+                tags.Add(tag);
+            }
+            _=new SeriesSelection("database",measurement,tags);
+        }
+        catch(ArgumentException){return false;}
+        value=new SeriesKey(measurement,Array.AsReadOnly(tags.ToArray()));
+        return true;
+    }
 }
 
 public enum RollupAggregate { Mean, Sum, Min, Max, Count, First, Last }
