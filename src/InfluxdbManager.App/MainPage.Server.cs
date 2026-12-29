@@ -302,7 +302,7 @@ internal sealed partial class MainPage
             nodes.Add(new CheckBoxCtl{Id="server-admin",IsChecked=d.Admin,IsEnabled=enabled&&!existing,IsCheckedChanged=v=>EditServer(x=>x with{Admin=v==true}),Children=[new Text("创建为全局管理员")]});
             nodes.Add(new Div{Class="row",Children=[
                 ActionButton("server-create-user","创建用户",()=>PrepareUser(UserOperation.Create),enabled&&!existing&&!string.IsNullOrWhiteSpace(d.Name)),
-                ActionButton("server-drop-user","删除用户",()=>PrepareUser(UserOperation.Drop),enabled&&existing),
+                ActionButton("server-drop-user","删除用户",()=>PrepareUser(UserOperation.Drop),enabled&&existing,danger:true),
                 ActionButton("server-set-password","修改密码",()=>PrepareUser(UserOperation.SetPassword),enabled&&existing),
                 ActionButton("server-grant-admin","授予管理员",()=>PrepareUser(UserOperation.GrantAdministrator),enabled&&existing),
                 ActionButton("server-revoke-admin","撤销管理员",()=>PrepareUser(UserOperation.RevokeAdministrator),enabled&&existing)

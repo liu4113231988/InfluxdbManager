@@ -67,7 +67,7 @@ internal sealed partial class MainPage
         bool exists=DatabaseExists(draft.Name);
         var items=new List<Node>{
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
-            new Text(_status.Value) { Class = "status" },
+            new Text(_status.Value) { Class = "status" + (_status.Failed.Value ? " status-error" : "") },
             Field("数据库名称", "manage-db-name", draft.Name, v => EditManagement(x => x with { Name = v }), enabled)
         };
         if(exists)items.Add(new Text("该数据库已存在；无需再次创建，服务器不会产生新库。"){Class="note"});
@@ -120,8 +120,8 @@ internal sealed partial class MainPage
                 command.CreatesRetentionPolicy && command.Destructive ? "将新建保留策略并设为默认；此后未指定 RP 的写入可能进入该策略，请核对目标。" :
                 command.Destructive ? "请核对目标。此操作可能永久删除数据或缩短保留周期。" : "请核对目标和命令后确认执行。";
         }
-        catch (NotSupportedException) { _status.Value = "MiniInflux 不支持此副本数或分片组时长设置。"; }
-        catch (ArgumentException) { _status.Value = "参数无效，请核对目标名称、标签条件、聚合字段与唯一别名、时间桶、时长和副本数。RP 时长示例 30d、12h、INF。"; }
+        catch (NotSupportedException) { Fail("MiniInflux 不支持此副本数或分片组时长设置。"); }
+        catch (ArgumentException) { Fail("参数无效，请核对目标名称、标签条件、聚合字段与唯一别名、时间桶、时长和副本数。RP 时长示例 30d、12h、INF。"); }
     }
 
     private void ConfirmManagement(PendingManagement pending)
@@ -134,7 +134,7 @@ internal sealed partial class MainPage
             (pending.Session.Profile.Database is not null||command.Database!=_queryDatabase.Value||!_databases.Value.Contains(command.Database)))return;
         if (NeedsTypedConfirmation(command) && !string.Equals(_confirmManagementText.Value, command.Target, StringComparison.Ordinal)) return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        if (dispatcher is null) { Fail("UI 调度器不可用。"); return; }
         InvalidateRequest();
         _mutating.Value = true; _busy.Value = true;
         var source = new CancellationTokenSource();
@@ -147,6 +147,7 @@ internal sealed partial class MainPage
     {
         var command = pending.Command;
         string status;
+        bool failed = false;
         bool acknowledged = false;
         IReadOnlyList<string>? databases = null;
         IReadOnlyList<string>? measurements = null;
@@ -172,17 +173,17 @@ internal sealed partial class MainPage
             catch { status += " 元数据刷新失败，请手动刷新。"; }
         }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.HttpStatus && (int?)ex.StatusCode is 401 or 403)
-        { status = "认证失败或无管理权限；未获得成功确认。"; }
+        { failed = true; status = "认证失败或无管理权限；未获得成功确认。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.Unsupported)
-        { status = "服务器未提供副本/分片组时长管理能力，未发送变更命令。"; }
+        { failed = true; status = "服务器未提供副本/分片组时长管理能力，未发送变更命令。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetMissing)
-        { status = "目标库、策略、Series 或 CQ 不存在/已变化，未发送变更命令。请刷新核对。"; }
+        { failed = true; status = "目标库、策略、Series 或 CQ 不存在/已变化，未发送变更命令。请刷新核对。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetExists)
-        { status = "目标对象已存在，未发送创建命令。请刷新核对。"; }
+        { failed = true; status = "目标对象已存在，未发送创建命令。请刷新核对。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.ServerError)
-        { status = "服务器拒绝命令（可能不支持或参数无效），请刷新确认实际状态。"; }
+        { failed = true; status = "服务器拒绝命令（可能不支持或参数无效），请刷新确认实际状态。"; }
         catch
-        { status = "未获得服务器成功确认，执行结果可能未知。请刷新核对，不要直接重试。"; }
+        { failed = true; status = "未获得服务器成功确认，执行结果可能未知。请刷新核对，不要直接重试。"; }
         finally { source.Dispose(); }
         try
         {
@@ -219,7 +220,7 @@ internal sealed partial class MainPage
                 ClearAdvancedResults();
                 if(cqs is not null) _continuousQueries.Value=cqs;
                 if(pending.ReturnToQuery || (_createDatabaseMode.Value && acknowledged))ResetManagement();
-                _status.Value = status;
+                if (failed) _status.Fail(status); else _status.Value = status;
             });
         }
         catch (ObjectDisposedException) { }
@@ -268,7 +269,7 @@ internal sealed partial class MainPage
             var command = pending.Command;
             var confirmNodes = new List<Node> {
                 new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address),
-                new Div { Class = "status", Children = [new Text(_status.Value)] }
+                new Div { Class = "status" + (_status.Failed.Value ? " status-error" : ""), Children = [new Text(_status.Value)] }
             };
             // Full command and connection are shown in the confirmation, never just an ambiguous name.
             confirmNodes.Add(new Text("待确认：库 " + command.Database + " · 对象 " + command.Target) { Class = "section" });
@@ -301,7 +302,7 @@ internal sealed partial class MainPage
                 new Div{Class="row",Children=[
                     ActionButton("manage-create-db","创建数据库",()=>PrepareManagement(()=>ManagementCommand.CreateDatabase(d.Name)),
                         enabled&&unscoped&&!string.IsNullOrWhiteSpace(d.Name)&&!DatabaseExists(d.Name)),
-                    ActionButton("manage-drop-db","删除当前数据库",()=>PrepareManagement(()=>ManagementCommand.DropDatabase(db)),enabled&&unscoped&&actualDb)
+                    ActionButton("manage-drop-db","删除当前数据库",()=>PrepareManagement(()=>ManagementCommand.DropDatabase(db)),enabled&&unscoped&&actualDb,danger:true)
                 ]},
                 new Text(unscoped?DatabaseExists(d.Name)?"该数据库已存在；无需再次创建。":"当前库由打开弹窗前选中的对象决定。":"限定库连接不能创建或删除数据库。"){Class="note"}
             ]);
@@ -340,7 +341,7 @@ internal sealed partial class MainPage
                 ActionButton("manage-create-rp", "创建策略", () => PrepareManagement(() => ManagementCommand.CreateRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)),
                     enabled && dbSelected && !string.IsNullOrWhiteSpace(d.Policy) && !existingPolicy),
                 ActionButton("manage-alter-rp", "修改策略", () => PrepareManagement(() => ManagementCommand.AlterRetentionPolicy(db,d.Policy,d.Duration,Replication(),d.ShardDuration,d.Default)), enabled && dbSelected && existingPolicy),
-                ActionButton("manage-drop-rp", "删除策略", () => PrepareManagement(() => ManagementCommand.DropRetentionPolicy(db,d.Policy)), enabled && dbSelected && existingPolicy)
+                ActionButton("manage-drop-rp", "删除策略", () => PrepareManagement(() => ManagementCommand.DropRetentionPolicy(db,d.Policy)), enabled && dbSelected && existingPolicy,danger:true)
             ] }
         ]);
         return new Div{Id="retention-management-panel",Class="panel",Children=[..nodes]};

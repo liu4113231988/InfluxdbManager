@@ -43,6 +43,7 @@ internal static partial class ConnectionUiSmoke
             Require(store.Load().Items.Count == 2, "Copy did not create second connection.");
             Click(root, "up");
             Require(store.Load().Items[0].Profile.Name == "中文连接 副本", "Reorder did not persist.");
+            Require(Find(root.RootElement,"delete").Classes.Contains("danger-action"),"Destructive delete button lost its danger styling.");
             Click(root, "delete");
             Require(store.Load().Items.Count == 2&&FindOrNull(root.RootElement,"delete-connection-dialog") is not null,"Delete lacked modal confirmation.");
             Click(root,"delete-local-confirm");
@@ -199,6 +200,10 @@ internal static partial class ConnectionUiSmoke
             root.Unmount();
             root.Mount(new MainPage(store));
             root.RunUntilIdle();
+            Require(Find(root.RootElement,"status-indicator").Classes.Contains("status-ok")&&
+                Find(root.RootElement,"status-message").TextContent=="就绪","Initial status bar lacks the ready tone.");
+            Require(root.RootElement.TextContent.Contains("没有打开的查询工作台")&&root.RootElement.TextContent.Contains("支持 InfluxDB 1.x"),
+                "Empty workspace guidance missing.");
             Click(root,"back");
             Require(root.RootElement.TextContent.Contains("中文连接"), "Restart did not reload profile.");
             Click(root, "profile-" + entry.Id.ToString("N"));
@@ -217,7 +222,11 @@ internal static partial class ConnectionUiSmoke
             Click(root, "open-query");
             Require(SessionIds(root).Length == 8 && root.RootElement.TextContent.Contains("最多同时打开 8 个"),
                 "Session cap not enforced.");
+            Require(Find(root.RootElement,"status-indicator").Classes.Contains("status-error")&&
+                Find(root.RootElement,"status-message").Classes.Contains("status-error"),"Blocked action did not mark the status bar as an error.");
             Click(root, "delete");
+            Require(Find(root.RootElement,"status-indicator").Classes.Contains("status-ok")&&
+                Find(root.RootElement,"status-message").Classes.All(c=>c!="status-error"),"A later neutral status kept the stale error tone.");
             Click(root,"delete-local-confirm");
             Require(store.Load().Items.Count == 0 && SessionIds(root).Length == 0, "Deleting saved connection retained sessions.");
 

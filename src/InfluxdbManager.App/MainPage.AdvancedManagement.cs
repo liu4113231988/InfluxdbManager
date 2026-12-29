@@ -320,10 +320,10 @@ internal sealed partial class MainPage
                     ..(_filteredSeries.Value is{Offset:>0}?[ActionButton("series-prev","返回首段",()=>NavigateSeries(0),enabled)]:Array.Empty<Node>()),
                     ..(CanContinueSeries(_filteredSeries.Value)&&_filteredSeries.Value is{} more?[ActionButton("series-next","加载后续记录",()=>NavigateSeries(more.Offset+more.Keys.Count),enabled)]:Array.Empty<Node>()),
                     ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
-                        enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0),
+                        enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0,danger:true),
                     ActionButton("series-drop-key","删除所选 Series",()=>{if(SelectedSeriesKey(_filteredSeries.Value) is{} exact)
                         PrepareManagement(()=>ManagementCommand.DropFilteredSeries(new(_queryDatabase.Value,exact.Measurement,exact.Tags)));},
-                        enabled&&SelectedSeriesKey(_filteredSeries.Value) is{ Tags.Count:>0 })
+                        enabled&&SelectedSeriesKey(_filteredSeries.Value) is{ Tags.Count:>0 },danger:true)
                 ]}
             ]);
             if(_filteredSeries.Value is{} page)
@@ -361,7 +361,7 @@ internal sealed partial class MainPage
             bool reusable=StoredRollupParser.TryParse(selected,out _);
             items.Add(ActionButton("cq-use-backfill","按此 CQ 历史回填…",()=>UseCqForBackfill(selected),enabled&&cqAllowed&&reusable));
             if(!reusable)items.Add(new Text("此定义不属于受支持的聚合回填子集；可复制原定义，不自动执行原 SQL。"){Class="note"});
-            items.Add(ActionButton("cq-drop","删除所选 CQ",()=>PrepareManagement(()=>ManagementCommand.DropContinuousQuery(selected.Database,selected.Name)),enabled&&cqAllowed));
+            items.Add(ActionButton("cq-drop","删除所选 CQ",()=>PrepareManagement(()=>ManagementCommand.DropContinuousQuery(selected.Database,selected.Name)),enabled&&cqAllowed,danger:true));
         }
         int rollupStart=items.Count;
         items.AddRange([

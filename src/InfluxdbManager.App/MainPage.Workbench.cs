@@ -106,8 +106,8 @@ internal sealed partial class MainPage
         }.ToDictionary(x=>x.Key,x=>SvgDocument.Parse("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'>"+x.Value+"</svg>")));
     private static Node WorkbenchGlyph(string kind,float size=15)=>
         new AwAUI.UI.Svg(Glyphs[kind]){Width=size,Height=size,Class="workbench-glyph"};
-    private static AwAUI.Controls.Button ToolbarAction(string id,string label,string icon,Action action,bool enabled=true,bool accent=false) =>
-        new(){Id=id,IsEnabled=enabled,IsAccent=accent,Class="icon-action",OnClick=_=>action(),Children=[WorkbenchGlyph(icon),new Text(label)]};
+    private static AwAUI.Controls.Button ToolbarAction(string id,string label,string icon,Action action,bool enabled=true,bool accent=false,bool danger=false) =>
+        new(){Id=id,IsEnabled=enabled,IsAccent=accent,Class="icon-action"+(danger?" danger-action":""),OnClick=_=>action(),Children=[WorkbenchGlyph(icon),new Text(label)]};
 
     private static Node IconToolbarAction(string id,string label,string icon,Action action,bool enabled=true)
     {

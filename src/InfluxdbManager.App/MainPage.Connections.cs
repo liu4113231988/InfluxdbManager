@@ -78,7 +78,8 @@ internal sealed partial class MainPage
         if(_busy.Value||!HasSavedSelection)return;
         _connectionDialog.Value=ConnectionDialog.Edit;
         SyncEndpoint();
-        _status.Value=_credentialReadFailed?"原认证信息无法解密，请重新输入凭据后保存。":"编辑连接设置。保存时密码/Token 使用当前 Windows 用户加密。";
+        if(_credentialReadFailed)Fail("原认证信息无法解密，请重新输入凭据后保存。");
+        else _status.Value="编辑连接设置。保存时密码/Token 使用当前 Windows 用户加密。";
     }
     private void CancelConnectionEdit()
     {
@@ -107,7 +108,7 @@ internal sealed partial class MainPage
         if((profile.UseToken||!string.IsNullOrEmpty(profile.UserName))&&(entry.ProtectedCredential is null || _credentialReadFailed || (profile.Address.StartsWith("http://",StringComparison.OrdinalIgnoreCase)&&!_draft.Value.AllowHttpAuth)))
         {
             EditSelectedConnection();
-            _status.Value="请输入密码或 Token；HTTP 认证须明确允许。保存后可直接连接。";
+            Fail("请输入密码或 Token；HTTP 认证须明确允许。保存后可直接连接。");
             return;
         }
         OpenQuery();
@@ -138,13 +139,13 @@ internal sealed partial class MainPage
                 ToolbarAction("manager-new","新建","new",New,!_mutating.Value),
                 ToolbarAction("manager-edit","编辑","edit",EditSelectedConnection,idle&&selected),
                 ToolbarAction("copy","复制","copy",Copy,idle&&selected),
-                ToolbarAction("delete","删除","delete",Remove,idle&&selected&&_canSave.Value),
+                ToolbarAction("delete","删除","delete",Remove,idle&&selected&&_canSave.Value,danger:true),
                 ToolbarAction("up","上移","up",()=>Move(-1),idle&&at>0&&_canSave.Value),
                 ToolbarAction("down","下移","down",()=>Move(1),idle&&at>=0&&at+1<_items.Value.Count&&_canSave.Value)
             ]},
             DialogScroll(new Div{Id="saved-connections-table",Class="connection-table",Children=[..rows]},_connectionListScroll,"connection-list-scrollbar"),
             new Text($"{_items.Value.Count} 个已保存连接"){Class="note"},
-            new Text(_status.Value){Class="dialog-status"},
+            new Text(_status.Value){Class="dialog-status"+(_status.Failed.Value?" status-error":"")},
             new Div{Class="dialog-footer",Children=[
                 ToolbarAction("manager-import","导入","import",()=>StartArchive(true),idle&&_canSave.Value),
                 ToolbarAction("manager-export","导出","export",()=>StartArchive(false),idle&&_canSave.Value),
@@ -183,7 +184,7 @@ internal sealed partial class MainPage
                     new CheckBoxCtl{Id="token-auth",IsChecked=d.UseToken,IsEnabled=idle,IsCheckedChanged=v=>Change(x=>x with{UseToken=v==true,MiniInflux=v==true||x.MiniInflux,User="",Password="",AllowHttpAuth=false}),Children=[new Text("命名 Token (Bearer)")]}
                 ]}),
                 FormRow("安全",new CheckBoxCtl{Id="allow-http-auth",IsChecked=d.AllowHttpAuth,IsEnabled=idle&&d.Address.StartsWith("http://",StringComparison.OrdinalIgnoreCase),IsCheckedChanged=v=>Change(x=>x with{AllowHttpAuth=v==true}),Children=[new Text("明确允许 HTTP 明文认证（不推荐）")]}),
-                new Text(_status.Value){Class="dialog-status"},
+                new Text(_status.Value){Class="dialog-status"+(_status.Failed.Value?" status-error":"")},
                 _databases.Value.Count>0?DialogScroll(new Div{Class="connection-preview",Children=[new Text("数据库预览"){Class="note"},.._databases.Value.Take(200).Select(x=>(Node)new Text(x))]},_dialogPreviewScroll,"connection-preview-scrollbar",65):new Div{Style="display:none;"}
             ]},_connectionEditScroll,"connection-edit-scrollbar"),
             new Div{Class="dialog-footer",Children=[

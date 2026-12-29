@@ -17,6 +17,22 @@ internal sealed partial class MainPage : Component
             string.IsNullOrWhiteSpace(Database) ? null : Database, UseToken || string.IsNullOrEmpty(User) ? null : User, UseToken, MiniInflux);
     }
 
+    // Status text is shared by the status bar and dialog footers. Any plain
+    // assignment clears the failure tone so a later success cannot keep a red
+    // bar, while explicit failures opt in through Fail().
+    private sealed class StatusText(string initial)
+    {
+        private readonly State<string> _text = new(initial);
+        internal State<bool> Failed { get; } = new(false);
+        internal string Value
+        {
+            get => _text.Value;
+            set { _text.Value = value; if (Failed.Value) Failed.Value = false; }
+        }
+        internal void Fail(string message) { Value = message; Failed.Value = true; }
+    }
+    private void Fail(string message) => _status.Fail(message);
+
     private readonly ConnectionStore _store;
 
     private readonly Func<QueryResultSpool> _spoolFactory;
@@ -38,7 +54,7 @@ internal sealed partial class MainPage : Component
     private readonly State<bool> _canSave = new(false);
     private readonly State<bool> _busy = new(false);
     private readonly State<bool> _confirmDelete = new(false);
-    private readonly State<string> _status = new("就绪");
+    private readonly StatusText _status = new("就绪");
     private readonly State<IReadOnlyList<string>> _databases = new(Array.Empty<string>());
     private sealed record ResultCellSelection(int Batch,int Row,int Col,ResultValue Value,string Column,long Number);
     private sealed record WorkspaceSnapshot(string Database, string Measurement, string Tag, string Filter, int MeasurementOffset,
@@ -156,7 +172,7 @@ internal sealed partial class MainPage : Component
         }
         catch
         {
-            _status.Value = "连接配置读取失败。为保护原文件，本次不允许保存或删除，可测试临时连接。";
+            Fail("连接配置读取失败。为保护原文件，本次不允许保存或删除，可测试临时连接。");
         }
     }
 
@@ -246,7 +262,8 @@ internal sealed partial class MainPage : Component
         _credentialReadFailed = entry.ProtectedCredential is not null && !loaded;
         _draft.Value = new Draft(p.Name, p.Address, p.Database ?? "", p.UserName ?? "", password, loaded && entry.AllowHttpAuth, p.UseToken, p.MiniInflux);
         SyncEndpoint();_connectionDialog.Value=ConnectionDialog.List;
-        _status.Value = entry.ProtectedCredential is not null && !loaded ? "保存的凭据无法解密，请重新输入并保存。" : "已选择连接。密码/Token 保存在当前 Windows 用户的加密配置中。";
+        if (_credentialReadFailed) Fail("保存的凭据无法解密，请重新输入并保存。");
+        else _status.Value = "已选择连接。密码/Token 保存在当前 Windows 用户的加密配置中。";
     }
 
     private void Change(Func<Draft, Draft> update)
@@ -284,17 +301,17 @@ internal sealed partial class MainPage : Component
             _items.Value = snapshot.Items;
             return true;
         }
-        catch (ArgumentException) { _status.Value = "连接地址或名称无效，请检查 HTTP(S) 地址与字段。"; }
-        catch (InvalidDataException) { _status.Value = "名称重复、字段无效或连接数量超出限制。"; }
-        catch (InvalidOperationException) { _status.Value = "配置在其他进程中已改变，请重启后再修改。"; }
-        catch { _status.Value = "保存失败，原有配置未被替换。请检查磁盘或文件权限。"; }
+        catch (ArgumentException) { Fail("连接地址或名称无效，请检查 HTTP(S) 地址与字段。"); }
+        catch (InvalidDataException) { Fail("名称重复、字段无效或连接数量超出限制。"); }
+        catch (InvalidOperationException) { Fail("配置在其他进程中已改变，请重启后再修改。"); }
+        catch { Fail("保存失败，原有配置未被替换。请检查磁盘或文件权限。"); }
         return false;
     }
 
     private void Save()
     {
         if (_busy.Value || !_canSave.Value || _queryMode.Value) return;
-        if (_credentialReadFailed) { _status.Value="原认证信息无法解密，请重新输入凭据后保存。"; return; }
+        if (_credentialReadFailed) { Fail("原认证信息无法解密，请重新输入凭据后保存。"); return; }
         ClearTest();
         var id = _selected.Value ?? Guid.NewGuid();
         var profile = _draft.Value.Profile();
@@ -307,8 +324,8 @@ internal sealed partial class MainPage : Component
             var candidate = previous is not null ? previous with { Profile = profile } : new SavedConnection(id, profile);
             entry = _store.WithCredential(candidate, _draft.Value.Password, _draft.Value.AllowHttpAuth);
         }
-        catch (ArgumentException) { _status.Value = "认证或连接字段无效，请检查用户名、密码和 Token。"; return; }
-        catch { _status.Value = "凭据加密失败，未保存任何连接修改。请检查 Windows 用户环境。"; return; }
+        catch (ArgumentException) { Fail("认证或连接字段无效，请检查用户名、密码和 Token。"); return; }
+        catch { Fail("凭据加密失败，未保存任何连接修改。请检查 Windows 用户环境。"); return; }
         if (at < 0) next.Add(entry); else next[at] = entry;
         if (!Persist(next)) return;
         bool credentialsChanged = previous is not null &&
@@ -355,7 +372,7 @@ internal sealed partial class MainPage : Component
         if (_busy.Value) return;
         ClearTest();
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        if (dispatcher is null) { Fail("UI 调度器不可用。"); return; }
         var draft = _draft.Value;
         var source = new CancellationTokenSource();
         _request = source;
@@ -368,6 +385,7 @@ internal sealed partial class MainPage : Component
     private async Task TestAsync(Draft draft, CancellationTokenSource source, long generation, IDispatcher dispatcher,bool pingOnly)
     {
         string status;
+        bool failed = false;
         IReadOnlyList<string> names = Array.Empty<string>();
         try
         {
@@ -391,6 +409,7 @@ internal sealed partial class MainPage : Component
         catch (OperationCanceledException) { status = "已取消。"; }
         catch (InfluxClientException ex)
         {
+            failed = true;
             status = ex.Failure switch
             {
                 InfluxFailure.HttpStatus when (int?)ex.StatusCode is 401 or 403 =>
@@ -403,8 +422,8 @@ internal sealed partial class MainPage : Component
                 _ => "服务器响应格式不符合 InfluxDB 1.x。"
             };
         }
-        catch (ArgumentException) { status = "连接地址、用户名或认证方式无效。HTTP 认证需显式允许。"; }
-        catch { status = "连接测试失败。"; }
+        catch (ArgumentException) { failed = true; status = "连接地址、用户名或认证方式无效。HTTP 认证需显式允许。"; }
+        catch { failed = true; status = "连接测试失败。"; }
         finally { source.Dispose(); }
 
         // All completion and generation checks take place on the owning UI thread.
@@ -415,7 +434,7 @@ internal sealed partial class MainPage : Component
                 if (generation != _generation) return;
                 _request = null;
                 _busy.Value = false;
-                _status.Value = status;
+                if (failed) _status.Fail(status); else _status.Value = status;
                 _databases.Value = names;
             });
         }
@@ -448,7 +467,7 @@ internal sealed partial class MainPage : Component
     private void OpenQuery()
     {
         if (_busy.Value || _queryMode.Value) return;
-        if (_sessions.Value.Count >= 8 || _sessions.Value.Sum(s=>s.Tabs.Count)>=MaxTabsTotal) { _status.Value = "最多同时打开 8 个连接、16 个查询标签页，请先关闭一个。"; return; }
+        if (_sessions.Value.Count >= 8 || _sessions.Value.Sum(s=>s.Tabs.Count)>=MaxTabsTotal) { Fail("最多同时打开 8 个连接、16 个查询标签页，请先关闭一个。"); return; }
         var draft = _draft.Value;
         try
         {
@@ -470,8 +489,8 @@ internal sealed partial class MainPage : Component
             else if(!session.DatabasesLoaded)StartQuery(QueryAction.Databases);
             else _status.Value="已加载数据库，选择数据库以展开测量。";
         }
-        catch (ArgumentException) { _status.Value = "连接信息无效；HTTP 认证需显式允许。"; }
-        catch { _status.Value = "无法打开查询会话。"; }
+        catch (ArgumentException) { Fail("连接信息无效；HTTP 认证需显式允许。"); }
+        catch { Fail("无法打开查询会话。"); }
     }
 
     private void ActivateSession(WorkspaceSession session)
@@ -604,7 +623,7 @@ internal sealed partial class MainPage : Component
             case QueryAction.Preview: CloseMetadataView();ResetResult(dropCache: true); break;
         }
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        if (dispatcher is null) { Fail("UI 调度器不可用。"); return; }
         var source = new CancellationTokenSource();
         _request = source;
         var generation = _generation;
@@ -617,6 +636,7 @@ internal sealed partial class MainPage : Component
         CancellationTokenSource source, long generation, IDispatcher dispatcher)
     {
         string status;
+        bool failed = false;
         IReadOnlyList<string>? names = null;
         QueryResultPage? page = null;
         var elapsed=System.Diagnostics.Stopwatch.StartNew();
@@ -669,6 +689,7 @@ internal sealed partial class MainPage : Component
         catch (OperationCanceledException) { status = "查询已取消。"; }
         catch (InfluxClientException ex)
         {
+            failed = true;
             status = ex.Failure switch
             {
                 InfluxFailure.HttpStatus when (int?)ex.StatusCode is 401 or 403 => "认证失败或无查询权限。",
@@ -679,9 +700,9 @@ internal sealed partial class MainPage : Component
                 _ => "查询失败或响应格式不受支持。"
             };
         }
-        catch (ArgumentException) { status = "请检查数据库、测量或标签名称。"; }
-        catch (InvalidOperationException) { status = "指定数据库不在当前连接的作用域内。"; }
-        catch { status = "查询失败。"; }
+        catch (ArgumentException) { failed = true; status = "请检查数据库、测量或标签名称。"; }
+        catch (InvalidOperationException) { failed = true; status = "指定数据库不在当前连接的作用域内。"; }
+        catch { failed = true; status = "查询失败。"; }
         finally { source.Dispose(); }
         try
         {
@@ -690,7 +711,7 @@ internal sealed partial class MainPage : Component
                 if (generation != _generation || !ReferenceEquals(_active.Value, session)) return;
                 _request = null;
                 _busy.Value = false;
-                _status.Value = status;
+                if (failed) _status.Fail(status); else _status.Value = status;
                 switch (action)
                 {
                     case QueryAction.Databases: if (names is not null) {session.DatabasesLoaded=true;_databases.Value = names;PruneTreeBranches(session,names);SynchronizeDatabaseList(session,names);} break;
@@ -711,7 +732,7 @@ internal sealed partial class MainPage : Component
     private void SetSql(string sql)
     {
         if (_busy.Value || _managementMode.Value || sql == _sql.Value) return;
-        if(sql.Length>InfluxQlEditor.MaxDocumentChars){_status.Value="编辑文档最多 64 Ki 字符。";_editorRevision.Value++;return;}
+        if(sql.Length>InfluxQlEditor.MaxDocumentChars){Fail("编辑文档最多 64 Ki 字符。");_editorRevision.Value++;return;}
         if(!_applyingEditor&&_active.Value is{} session)session.Editor.RecordUndo(_sql.Value);
         _sql.Value = sql;
         if(_suggestionsOpen.Value)UpdateEditorSuggestions(false);
@@ -722,7 +743,7 @@ internal sealed partial class MainPage : Component
 
     private void GenerateSql()
     {
-        if (string.IsNullOrWhiteSpace(_measurement.Value)) { _status.Value = "请先选择或输入测量。"; return; }
+        if (string.IsNullOrWhiteSpace(_measurement.Value)) { Fail("请先选择或输入测量。"); return; }
         var m = _measurement.Value.Replace("\\", "\\\\").Replace("\"", "\\\"");
         SetSql("SELECT * FROM \"" + m + "\" ORDER BY time DESC LIMIT 200");
     }
@@ -753,7 +774,7 @@ internal sealed partial class MainPage : Component
         InvalidateRequest();
         ResetResult(dropCache: true);
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        if (dispatcher is null) { Fail("UI 调度器不可用。"); return; }
         var source = new CancellationTokenSource();
         _request = source;
         var generation = _generation;
@@ -770,6 +791,7 @@ internal sealed partial class MainPage : Component
         int rowCount = 0, cells = 0;
         long chars = 0;
         bool limited = false;
+        bool failed = false;
         string status;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         try
@@ -805,6 +827,7 @@ internal sealed partial class MainPage : Component
         catch (OperationCanceledException) { status = "查询已取消；保留已收到的部分结果。"; }
         catch (InfluxClientException ex)
         {
+            failed = true;
             status = "查询中断：" + (ex.Failure switch
             {
                 InfluxFailure.HttpStatus when (int?)ex.StatusCode is 401 or 403 => "认证失败或无查询权限。",
@@ -817,9 +840,9 @@ internal sealed partial class MainPage : Component
                 _ => "响应不完整或格式无效。"
             }) + $" 已保留 {chunks.Count} 批 / {rowCount} 行。";
         }
-        catch (ArgumentException) { status = "查询或数据库参数无效。"; }
-        catch (InvalidOperationException) { status = "查询连接已不可用或超出数据库作用域。"; }
-        catch { status = "查询失败；保留已收到的部分结果。"; }
+        catch (ArgumentException) { failed = true; status = "查询或数据库参数无效。"; }
+        catch (InvalidOperationException) { failed = true; status = "查询连接已不可用或超出数据库作用域。"; }
+        catch { failed = true; status = "查询失败；保留已收到的部分结果。"; }
         finally { source.Dispose(); }
 
         try
@@ -834,7 +857,7 @@ internal sealed partial class MainPage : Component
                 _streamPages.Value = finalPages;
                 _resultElapsedMs.Value=finalPages.Length>0?timer.ElapsedMilliseconds:null;
                 if (wasEmpty && finalPages.Length > 0) SelectStreamPage(0);
-                _status.Value = status;
+                if (failed) _status.Fail(status); else _status.Value = status;
             });
         }
         catch (ObjectDisposedException) { }
@@ -849,7 +872,7 @@ internal sealed partial class MainPage : Component
         if (_busy.Value || _active.Value is not { } session) return;
         var statements=PrepareEditorStatements(session,current);if(statements is null)return;
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
-        if (dispatcher is null) { _status.Value = "UI 调度器不可用。"; return; }
+        if (dispatcher is null) { Fail("UI 调度器不可用。"); return; }
         InvalidateRequest();
         var source = new CancellationTokenSource();
         _request = source;
@@ -867,6 +890,7 @@ internal sealed partial class MainPage : Component
         QueryResultSpool? spool = null;
         var elapsed=System.Diagnostics.Stopwatch.StartNew();
         string status;
+        bool failed = false;
         QueryStreamChunk? first = null;
         int firstIndex=0;
         IReadOnlyDictionary<int,QueryStreamChunk> firstWindow=new Dictionary<int,QueryStreamChunk>();
@@ -898,9 +922,9 @@ internal sealed partial class MainPage : Component
             status = $"查询完成：{spool.ResultSets.Groups.Count:N0} 个结果集 / {spool.RowCount:N0} 行 · {spool.Bytes / 1048576.0:F1} MiB";
         }
         catch (OperationCanceledException) { status = "已取消磁盘读取，保留原结果。"; }
-        catch (InvalidDataException) { status = "达到磁盘缓存容量或格式限制，保留原结果；可直接流式导出。"; }
-        catch (InfluxClientException ex) { status = ex.Failure==InfluxFailure.TargetMissing?"当前库未找到或无法核实指定保留策略，保留原结果。":"查询中断（" + ex.Failure + "），保留原结果。"; }
-        catch { status = "磁盘读取失败，保留原结果。"; }
+        catch (InvalidDataException) { failed = true; status = "达到磁盘缓存容量或格式限制，保留原结果；可直接流式导出。"; }
+        catch (InfluxClientException ex) { failed = true; status = ex.Failure==InfluxFailure.TargetMissing?"当前库未找到或无法核实指定保留策略，保留原结果。":"查询中断（" + ex.Failure + "），保留原结果。"; }
+        catch { failed = true; status = "磁盘读取失败，保留原结果。"; }
 
         QueryResultSpool? ready = complete ? spool : null;
         if (!complete) spool?.Dispose();
@@ -917,7 +941,7 @@ internal sealed partial class MainPage : Component
                     _diskIndex.Value=firstIndex;_diskChunk.Value = first;
                     _result.Value = first?.Page;_resultElapsedMs.Value=elapsed.ElapsedMilliseconds;SyncResultNavigation();
                 }
-                _status.Value = status;
+                if (failed) _status.Fail(status); else _status.Value = status;
             });
         }
         catch (ObjectDisposedException) { ready?.Dispose(); }
@@ -988,7 +1012,7 @@ internal sealed partial class MainPage : Component
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         var provider = Root?.Platform.Files;
         if (dispatcher is null || _exportPicker is null && provider?.IsSupported != true)
-        { _status.Value = "当前平台不支持本地保存位置选择。"; return; }
+        { Fail("当前平台不支持本地保存位置选择。"); return; }
         InvalidateRequest();
         var source = new CancellationTokenSource(); _request = source; var generation = _generation;
         _busy.Value = true; _fileOperation.Value = true;
@@ -1007,6 +1031,7 @@ internal sealed partial class MainPage : Component
         Func<CancellationToken,IAsyncEnumerable<QueryStreamChunk>>? metadataSource=null,string? metadataTitle=null)
     {
         string status;
+        bool failed = false;
         try
         {
             string? path;
@@ -1053,15 +1078,16 @@ internal sealed partial class MainPage : Component
             }
         }
         catch (OperationCanceledException) { status = "已取消导出，原文件未被未完成结果替换。"; }
-        catch (InvalidDataException) { status = metadataTitle is not null?"元数据导出失败：重复页、列变化或超出容量限制，原文件保留。":"导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
-        catch (InfluxClientException ex) { status = "查询导出中断（" + ex.Failure + "），原文件保留。"; }
-        catch { status = "导出失败（容量、路径、文件权限、列结构或连接异常）；未完成文件不替换原文件。"; }
+        catch (InvalidDataException) { failed = true; status = metadataTitle is not null?"元数据导出失败：重复页、列变化或超出容量限制，原文件保留。":"导出失败；列结构不一致请使用长表 CSV 或 JSON，原文件保留。"; }
+        catch (InfluxClientException ex) { failed = true; status = "查询导出中断（" + ex.Failure + "），原文件保留。"; }
+        catch { failed = true; status = "导出失败（容量、路径、文件权限、列结构或连接异常）；未完成文件不替换原文件。"; }
         try
         {
             dispatcher.Post(() =>
             {
                 if (generation != _generation || !ReferenceEquals(_active.Value, session)) return;
-                _request = null; _busy.Value = false; _fileOperation.Value = false; _status.Value = status;
+                _request = null; _busy.Value = false; _fileOperation.Value = false;
+                if (failed) _status.Fail(status); else _status.Value = status;
             });
         }
         catch (ObjectDisposedException) { }
@@ -1076,7 +1102,7 @@ internal sealed partial class MainPage : Component
         var dispatcher = Reactive.CurrentThreadDispatcher ?? Reactive.DefaultDispatcher;
         if (selected is not { } cell || clipboard?.IsSupported != true || dispatcher is null)
         {
-            _status.Value = "请选择单元格；当前平台须支持剪贴板。";
+            Fail("请选择单元格；当前平台须支持剪贴板。");
             return;
         }
         var value = cell.Value;
@@ -1087,7 +1113,7 @@ internal sealed partial class MainPage : Component
         bool success = false;
         try { success = await clipboard.SetTextAsync(raw).ConfigureAwait(false); }
         catch { }
-        try { dispatcher.Post(() => { if (generation == _generation) _status.Value = success ? "已复制原始值。" : "复制失败。"; }); }
+        try { dispatcher.Post(() => { if (generation == _generation) { if (success) _status.Value = "已复制原始值。"; else _status.Fail("复制失败。"); } }); }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
     }
@@ -1418,9 +1444,9 @@ internal sealed partial class MainPage : Component
         .workbench-toolbar { display:flex; flex-direction:row; align-items:center; gap:6px; flex-shrink:0; padding:5px 8px; border-bottom:1px solid var(--aw-border); }
         .brand { font-size:15px; font-weight:600; margin-right:12px; }
         .note { color:var(--aw-text-muted); font-size:12px; }
-        :root[data-aw-fluent] .aw-textbox:focus-within { outline:0px solid transparent; outline-width:0px; outline-style:none; outline-offset:0px; border-bottom-color:var(--aw-text-muted); }
-        :root[data-aw-fluent] .aw-textbox[data-invalid="true"]:focus-within { border-bottom-color:var(--aw-danger); }
-        :root[data-aw-fluent] .editor-input:focus { outline:0px solid transparent; outline-width:0px; outline-style:none; border-color:var(--aw-text-muted); }
+        :root[data-aw-fluent] .aw-textbox:focus-within { outline:0px solid transparent; outline-width:0px; outline-style:none; outline-offset:0px; border-color:var(--aw-accent); border-bottom-color:var(--aw-accent); background-color:var(--aw-control); }
+        :root[data-aw-fluent] .aw-textbox[data-invalid="true"]:focus-within { border-color:var(--aw-danger); border-bottom-color:var(--aw-danger); }
+        :root[data-aw-fluent] .editor-input:focus { outline:0px solid transparent; outline-width:0px; outline-style:none; border-color:var(--aw-accent); }
         .workspace { flex:1; min-height:0; min-width:0; display:flex; }
         .side { height:100%; min-height:0; min-width:0; display:flex; flex-direction:column; background-color:var(--aw-surface); border-right:1px solid var(--aw-border); }
         .side-heading { background-color:var(--aw-bg); flex-shrink:0; display:flex; align-items:center; justify-content:space-between; padding:9px 10px; border-bottom:1px solid var(--aw-border); font-size:14px; font-weight:600; }
@@ -1435,6 +1461,7 @@ internal sealed partial class MainPage : Component
         .tree-row { width:100%; min-height:27px; flex-shrink:0; justify-content:flex-start; text-align:left; border:1px solid transparent; background-color:transparent; color:var(--aw-text); border-radius:3px; overflow:hidden; font-size:13px; }
         .tree-row:hover { background-color:var(--aw-bg); border-color:var(--aw-border); }
         .tree-selected { font-weight:600; background-color:var(--aw-control-hover); color:var(--aw-accent); border-left:3px solid var(--aw-accent); }
+        .tree-row.tree-selected:hover { background-color:var(--aw-control-pressed); border-color:var(--aw-accent); border-left:3px solid var(--aw-accent); color:var(--aw-accent); }
         .tree-leaf { flex-shrink:0; min-height:23px; color:var(--aw-text-muted); font-size:12px; overflow:hidden; }
         .tree-pager { display:flex; flex-direction:row; align-items:center; gap:6px; padding-left:40px; flex-shrink:0; }
         .tree-group { color:var(--aw-text-muted); padding:8px 8px 4px; font-weight:600; font-size:12px; flex-shrink:0; }
@@ -1489,7 +1516,13 @@ internal sealed partial class MainPage : Component
         .result-detail { color:var(--aw-text-muted); font-size:12px; padding:5px 8px; flex-shrink:0; max-height:32px; overflow:hidden; }
         .database-list { min-height:60px; max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; padding:8px; border:1px solid var(--aw-border); border-radius:4px; }
         .status-bar { display:flex; flex-direction:row; min-height:26px; flex-shrink:0; align-items:center; gap:12px; padding:4px 9px; border-top:1px solid var(--aw-border); background-color:var(--aw-bg); }
-        .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; }
+        .status-message { flex:1; min-width:0; font-size:12px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+        .status-indicator { flex-shrink:0; font-size:12px; }
+        .status-ok { color:var(--aw-success); }
+        .status-busy { color:var(--aw-accent); }
+        .status-error { color:var(--aw-danger); }
+        .status.status-error { color:var(--aw-danger); border-color:var(--aw-danger); }
+        .dialog-status.status-error { color:var(--aw-danger); }
         .app-dialog-overlay { position:fixed; inset:0; pointer-events:none; background-color:#0006; }
         .app-dialog-frame { position:fixed; display:flex; flex-direction:column; align-items:stretch; gap:0; padding:0; min-width:0; min-height:0; border:1px solid var(--aw-border); border-radius:6px; background-color:var(--aw-surface); color:var(--aw-text); overflow:hidden; }
         .app-dialog-header { background-color:var(--aw-bg); display:flex; flex-direction:row; align-items:center; min-height:40px; padding:6px 14px; gap:8px; flex-shrink:0; border-bottom:1px solid var(--aw-border); }
@@ -1586,6 +1619,7 @@ internal sealed partial class MainPage : Component
         .settings-pair { display:flex; flex-direction:row; gap:12px; flex-wrap:wrap; }
         .settings-pair > .field { flex:1 1 180px; min-width:0; }
         .workspace-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background-color:var(--aw-surface); color:var(--aw-text-muted); }
+        .workspace-empty-hint { max-width:440px; font-size:12px; text-align:center; line-height:1.6; }
         .icon-action { display:flex; flex-direction:row; align-items:center; gap:5px; padding:3px 8px; font-size:12px; min-height:28px; }
         .icon-action .workbench-glyph { flex-shrink:0; }
         .tree-context-target { flex-shrink:0; width:100%; min-width:0; }
@@ -1597,6 +1631,10 @@ internal sealed partial class MainPage : Component
         .toolbar-run-icon:not(:disabled) { color:var(--aw-accent); }
         .toolbar-stop-icon:not(:disabled) { color:var(--aw-danger); }
         .toolbar-icon:hover { border-color:var(--aw-border); background-color:var(--aw-control-hover); }
+        .toolbar-icon:active:not(:disabled),.icon-action:active:not(:disabled) { background-color:var(--aw-control-pressed); border-color:var(--aw-border); }
+        .toolbar-run-icon:hover:not(:disabled) { color:var(--aw-accent-text); background-color:var(--aw-accent); border-color:var(--aw-accent); }
+        .danger-action { color:var(--aw-danger); }
+        .danger-action:hover:not(:disabled) { color:var(--aw-danger); border-color:var(--aw-danger); }
         .toolbar-tip-target { flex-shrink:0; display:flex; }
         .tree-row { gap:5px; min-height:24px; padding-top:2px; padding-bottom:2px; }
         .tree-disclosure { width:11px; flex-shrink:0; text-align:center; font-size:12px; }
@@ -1612,8 +1650,8 @@ internal sealed partial class MainPage : Component
         .workbench-toolbar .icon-action:hover,.dialog-toolbar .icon-action:hover{ border-color:var(--aw-border); background-color:var(--aw-control-hover); }
         """;
 
-    private static ButtonCtl ActionButton(string id, string label, Action action, bool enabled = true, bool accent = false) =>
-        new() { Id = id, IsEnabled = enabled, IsAccent = accent, OnClick = _ => action(), Children = [new Text(label)] };
+    private static ButtonCtl ActionButton(string id, string label, Action action, bool enabled = true, bool accent = false, bool danger = false) =>
+        new() { Id = id, IsEnabled = enabled, IsAccent = accent, Class = danger ? "danger-action" : "", OnClick = _ => action(), Children = [new Text(label)] };
 
     private static Div Field(string label, string id, string value, Action<string> changed, bool enabled, bool password = false) =>
         new() { Class = "field", Children = [
@@ -1657,7 +1695,7 @@ internal sealed partial class MainPage : Component
         Node content = _queryMode.Value ? BuildQueryPanel() :
             new Div{Class="workspace-empty",Children=[
                 WorkbenchGlyph("server",42),new Text("没有打开的查询工作台"){Class="section"},
-
+                new Text("选择已保存的连接后连接，或新建连接以浏览数据库、测量与查询。支持 InfluxDB 1.x 与 MiniInflux。"){Class="workspace-empty-hint"},
                 new Div{Class="row",Children=[ActionButton("empty-connect","管理连接",ShowConnectionManager,true,true),ActionButton("empty-new","新建连接",New)]}
             ]};
         return new Div { Class = "page", Children = [
@@ -1668,8 +1706,9 @@ internal sealed partial class MainPage : Component
                 MinSize=190, SplitterSize=6, SplitterAriaLabel="调整连接对象栏宽度",
                 Style="flex:1;min-height:0;min-width:0;", Children=[side, content] },
             new Div { Class = "status-bar", Children = [
-                new Text(_busy.Value ? "● 处理中" : "● 就绪") { Class = "note" },
-                new Text(_status.Value) { Class = "status-message" }
+                new Text(_busy.Value ? "● 处理中" : _status.Failed.Value ? "● 错误" : "● 就绪") { Id = "status-indicator",
+                    Class = "status-indicator " + (_busy.Value ? "status-busy" : _status.Failed.Value ? "status-error" : "status-ok") },
+                new Text(_status.Value) { Id = "status-message", Class = "status-message" + (_status.Failed.Value ? " status-error" : "") }
             ] },
             BuildConnectionDialog(),BuildManagementDialog(),BuildDeleteConfirmation(),BuildConfigurationDialog()
         ] };
