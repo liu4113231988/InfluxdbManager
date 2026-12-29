@@ -55,7 +55,8 @@ internal sealed partial class MainPage
         if(_pendingManagement.Value is{} p&&IsDeletion(p.Command))
         {
             var c=p.Command;
-            string scope=c.Selection is not null?"跨保留策略删除所有满足条件的 Series，而不是仅删除当前页。":
+            string scope=c.SelectedSeriesKey is not null?"执行前重新验证仅所选 Series 匹配；若多条匹配会拒绝。命令按标签条件跨 RP 删除，无法与并发写入原子隔离，请先停止该测量写入。":
+                c.Selection is not null?"跨保留策略删除所有满足条件的 Series，而不是仅删除当前页。":
                 c.Sql.StartsWith("DROP SERIES ",StringComparison.Ordinal)?"删除该测量跨保留策略的全部 Series 及其数据。":
                 c.Sql.StartsWith("DROP CONTINUOUS QUERY ",StringComparison.Ordinal)?"删除连续查询调度；已生成的数据不会随调度删除。":
                 c.Sql.StartsWith("DROP DATABASE ",StringComparison.Ordinal)?"永久删除整个数据库，包括其全部保留策略、测量及数据，无法撤销。":
@@ -65,7 +66,7 @@ internal sealed partial class MainPage
                     "删除该保留策略及其保存的数据，无法撤销。":
                 "删除对象及其数据（如适用），此操作不能撤销。";
             return ConfirmDeleteDialog("确认删除数据库对象","delete-object-dialog","manage-cancel","manage-confirm",
-                ["连接："+p.Session.Profile.Name+" · "+p.Session.Profile.Address,"数据库："+c.Database,"对象："+c.Target,"命令："+c.Sql],
+                ["连接："+p.Session.Profile.Name+" · "+p.Session.Profile.Address,"数据库："+c.Database,"对象："+(c.SelectedSeriesKey??c.Target),"命令："+c.Sql],
                 scope,()=>CancelManagementDeletion(p),()=>ConfirmManagement(p));
         }
         if(_pendingServer.Value is{} server&&IsServerDeletion(server))

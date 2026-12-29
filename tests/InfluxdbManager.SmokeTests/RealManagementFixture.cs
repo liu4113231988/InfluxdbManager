@@ -54,6 +54,8 @@ internal static class RealManagementFixture
         Require(!(await admin.ListDatabasesAsync()).Contains(db),"CREATE RP implicitly created a database.");
         await admin.ExecuteManagementAsync(ManagementCommand.CreateDatabase(db));
         Require((await admin.ListDatabasesAsync()).Contains(db), "CREATE DATABASE not persisted.");
+        try { await admin.ExecuteManagementAsync(ManagementCommand.CreateDatabase(db)); throw new Exception("Stale duplicate database accepted."); }
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetExists) {}
         try
         {
             await admin.ExecuteManagementAsync(ManagementCommand.CreateRetentionPolicy(db,"fixture_rp","30d",1,mini ? null : "1h",true));
@@ -146,6 +148,37 @@ internal static class RealManagementFixture
         await admin.ExecuteManagementAsync(ManagementCommand.DropFilteredSeries(filter));
         Require((await admin.ListSeriesPageAsync(filter)).RowCount==0 &&
                 (await admin.ListSeriesPageAsync(new(db,"exact"))).RowCount==2,"Filtered DROP SERIES affected wrong tags.");
+        // The original single-row UI generated a broad equality predicate.
+        // A superset tag set is a DIFFERENT Series, but matches that same predicate.
+        await Write("keyguard,site=a value=1i\nkeyguard,site=a,zone=x value=2i\nkeyguard,site=b value=3i");
+        var shared=new SeriesSelection(db,"keyguard",[new("site","a")]);
+        Require((await admin.ListSeriesPageAsync(shared)).RowCount==2,"Fixture must contain both subset and superset Series.");
+        try
+        {
+            await admin.ExecuteManagementAsync(ManagementCommand.DropSelectedSeries(db,"keyguard,site=a"));
+            throw new Exception("Ambiguous selected Series accepted.");
+        }
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.AmbiguousTarget){}
+        Require((await admin.ListSeriesPageAsync(new(db,"keyguard"))).RowCount==3,"Ambiguous selection deleted data.");
+        await admin.ExecuteManagementAsync(ManagementCommand.DropSelectedSeries(db,"keyguard,site=a,zone=x"));
+        var remaining=await admin.BrowseSeriesAsync(db,new(db,"keyguard"));
+        Require(remaining.Keys.Count==2&&remaining.Keys.Contains("keyguard,site=a")&&remaining.Keys.Contains("keyguard,site=b"),
+            "Guarded selected-key delete damaged another Series.");
+        try
+        {
+            await admin.ExecuteManagementAsync(ManagementCommand.DropSelectedSeries(db,"keyguard,site=a,zone=x"));
+            throw new Exception("Deleted selected key accepted.");
+        }
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetMissing){}
+        await Write("keygone,site=a,zone=x value=1i");
+        try
+        {
+            await admin.ExecuteManagementAsync(ManagementCommand.DropSelectedSeries(db,"keygone,site=a"));
+            throw new Exception("Single matching but different key accepted.");
+        }
+        catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetMissing){}
+        Require((await admin.ListSeriesPageAsync(new(db,"keygone"))).RowCount==1,"Missing selected key deleted its superset.");
+        Console.WriteLine($"PASS: {(mini?"MiniInflux":"InfluxDB")} guarded selected Series: ambiguous and missing keys refused, unrelated Series retained.");
         long bucket=DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60*60-120;
         long ns=bucket*1_000_000_000L;
         await Write($"samples,site=a value=2i,quality=10i {ns+1_000_000_000}\nsamples,site=a value=4i,quality=20i {ns+2_000_000_000}\nsamples,site=b value=8i,quality=7i {ns+3_000_000_000}\nsamples,site=a value=99i,quality=999i {ns+60_000_000_000}");

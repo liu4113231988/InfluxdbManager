@@ -76,13 +76,14 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"server-statistics-panel") is not null,"Statistics popup not focused.");
             Absent("server-diagnostics","server-running-filter","server-refresh-accounts","server-back");
             Set(root,"server-stats-module","runtime");Click(root,"server-target-stats");WaitFor(root,dispatcher,timeout.Token,"统计 runtime：1 个结果批次");
-            Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            Click(root,"back-to-query");ObjectClick(root,SessionIds(root).Single(),"Running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项（实时快照");
             Require(FindOrNull(root.RootElement,"server-running-panel") is not null,"Running query popup not focused.");
             Absent("server-diagnostics","server-stats-module","server-refresh-accounts","server-back");
             Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"目标状态已变化");
+            Require(Find(root.RootElement,"status-indicator").Classes.Contains("status-error"),"Server mutation error was shown as ready.");
             Require(mutations.Count==1,"Reused query identity killed.");
-            Click(root,"server-running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项");
+            Click(root,"server-running");WaitFor(root,dispatcher,timeout.Token,"运行查询：1 项（实时快照");
             Click(root,"server-query-42");Click(root,"server-kill");Set(root,"server-confirm-name","42");Click(root,"server-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已接受终止请求");
             Require(mutations.Count==2&&mutations.Last()=="kill-42","Wrong KILL POST.");
@@ -99,8 +100,11 @@ internal static partial class ConnectionUiSmoke
             Click(root,"server-reveal-token");Require(root.RootElement.TextContent.Contains("created-secret-token"),"Token reveal missing.");
             Click(root,"server-clear-token");Require(!root.RootElement.TextContent.Contains("created-secret-token"),"Token not cleared.");
             Click(root,"server-token-id2");Click(root,"server-revoke-token");Require(FindOrNull(root.RootElement,"delete-server-dialog") is not null&&FindOrNull(root.RootElement,"server-confirm-name") is null,"Token revoke not modal.");Click(root,"server-confirm");
-            WaitFor(root,dispatcher,timeout.Token,"服务器已确认管理命令成功");
+            WaitFor(root,dispatcher,timeout.Token,"状态刷新失败");
             Require(mutations.Count==4&&mutations.Last()=="revoke-token","Wrong token revoke.");
+            Require(FindOrNull(root.RootElement,"server-token-id1") is not null&&FindOrNull(root.RootElement,"server-token-id2") is null,
+                "Failed post-revoke refresh erased the surviving token or retained the revoked one.");
+            Require(Find(root.RootElement,"status-indicator").Classes.Contains("status-error"),"Partial refresh failure had no error tone.");
             Click(root,"back-to-query");Click(root,"close-session");
         }
         finally
@@ -386,7 +390,7 @@ internal static partial class ConnectionUiSmoke
     }
     private static async Task ServeServerAsync(TcpListener listener,ConcurrentQueue<string> mutations,CancellationToken token)
     {
-        bool userCreated=false,tokenCreated=false;int queryReads=0;bool killed=false;
+        bool userCreated=false,tokenCreated=false,failTokenRefresh=false;int queryReads=0;bool killed=false;
         while(!token.IsCancellationRequested)
         {
             using var client=await listener.AcceptTcpClientAsync(token);await using var stream=client.GetStream();
@@ -434,7 +438,7 @@ internal static partial class ConnectionUiSmoke
                 };
             }
             else if(first=="GET /server/admin/api/tokens HTTP/1.1")
-                result=tokenCreated?"""[{"id":"id1","name":"existing","prefix":"p1","permissions":"read"},{"id":"id2","name":"newtoken","prefix":"p2","permissions":"read"}]""":
+                result=failTokenRefresh?"""{"error":"fixture refresh failed"}""":tokenCreated?"""[{"id":"id1","name":"existing","prefix":"p1","permissions":"read"},{"id":"id2","name":"newtoken","prefix":"p2","permissions":"read"}]""":
                     """[{"id":"id1","name":"existing","prefix":"p1","permissions":"read"}]""";
             else if(first=="POST /server/admin/api/tokens HTTP/1.1")
             {
@@ -444,7 +448,7 @@ internal static partial class ConnectionUiSmoke
             }
             else if(first=="DELETE /server/admin/api/tokens/id2 HTTP/1.1")
             {
-                tokenCreated=false;mutations.Enqueue("revoke-token");result="""{"message":"token revoked"}""";
+                tokenCreated=false;failTokenRefresh=true;mutations.Enqueue("revoke-token");result="""{"message":"token revoked"}""";
             }
             else throw new InvalidOperationException("Unexpected server route.");
             await stream.WriteAsync(Encoding.UTF8.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(result)}\r\nConnection: close\r\n\r\n{result}"),token);

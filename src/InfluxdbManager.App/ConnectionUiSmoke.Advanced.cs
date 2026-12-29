@@ -70,6 +70,11 @@ internal static partial class ConnectionUiSmoke
             Require(FindOrNull(root.RootElement,"delete-object-dialog") is not null&&
                 root.RootElement.TextContent.Contains("WHERE \"site\" = 'alpha' AND \"zone\" = 'x'"),"Exact Series confirmation lost the full key.");
             Click(root,"manage-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"所选 Series 的标签条件还匹配其他 Series");
+            Require(posts.Count==1&&Find(root.RootElement,"status-indicator").Classes.Contains("status-error"),"Ambiguous Series produced a POST or omitted the error tone.");
+            Click(root,"series-filter");WaitFor(root,dispatcher,timeout.Token,"Series 匹配结果：1 项");
+            Require(Find(root.RootElement,"series-drop-key").IsDisabled,"Reload reselected the old Series.");
+            Click(root,"series-virtual-row-0");Click(root,"series-drop-key");Click(root,"manage-confirm");
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
             Require(posts.Count==2&&posts.Last().Contains("q=DROP SERIES FROM \"m\" WHERE \"site\" = 'alpha' AND \"zone\" = 'x'&db=a"),"Exact Series POST wrong.");
 
@@ -120,7 +125,7 @@ internal static partial class ConnectionUiSmoke
 
     private static async Task ServeAdvancedAsync(TcpListener listener,ConcurrentQueue<string> posts,CancellationToken token)
     {
-        int previews=0;
+        int previews=0,selectedChecks=0;
         while(!token.IsCancellationRequested)
         {
             using var client=await listener.AcceptTcpClientAsync(token);await using var stream=client.GetStream();
@@ -153,6 +158,7 @@ internal static partial class ConnectionUiSmoke
                     var q when q.Contains("q=SHOW MEASUREMENTS")=>"""{"results":[{"series":[{"columns":["name"],"values":[["m"]]}]}]}""",
                     var q when q.Contains("q=SHOW TAG KEYS FROM \"m\"")=>"""{"results":[{"series":[{"columns":["tagKey"],"values":[["site"],["zone"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES LIMIT 5000")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"]]}]}]}""",
+                    var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha' AND \"zone\" = 'x' LIMIT 2")&&++selectedChecks==1=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"],["m,extra=y,site=alpha,zone=x"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha' AND \"zone\" = 'x'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'alpha'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=alpha,zone=x"]]}]}]}""",
                     var q when q.Contains("q=SHOW SERIES FROM \"m\" WHERE \"site\" = 'beta'")=>"""{"results":[{"series":[{"columns":["key"],"values":[["m,site=beta,zone=y"]]}]}]}""",

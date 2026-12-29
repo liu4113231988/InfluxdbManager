@@ -137,7 +137,7 @@ internal sealed partial class MainPage
         try
         {
             var selection=BuildSelection();
-            _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;
+            _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;_selectedSeriesKey.Value=null;
             BeginAdvancedLoad(async(client,token)=>
             {
                 var page=await client.BrowseSeriesAsync(selection.Database,selection,offset,token).ConfigureAwait(false);
@@ -155,7 +155,7 @@ internal sealed partial class MainPage
     {
         if(_busy.Value)return;
         string db=_queryDatabase.Value;
-        _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;
+        _dialogSeriesScroll.JumpTo(0,0);_seriesTarget.Value=null;_filteredSeries.Value=null;_selectedSeriesKey.Value=null;
         BeginAdvancedLoad(async(client,token)=>
         {
             var page=await client.BrowseSeriesAsync(db,null,offset,token).ConfigureAwait(false);
@@ -202,7 +202,7 @@ internal sealed partial class MainPage
             if(selectable)
             {
                 bool chosen=StringComparer.Ordinal.Equals(_selectedSeriesKey.Value,key);
-                var row=ActionButton("series-virtual-row-"+i,label,()=>_selectedSeriesKey.Value=key,true,chosen);
+                var row=ActionButton("series-virtual-row-"+i,label,()=>{if(!_busy.Value&&ReferenceEquals(_filteredSeries.Value,page))_selectedSeriesKey.Value=key;},!_busy.Value,chosen);
                 row.Class="series-virtual-row series-virtual-row-selectable";row.AriaLabel=key;
                 rows.Add(row);
             }
@@ -264,12 +264,14 @@ internal sealed partial class MainPage
         Action publish;
         try{publish=await load(session.Client,source.Token).ConfigureAwait(false);}
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.HttpStatus&&(int?)ex.StatusCode is 401 or 403)
-        {publish=()=>_status.Value="认证失败或没有读取权限；未发送写入。";}
+        {publish=()=>Fail("认证失败或没有读取权限；未发送写入。");}
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.Unsupported)
-        {publish=()=>_status.Value="当前后端不支持该操作，或预览未返回全部聚合字段；未发送写入。";}
+        {publish=()=>Fail("当前后端不支持该操作，或预览未返回全部聚合字段；未发送写入。");}
+        catch(OperationCanceledException) when(source.IsCancellationRequested)
+        {publish=()=>_status.Value="已取消读取；没有执行写入。";}
         catch(Exception ex) when(ex is InfluxClientException or ArgumentException or InvalidOperationException or OperationCanceledException)
-        {publish=()=>_status.Value="读取失败、权限不足或服务器不支持；没有执行写入。";}
-        catch{publish=()=>_status.Value="读取失败；没有执行写入。";}
+        {publish=()=>Fail("读取失败、权限不足或服务器不支持；没有执行写入。");}
+        catch{publish=()=>Fail("读取失败；没有执行写入。");}
         finally{source.Dispose();}
         try{dispatcher.Post(()=>
         {
@@ -297,7 +299,7 @@ internal sealed partial class MainPage
         var f=_filterDraft.Value;var d=_rollupDraft.Value;
         var items=new List<Node>{
             new Text("当前库："+_queryDatabase.Value+(_advancedFocus.Value==AdvancedFocus.Series?"":" · 当前测量："+_measurement.Value)){Class="note"},
-            new Div{Class="status",Children=[new Text(_status.Value)]}
+            new Div{Class="status"+(_status.Failed.Value?" status-error":""),Children=[new Text(_status.Value)]}
         };
         if(_advancedFocus.Value!=AdvancedFocus.Series)
             items.Add(new Div{Class="row",Children=[ActionButton("advanced-measurements","刷新测量",()=>LoadMeasurementPage(0),enabled&&dbSelected)]});
@@ -306,7 +308,7 @@ internal sealed partial class MainPage
         {
             items.AddRange([
                 new Text("Series 标签筛选"){Class="section"},
-                new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。也可在结果中选择一行，按完整 Series 键精确删除。"){Class="note"},
+                new Text("测量名称可直接输入；最多两个 AND 标签条件。不填标签仅浏览测量。删除匹配 Series 会跨 RP，必须有标签条件。也可选择一行按标签条件删除；若匹配多条 Series 则拒绝。"){Class="note"},
                 Field("测量名称（筛选目标）","series-measurement",_seriesMeasurement.Value,EditSeriesMeasurement,enabled&&dbSelected),
                 new Div{Class="series-filter-pair",Children=[
                     Field("Tag Key 1","series-key",f.Key,v=>EditFilter(x=>x with{Key=v}),enabled&&dbSelected),
@@ -321,8 +323,8 @@ internal sealed partial class MainPage
                     ..(CanContinueSeries(_filteredSeries.Value)&&_filteredSeries.Value is{} more?[ActionButton("series-next","加载后续记录",()=>NavigateSeries(more.Offset+more.Keys.Count),enabled)]:Array.Empty<Node>()),
                     ActionButton("series-drop-filtered","删除所有匹配 Series",()=>{if(_seriesTarget.Value is{} s)PrepareManagement(()=>ManagementCommand.DropFilteredSeries(s));},
                         enabled&&_seriesTarget.Value?.Tags.Count>0&&_filteredSeries.Value?.Keys.Count>0,danger:true),
-                    ActionButton("series-drop-key","删除所选 Series",()=>{if(SelectedSeriesKey(_filteredSeries.Value) is{} exact)
-                        PrepareManagement(()=>ManagementCommand.DropFilteredSeries(new(_queryDatabase.Value,exact.Measurement,exact.Tags)));},
+                    ActionButton("series-drop-key","删除所选 Series",()=>{if(SelectedSeriesKey(_filteredSeries.Value) is{Tags.Count:>0}&&_selectedSeriesKey.Value is{} key)
+                        PrepareManagement(()=>ManagementCommand.DropSelectedSeries(_queryDatabase.Value,key));},
                         enabled&&SelectedSeriesKey(_filteredSeries.Value) is{ Tags.Count:>0 },danger:true)
                 ]}
             ]);

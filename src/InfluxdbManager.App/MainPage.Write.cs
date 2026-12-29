@@ -52,10 +52,10 @@ internal sealed partial class MainPage
             else if(mode==1)text=d.Lines;
         }
         catch(Exception ex) when(ex is ArgumentException or FormatException or OverflowException)
-        {_status.Value="写入参数无效，请核对库、RP、测量、字段类型、Tag 和时间戳。";return;}
+        {Fail("写入参数无效，请核对库、RP、测量、字段类型、Tag 和时间戳。");return;}
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;if(dispatcher is null)return;
         var provider=Root?.Platform.Files;
-        if(mode==2&&_localPicker is null&&provider?.IsSupported!=true){_status.Value="本地文件选择器不可用。";return;}
+        if(mode==2&&_localPicker is null&&provider?.IsSupported!=true){Fail("本地文件选择器不可用。");return;}
         InvalidateRequest();var source=new CancellationTokenSource();_request=source;_busy.Value=true;
         _status.Value="正在验证 Line Protocol 并生成只读预览；没有发送写入。";
         _=PrepareWriteAsync(session,database,d.Policy,d.Precision,mode,text,provider,source,_generation,dispatcher);
@@ -64,7 +64,7 @@ internal sealed partial class MainPage
     private async Task PrepareWriteAsync(WorkspaceSession session,string db,string rp,WritePrecision precision,int mode,string? text,StorageProvider? provider,
         CancellationTokenSource source,long generation,IDispatcher dispatcher)
     {
-        PreparedLineProtocol? prepared=null;string status;
+        PreparedLineProtocol? prepared=null;string status;bool failed=false;
         try
         {
             if(mode==2)
@@ -79,14 +79,14 @@ internal sealed partial class MainPage
             status=prepared is null?"已取消文件选择。":$"预览验证通过：{prepared.Points:N0} 个点 / {prepared.Bytes:N0} 字节。尚未写入。";
         }
         catch(OperationCanceledException){status="已取消预览；未写入数据。";}
-        catch(InvalidDataException ex){status="预览失败："+ex.Message+"；未写入。";}
-        catch{status="文件、编码或参数错误；未写入数据。";}
+        catch(InvalidDataException ex){failed=true;status="预览失败："+ex.Message+"；未写入。";}
+        catch{failed=true;status="文件、编码或参数错误；未写入数据。";}
         finally{source.Dispose();}
         try{dispatcher.Post(()=>
         {
             if(generation!=_generation||!ReferenceEquals(_active.Value,session)||!_writeMode.Value)
             {prepared?.Dispose();return;}
-            _request=null;_busy.Value=false;_status.Value=status;
+            _request=null;_busy.Value=false;if(failed)Fail(status);else _status.Value=status;
             if(prepared is not null)_writePlan.Value=new(session,db,rp,prepared);
         });}catch(ObjectDisposedException){prepared?.Dispose();}catch(InvalidOperationException){prepared?.Dispose();}
     }
@@ -104,7 +104,7 @@ internal sealed partial class MainPage
     }
     private async Task WriteAsync(WritePlan plan,int batch,int timeout,CancellationTokenSource source,long generation,IDispatcher dispatcher)
     {
-        string status;var clock=System.Diagnostics.Stopwatch.StartNew();
+        string status;bool failed=false;var clock=System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var result=await plan.Session.Client.WriteLineProtocolAsync(plan.Database,plan.Policy,plan.Prepared,batch,timeout,
@@ -114,17 +114,17 @@ internal sealed partial class MainPage
                     try{dispatcher.Post(()=>{if(generation==_generation)_status.Value=$"已确认 {r.AcceptedPoints:N0} 点 / {r.AcceptedBatches} 批。";});}
                     catch(InvalidOperationException){}
                 },token:source.Token).ConfigureAwait(false);
-            status=result.Complete?$"写入完成：服务器确认 {result.AcceptedPoints:N0} 点 / {result.AcceptedBatches} 批。":
+            failed=!result.Complete;status=result.Complete?$"写入完成：服务器确认 {result.AcceptedPoints:N0} 点 / {result.AcceptedBatches} 批。":
                 $"写入停止：已确认 {result.AcceptedPoints:N0} 点；当前批次最多 {result.UncertainPoints:N0} 点结果未知或部分成功；其余未提交。{result.Failure} 请核对后手动处理，不自动重试。";
         }
-        catch{status="写入异常，实际结果可能未知。请查询目标核对，不自动重试。";}
+        catch{failed=true;status="写入异常，实际结果可能未知。请查询目标核对，不自动重试。";}
         finally{source.Dispose();}
         try{dispatcher.Post(()=>
         {
             if(generation!=_generation||!ReferenceEquals(_active.Value,plan.Session)){plan.Prepared.Dispose();return;}
             _request=null;_busy.Value=false;_writing.Value=false;_mutating.Value=false;DisposeWritePlan();
             InvalidateOtherQueryTabs(plan.Session,false);
-            ResetResult(dropCache:true);_measurements.Value=[];plan.Session.MeasurementsLoaded=false;ResetMeasurementObjects();_status.Value=status;
+            ResetResult(dropCache:true);_measurements.Value=[];plan.Session.MeasurementsLoaded=false;ResetMeasurementObjects();if(failed)Fail(status);else _status.Value=status;
         });}catch(ObjectDisposedException){plan.Prepared.Dispose();}catch(InvalidOperationException){plan.Prepared.Dispose();}
     }
 
@@ -133,7 +133,7 @@ internal sealed partial class MainPage
         bool enabled=!_busy.Value;var d=_writeDraft.Value;
         var items=new List<Node>{
             new Text("连接："+_active.Value?.Profile.Name+" · 目标库："+_queryDatabase.Value){Class="note"},
-            new Div{Class="status",Children=[new Text(_status.Value)]},
+            new Div{Class="status"+(_status.Failed.Value?" status-error":""),Children=[new Text(_status.Value)]},
             new Div{Class="row",Children=[
                 ActionButton("write-stop","停止后续写入",()=>{if(_writing.Value)try{_request?.Cancel();}catch(ObjectDisposedException){}},_writing.Value)
             ]},

@@ -74,7 +74,7 @@ internal sealed partial class MainPage
                 Database=serverScoped?session.Profile.Database??"":old.Database,
                 Databases=serverScoped?(session.Profile.Database is{} db?[db]:[]):old.Databases,
                 Measurement="",Tag="",Filter="",MeasurementOffset=0,Measurements=[],Retention=null,Fields=null,Tags=null,Values=null,Series=null,
-                Result=null,RowOffset=0,ColumnOffset=0,Cell=null,Status="对象或数据已变更，查询文本保留，请刷新并重新执行。",
+                Result=null,RowOffset=0,ColumnOffset=0,Cell=null,Status="对象或数据已变更，查询文本保留，请刷新并重新执行。",StatusFailed=false,
                 StreamPages=[],StreamIndex=0,DiskChunk=null,DiskIndex=0,ElapsedMs=null,FieldOffset=0,TagOffset=0,ValueOffset=0,SeriesOffset=0
             };
         }

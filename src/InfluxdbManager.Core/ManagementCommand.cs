@@ -5,9 +5,9 @@ namespace InfluxdbManager.Core;
 /// <summary>Only factory-generated, single, explicitly targeted InfluxQL mutations.</summary>
 public sealed class ManagementCommand
 {
-    private ManagementCommand(string database, string target, string sql, bool serverScoped, bool destructive, bool extended = false, bool createsRetention = false, SeriesSelection? selection = null, RollupDefinition? rollup = null, int cqOperation = 0, bool backfill = false)
+    private ManagementCommand(string database, string target, string sql, bool serverScoped, bool destructive, bool extended = false, bool createsRetention = false, SeriesSelection? selection = null, RollupDefinition? rollup = null, int cqOperation = 0, bool backfill = false, string? selectedSeriesKey = null)
     {
-        Database = database; Target = target; Sql = sql; ServerScoped = serverScoped; Destructive = destructive; RequiresExtendedRetentionOptions = extended; CreatesRetentionPolicy = createsRetention; Selection=selection; Rollup=rollup; CqOperation=cqOperation; IsBackfill=backfill;
+        Database = database; Target = target; Sql = sql; ServerScoped = serverScoped; Destructive = destructive; RequiresExtendedRetentionOptions = extended; CreatesRetentionPolicy = createsRetention; Selection=selection; Rollup=rollup; CqOperation=cqOperation; IsBackfill=backfill; SelectedSeriesKey=selectedSeriesKey;
     }
     public string Database { get; }
     public string Target { get; }
@@ -17,6 +17,7 @@ public sealed class ManagementCommand
     public bool RequiresExtendedRetentionOptions { get; }
     public bool CreatesRetentionPolicy { get; }
     public SeriesSelection? Selection { get; }
+    public string? SelectedSeriesKey { get; }
     public RollupDefinition? Rollup { get; }
     public int CqOperation { get; } // 0 = none, 1 = create, 2 = drop
     public bool IsBackfill { get; }
@@ -27,6 +28,17 @@ public sealed class ManagementCommand
         ArgumentNullException.ThrowIfNull(target);
         if(target.Tags.Count==0) throw new ArgumentException("At least one literal tag condition is required.");
         return new(target.Database,target.Measurement,"DROP SERIES"+target.FromWhere,false,true,selection:target);
+    }
+
+    // DROP SERIES predicates are set inclusion, not a full key equality test.
+    // Preserve the observed key for an additional server-side read-only preflight.
+    public static ManagementCommand DropSelectedSeries(string database,string key)
+    {
+        if(!SeriesKey.TryParse(key,out var parsed)||parsed!.Tags.Count==0)
+            throw new ArgumentException("Unsupported or untagged Series key.");
+        var selection=new SeriesSelection(database,parsed.Measurement,parsed.Tags);
+        return new(database,parsed.Measurement,"DROP SERIES"+selection.FromWhere,false,true,
+            selection:selection,selectedSeriesKey:key);
     }
 
     public static ManagementCommand CreateContinuousQuery(string name,RollupDefinition rollup,int everySeconds=0,int forSeconds=0)

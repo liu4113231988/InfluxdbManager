@@ -170,12 +170,14 @@ internal sealed partial class MainPage
                     if(command.CqOperation!=0) cqs=await pending.Session.Client.ListContinuousQueriesAsync(command.Database,source.Token).ConfigureAwait(false);
                 }
             }
-            catch { status += " 元数据刷新失败，请手动刷新。"; }
+            catch { failed=true; status += " 元数据刷新失败，请手动刷新。"; }
         }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.HttpStatus && (int?)ex.StatusCode is 401 or 403)
         { failed = true; status = "认证失败或无管理权限；未获得成功确认。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.Unsupported)
         { failed = true; status = "服务器未提供副本/分片组时长管理能力，未发送变更命令。"; }
+        catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.AmbiguousTarget)
+        { failed = true; status = "所选 Series 的标签条件还匹配其他 Series，已拒绝删除，未发送变更命令。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetMissing)
         { failed = true; status = "目标库、策略、Series 或 CQ 不存在/已变化，未发送变更命令。请刷新核对。"; }
         catch (InfluxClientException ex) when (ex.Failure == InfluxFailure.TargetExists)
@@ -208,8 +210,14 @@ internal sealed partial class MainPage
                     {
                         _databases.Value = databases;SynchronizeDatabaseList(pending.Session,_databases.Value,true);
                     }
-                    else if (command.Destructive && acknowledged)
-                        _databases.Value = _databases.Value.Where(name => name != command.Database).ToArray();
+                    else
+                    {
+                        if (command.Destructive && acknowledged)
+                            _databases.Value = _databases.Value.Where(name => name != command.Database).ToArray();
+                        // Keep all tabs' last known database catalog in sync, but
+                        // mark it unverified so switching tabs triggers a refresh.
+                        SynchronizeDatabaseList(pending.Session,_databases.Value,false);
+                    }
                     if (command.Destructive && command.Database == _queryDatabase.Value)
                         _queryDatabase.Value = "";
                     if (acknowledged && !command.Destructive && databases?.Contains(command.Database) == true)
@@ -292,7 +300,7 @@ internal sealed partial class MainPage
         var nodes = new List<Node> {
             new Text("连接：" + session.Profile.Name + " · " + session.Profile.Address) { Class = "note" },
             new Text("当前库：" + (dbSelected ? db : "未选择")) { Class = "note" },
-            new Text(_status.Value) { Class = "status" }
+            new Text(_status.Value) { Class = "status"+(_status.Failed.Value?" status-error":"") }
         };
         if(!_retentionOnly.Value)
         {

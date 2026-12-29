@@ -23,8 +23,9 @@ internal static class AdvancedManagementSmoke
         Require(SeriesKey.TryParse("测点,site=a,zone=01",out var exact)&&exact!.Measurement=="测点"&&exact.Tags.Count==2&&
             exact.Tags[0].Key=="site"&&exact.Tags[0].Value=="a"&&exact.Tags[1].Key=="zone"&&exact.Tags[1].Value=="01",
             "Exact series key was not parsed.");
-        Require(ManagementCommand.DropFilteredSeries(new("db",exact!.Measurement,exact.Tags)).Sql==drop.Sql,
-            "Exact series key did not reuse the typed filtered drop.");
+        var selected=ManagementCommand.DropSelectedSeries("db","测点,site=a,zone=01");
+        Require(selected.Sql==drop.Sql&&selected.SelectedSeriesKey=="测点,site=a,zone=01"&&drop.SelectedSeriesKey is null,
+            "Selected key must be bound to a distinct guarded command.");
         Require(SeriesKey.TryParse("m",out var untagged)&&untagged!.Measurement=="m"&&untagged.Tags.Count==0,
             "Untagged series key was rejected as malformed.");
         Require(!SeriesKey.TryParse("nosite=1",out _),"Tag-only text parsed as a series key.");

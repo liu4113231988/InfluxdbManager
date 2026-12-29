@@ -79,7 +79,7 @@ internal sealed partial class MainPage
     private void LoadServerAccounts()
     {
         if(_busy.Value||_active.Value is not{} s||s.Profile.Database is not null)return;
-        _serverUsers.Value=[];_serverTokens.Value=[];_serverGrants.Value=[];_selectedToken.Value=null;
+        _serverGrants.Value=[];_selectedToken.Value=null;
         bool mini=s.Profile.MiniInflux;
         BeginAdvancedLoad(async(client,token)=>
         {
@@ -138,7 +138,7 @@ internal sealed partial class MainPage
     }
     private async Task ExecuteServerAsync(ServerPending p,string? password,CancellationTokenSource source,long generation,IDispatcher dispatcher)
     {
-        string status;CreatedMiniToken? created=null;IReadOnlyList<InfluxUser>? users=null;IReadOnlyList<MiniTokenInfo>? tokens=null;
+        string status;bool failed=false;bool acknowledged=false;CreatedMiniToken? created=null;IReadOnlyList<InfluxUser>? users=null;IReadOnlyList<MiniTokenInfo>? tokens=null;
         IReadOnlyList<InfluxGrant>? grants=null;IReadOnlyList<RunningQueryInfo>? queries=null;
         try
         {
@@ -150,7 +150,7 @@ internal sealed partial class MainPage
                 case ServerMutation.RevokeToken:await client.RevokeMiniTokenAsync(p.Token!,source.Token).ConfigureAwait(false);break;
                 case ServerMutation.Kill:await client.KillRunningQueryAsync(p.Query!,source.Token).ConfigureAwait(false);break;
             }
-            status=p.Kind==ServerMutation.Kill?"服务器已接受终止请求；刷新列表核对是否已结束。":"服务器已确认管理命令成功。";
+            acknowledged=true;status=p.Kind==ServerMutation.Kill?"服务器已接受终止请求；刷新列表核对是否已结束。":"服务器已确认管理命令成功。";
             try
             {
                 if(p.Kind==ServerMutation.User)
@@ -161,16 +161,16 @@ internal sealed partial class MainPage
                 else if(p.Kind==ServerMutation.Kill)queries=await client.ListRunningQueriesAsync(source.Token).ConfigureAwait(false);
                 else tokens=await client.ListMiniTokensAsync(source.Token).ConfigureAwait(false);
             }
-            catch{status+=" 状态刷新失败，请重新连接或手动刷新。";}
+            catch{failed=true;status+=" 状态刷新失败，请重新连接或手动刷新。";}
         }
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.TargetMissing||ex.Failure==InfluxFailure.TargetExists)
-        {status="目标状态已变化或存在同名对象，未执行命令；请刷新。";}
+        {failed=true;status="目标状态已变化或存在同名对象，未执行命令；请刷新。";}
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.Unsupported)
-        {status="当前后端不支持该操作，或受当前/最后管理员及当前 Token 保护。";}
+        {failed=true;status="当前后端不支持该操作，或受当前/最后管理员及当前 Token 保护。";}
         catch(InfluxClientException ex) when(ex.Failure==InfluxFailure.HttpStatus&&(int?)ex.StatusCode is 401 or 403)
-        {status="认证失败或没有操作权限。";}
-        catch(ArgumentException){status="参数无效，未执行命令。";}
-        catch{status="未得到成功确认，实际结果可能未知。请刷新核对，不要直接重试。";}
+        {failed=true;status="认证失败或没有操作权限。";}
+        catch(ArgumentException){failed=true;status="参数无效，未执行命令。";}
+        catch{failed=true;status="未得到成功确认，实际结果可能未知。请刷新核对，不要直接重试。";}
         finally{source.Dispose();}
         try{dispatcher.Post(()=>
         {
@@ -179,11 +179,24 @@ internal sealed partial class MainPage
             if(p.Kind!=ServerMutation.Kill)InvalidateOtherQueryTabs(p.Session,true);
             // Refresh failures keep the previously observed list; the status already
             // reports that a manual refresh is required.
-            if(p.Kind==ServerMutation.User){if(users is not null){_serverUsers.Value=users;_serverGrants.Value=grants??[];}}
+            if(p.Kind==ServerMutation.User)
+            {
+                if(users is not null)_serverUsers.Value=users;
+                else if(acknowledged&&p.User?.Operation==UserOperation.Drop)
+                    _serverUsers.Value=_serverUsers.Value.Where(u=>u.Name!=p.Target).ToArray();
+                // An acknowledged change to grants must never display the old
+                // grants as current when the follow-up request fails.
+                if(grants is not null)_serverGrants.Value=grants;
+                else if(acknowledged||users is not null)_serverGrants.Value=[];
+            }
             else if(p.Kind==ServerMutation.Kill){if(queries is not null)_runningQueries.Value=queries;_selectedRunning.Value=null;}
-            else {if(tokens is not null)_serverTokens.Value=tokens;_selectedToken.Value=null;
+            else {
+                if(tokens is not null)_serverTokens.Value=tokens;
+                else if(acknowledged&&p.Kind==ServerMutation.RevokeToken&&p.Token is{} revoked)
+                    _serverTokens.Value=_serverTokens.Value.Where(t=>t.Id!=revoked.Id).ToArray();
+                _selectedToken.Value=null;
                 if(created is not null){_newToken.Value=created;_showNewToken.Value=false;}}
-            _status.Value=status;
+            if(failed)Fail(status);else _status.Value=status;
         });}catch(ObjectDisposedException){}catch(InvalidOperationException){}
     }
     private void LoadReport(ServerReportKind report)
@@ -209,7 +222,7 @@ internal sealed partial class MainPage
     }
     private void LoadRunning()
     {
-        if(_busy.Value)return;_runningQueries.Value=[];_selectedRunning.Value=null;
+        if(_busy.Value)return;_selectedRunning.Value=null;
         BeginAdvancedLoad(async(client,token)=>
         {
             var list=await client.ListRunningQueriesAsync(token).ConfigureAwait(false);
@@ -252,7 +265,7 @@ internal sealed partial class MainPage
         }
         var nodes=new List<Node>{
             new Text("连接："+s.Profile.Name+" · "+s.Profile.Address){Class="note"},
-            new Div{Class="status",Children=[new Text(_status.Value)]}
+            new Div{Class="status"+(_status.Failed.Value?" status-error":""),Children=[new Text(_status.Value)]}
         };
         if(!eligible){nodes.Add(new Text("限定库连接不可执行服务器级管理。"){Class="note"});return new Div{Class="panel",Children=[..nodes]};}
         if(_serverFocus.Value==ServerFocus.Running)
@@ -276,7 +289,7 @@ internal sealed partial class MainPage
             nodes.Add(DialogScroll(new Div{Class="account-list",Children=matches.Length==0?[new Text(_busy.Value?"正在读取…":"无匹配 Token"){Class="note"}]:
                 [..matches.Take(200).Select(t=>(Node)ActionButton("server-token-"+t.Id,t.Name+" · "+t.Permissions+" · "+t.Prefix+(t.CreatedAt is{} stamp?" · "+stamp:""),()=>_selectedToken.Value=t,enabled,_selectedToken.Value==t))]},_dialogAccountScroll,"account-list-scrollbar",Math.Clamp(matches.Length*33+10,44,220)));
             if(_selectedToken.Value is{} selected)
-                nodes.Add(ActionButton("server-revoke-token","撤销所选 Token",()=>PrepareServer(new(s,ServerMutation.RevokeToken,selected.Name,$"撤销 Token {selected.Name}（ID {selected.Id}）",Token:selected)),enabled));
+                nodes.Add(ActionButton("server-revoke-token","撤销所选 Token",()=>PrepareServer(new(s,ServerMutation.RevokeToken,selected.Name,$"撤销 Token {selected.Name}（ID {selected.Id}）",Token:selected)),enabled,danger:true));
             nodes.Add(Field("新 Token 名称","server-name",d.Name,v=>EditServer(x=>x with{Name=v}),enabled));
             nodes.Add(new Div{Class="row",Children=[..Enum.GetValues<MiniTokenPermission>().Select(value=>(Node)ActionButton("server-token-permission-"+value,value.ToString().ToLowerInvariant(),()=>EditServer(x=>x with{TokenPermission=value}),enabled,d.TokenPermission==value))]});
             nodes.Add(ActionButton("server-create-token","创建命名 Token",PrepareTokenCreate,enabled&&_newToken.Value is null&&!string.IsNullOrWhiteSpace(d.Name)));

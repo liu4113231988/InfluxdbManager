@@ -111,8 +111,17 @@ internal static partial class ConnectionUiSmoke
             WaitFor(root,dispatcher,timeout.Token,"服务器已确认命令成功");
             Set(root,"tree-filter","c");
             Require(FindOrNull(root.RootElement,"db-c") is not null, "Created database was not refreshed.");
-            server.GetAwaiter().GetResult();
             Require(FindOrNull(root.RootElement,"sql-editor") is not null,"Successful creation did not return to query workspace.");
+            // Successful delete followed by a failed catalog request must not
+            // wipe out the remaining databases or retain the deleted target.
+            ObjectClick(root,"db-c","DropDatabase");Click(root,"manage-confirm");
+            WaitFor(root,dispatcher,timeout.Token,"元数据刷新失败");
+            Require(FindOrNull(root.RootElement,"db-c") is null,"Acknowledged deleted DB remains in tree.");
+            Set(root,"tree-filter","a");
+            Require(FindOrNull(root.RootElement,"db-a") is not null,"Failed refresh erased an unrelated database.");
+            Set(root,"tree-filter","b");
+            Require(FindOrNull(root.RootElement,"db-b") is not null,"Failed refresh erased another database.");
+            server.GetAwaiter().GetResult();
             Click(root,"close-session");
         }
         finally
@@ -125,7 +134,7 @@ internal static partial class ConnectionUiSmoke
 
     private static async Task ServeManagementAsync(TcpListener listener, TaskCompletionSource received, Task release, CancellationToken token)
     {
-        for (int i=0;i<8;i++)
+        for (int i=0;i<12;i++)
         {
             using var client = await listener.AcceptTcpClientAsync(token);
             await using var stream = client.GetStream();
@@ -146,10 +155,10 @@ internal static partial class ConnectionUiSmoke
                 body=Uri.UnescapeDataString(new string(chars).Replace("+"," "));
             }
             string response;
-            if (i is 0 or 7)
+            if (i is 0 or 6 or 8 or 9)
             {
                 Require(first=="GET /admin-test/query?q=SHOW DATABASES HTTP/1.1","Wrong database list request.");
-                response=i==0 ? "{\"results\":[{\"series\":[{\"columns\":[\"name\"],\"values\":[" + string.Join(",",Enumerable.Range(0,201).Select(n => "[\"dummy-"+n+"\"]")) + ",[\"a\"],[\"b\"]]}]}]}" :
+                response=i==0 ? "{\"results\":[{\"series\":[{\"columns\":[\"name\"],\"values\":[" + string.Join(",",Enumerable.Range(0,201).Select(n => "[\"dummy-"+n+"\"]")) + ",[\"a\"],[\"b\"]]}]}]}" : i==6?"""{"results":[{"series":[{"columns":["name"],"values":[["a"],["b"]]}]}]}""":
                     """{"results":[{"series":[{"columns":["name"],"values":[["a"],["b"],["c"]]}]}]}""";
             }
             else if (i is 1 or 2 or 3)
@@ -167,6 +176,16 @@ internal static partial class ConnectionUiSmoke
                 Require(first=="POST /admin-test/query HTTP/1.1" && body=="q=ALTER RETENTION POLICY \"rp\" ON \"a\" DURATION 60d REPLICATION 1&db=a","Wrong ALTER POST.");
                 received.TrySetResult(); await release.WaitAsync(token);
                 response="""{"results":[{"error":"refused"}]}""";
+            }
+            else if(i==10)
+            {
+                Require(first=="POST /admin-test/query HTTP/1.1" && body=="q=DROP DATABASE \"c\"","Wrong DROP POST.");
+                response="""{"results":[{"statement_id":0}]}""";
+            }
+            else if(i==11)
+            {
+                Require(first=="GET /admin-test/query?q=SHOW DATABASES HTTP/1.1","Wrong refresh after DROP.");
+                response="""{"results":[{"error":"fixture catalog unavailable"}]}""";
             }
             else
             {

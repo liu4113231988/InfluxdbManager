@@ -93,7 +93,7 @@ internal sealed partial class MainPage
                 ActionButton("measurement-search-prev","上一页",()=>LoadMeasurementSearch(_measurementSearchOffset.Value-200),enabled&&_measurementSearchOffset.Value>=200),
                 ActionButton("measurement-search-next","下一页",()=>LoadMeasurementSearch(_measurementSearchOffset.Value+200),enabled&&names?.Count==200&&_measurementSearchOffset.Value<1_000_000)
             ]},
-            new Text(_status.Value){Class="status"}
+            new Text(_status.Value){Class="status"+(_status.Failed.Value?" status-error":"")}
         };
         if(names is not null)
         {

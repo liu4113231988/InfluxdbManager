@@ -11,7 +11,7 @@ public sealed record InfluxPingResult(string? Version, TimeSpan Latency);
 
 public enum InfluxFailure
 {
-    HttpStatus, Network, Timeout, ServerError, InvalidResponse, ResponseTooLarge, Unsupported, TargetMissing, TargetExists
+    HttpStatus, Network, Timeout, ServerError, InvalidResponse, ResponseTooLarge, Unsupported, TargetMissing, TargetExists, AmbiguousTarget
 }
 
 /// <summary>Safe diagnostic: deliberately excludes URLs, credentials and untrusted response text.</summary>
@@ -563,6 +563,16 @@ public sealed partial class InfluxHttpClient : IDisposable
         token.ThrowIfCancellationRequested();
         if (_miniInflux && command.RequiresExtendedRetentionOptions)
             throw new InfluxClientException(InfluxFailure.Unsupported, "MiniInflux does not support these retention options.");
+        if (command.ServerScoped)
+        {
+            // The dialog catalog can be stale; servers may accept a duplicate
+            // CREATE / nonexistent DROP as a successful no-op.
+            bool exists=(await ListDatabasesAsync(token).ConfigureAwait(false)).Contains(command.Database,StringComparer.Ordinal);
+            if(exists&&!command.Destructive)
+                throw new InfluxClientException(InfluxFailure.TargetExists,"Database already exists.");
+            if(!exists&&command.Destructive)
+                throw new InfluxClientException(InfluxFailure.TargetMissing,"Database no longer exists.");
+        }
         if (command.RequiresExtendedRetentionOptions || command.CreatesRetentionPolicy)
         {
             // MiniInflux v0.11 silently ignores replica/shard options and can implicitly create a
@@ -589,7 +599,31 @@ public sealed partial class InfluxHttpClient : IDisposable
             int key=Array.IndexOf(keys.Columns.ToArray(),"tagKey");
             if(key<0 || selection.Tags.Any(t=>!Enumerable.Range(0,keys.RowCount).Any(r=>keys.GetValue(r,key).Value==t.Key)))
                 throw new InfluxClientException(InfluxFailure.TargetMissing,"A selected tag key does not exist.");
-            if((await ListSeriesPageAsync(selection,0,token).ConfigureAwait(false)).RowCount==0)
+            if(command.SelectedSeriesKey is { } expected)
+            {
+                // A selected key may share all its tags with a different series
+                // that has extra tags. Read at most two matches across all returned
+                // chunks, not merely the first row, and fail closed on ambiguity.
+                var matches=await ReadMetadataChunksAsync(selection.Database,
+                    "SHOW SERIES"+selection.FromWhere+" LIMIT 2",token).ConfigureAwait(false);
+                int count=0; bool same=false;
+                foreach(var chunk in matches)
+                {
+                    var page=chunk.Page;
+                    if(chunk.StatementId!=0||chunk.Partial||chunk.Tags.Count!=0)throw Invalid();
+                    if(page.RowCount==0)continue;
+                    if(page.Columns.Count!=1||page.Columns[0]!="key")throw Invalid();
+                    for(int row=0;row<page.RowCount;row++)
+                    {
+                        var value=page.GetValue(row,0);
+                        if(value.Kind!=ResultValueKind.String||string.IsNullOrEmpty(value.Value))throw Invalid();
+                        if(++count>1)throw new InfluxClientException(InfluxFailure.AmbiguousTarget,"More than one Series matches the selected key's tags.");
+                        same=StringComparer.Ordinal.Equals(value.Value,expected);
+                    }
+                }
+                if(count!=1||!same)throw new InfluxClientException(InfluxFailure.TargetMissing,"Selected Series no longer matches.");
+            }
+            else if((await ListSeriesPageAsync(selection,0,token).ConfigureAwait(false)).RowCount==0)
                 throw new InfluxClientException(InfluxFailure.TargetMissing,"No Series match the selected predicates.");
         }
         if(command.Rollup is { } rollup)

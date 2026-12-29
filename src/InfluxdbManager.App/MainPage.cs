@@ -63,7 +63,7 @@ internal sealed partial class MainPage : Component
         QueryResultPage? Result, int RowOffset, double ColumnOffset, ResultCellSelection? Cell, string Status,
         string Sql = "", IReadOnlyList<QueryStreamChunk>? StreamPages = null, int StreamIndex = 0,
         QueryStreamChunk? DiskChunk = null, int DiskIndex = 0, long? ElapsedMs = null,
-        int FieldOffset=0,int TagOffset=0,int ValueOffset=0,int SeriesOffset=0);
+        int FieldOffset=0,int TagOffset=0,int ValueOffset=0,int SeriesOffset=0,bool StatusFailed=false);
 
     // Each document owns its editor history, immutable result snapshot and spool.
     // A connection owns the HTTP client and a bounded set of documents.
@@ -451,7 +451,7 @@ internal sealed partial class MainPage : Component
             _rowOffset.Value, _columnOffset.Value, _cell.Value,
             _busy.Value ? "旧请求已取消，保留已收到的结果，可重新加载。" : _status.Value,
             _sql.Value, _streamPages.Value, _streamIndex.Value, _diskChunk.Value, _diskIndex.Value, _resultElapsedMs.Value,
-            _fieldMetaOffset.Value,_tagMetaOffset.Value,_valueMetaOffset.Value,_seriesMetaOffset.Value);
+            _fieldMetaOffset.Value,_tagMetaOffset.Value,_valueMetaOffset.Value,_seriesMetaOffset.Value,!_busy.Value&&_status.Failed.Value);
     }
 
     private void LeaveWorkspace()
@@ -520,7 +520,7 @@ internal sealed partial class MainPage : Component
         _sql.Value = state.Sql; _streamPages.Value = state.StreamPages ?? []; _streamIndex.Value = state.StreamIndex;
         _diskChunk.Value = state.DiskChunk; _diskIndex.Value = state.DiskIndex;_resultElapsedMs.Value=state.ElapsedMs;
         SyncResultNavigation();
-        _status.Value = state.Status;
+        if(state.StatusFailed)Fail(state.Status);else _status.Value = state.Status;
         var dispatcher=Reactive.CurrentThreadDispatcher??Reactive.DefaultDispatcher;
         var tab=session.Tab;var generation=_generation;int start=tab.Editor.Start,end=tab.Editor.End;
         dispatcher?.Post(()=>{if(generation==_generation&&ReferenceEquals(_active.Value,session)&&ReferenceEquals(session.Tab,tab)&&EditorInput() is{} input)input.SetSelectionRange(Math.Clamp(start,0,_sql.Value.Length),Math.Clamp(end,0,_sql.Value.Length));});
@@ -614,7 +614,7 @@ internal sealed partial class MainPage : Component
         // Refresh clears only data owned by the refreshed node, not unrelated session state.
         switch (action)
         {
-            case QueryAction.Databases: _databases.Value = [];SynchronizeDatabaseList(session,[],false);ClearTreeBranches(session); break;
+            case QueryAction.Databases: SynchronizeDatabaseList(session,_databases.Value,false);ClearTreeBranches(session); break;
             case QueryAction.Retention: _retention.Value = null; break;
             case QueryAction.Fields: _fields.Value = null;_fieldMetaOffset.Value=metadataOffset; break;
             case QueryAction.Tags: _tags.Value = null; _tagValues.Value = null; _tagKey.Value = "";_tagMetaOffset.Value=metadataOffset;_valueMetaOffset.Value=0; break;

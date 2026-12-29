@@ -163,7 +163,7 @@ internal sealed partial class MainPage
     }
     private Node BuildConfigurationPanel()
     {
-        if(_busy.Value)return new Div{Class="panel",Children=[new Text(_status.Value){Class="status"}]};
+        if(_busy.Value)return new Div{Class="panel",Children=[new Text(_status.Value){Class="status"+(_status.Failed.Value?" status-error":"")}]};
         if(_aboutMode.Value)return new Div{Class="panel about-panel",Children=[
             new Div{Class="about-brand",Children=[WorkbenchGlyph("database",32),
                 new Div{Class="about-identity",Children=[
@@ -178,7 +178,7 @@ internal sealed partial class MainPage
         ]};
         if(_importPlan.Value is{} plan)
             return new Div{Class="panel",Children=[
-                new Text(_status.Value){Class="status"},
+                new Text(_status.Value){Class="status"+(_status.Failed.Value?" status-error":"")},
                 new Text("只合并新增；相同项跳过、同名不同配置自动重命名，不替换已有连接。"){Class="note"},
                 plan.Added.Count==0?new Div{Style="display:none;"}:DialogScroll(new Div{Id="configuration-import-lines",Class="database-list",Children=[..plan.Added.Select(x=>(Node)new Text(x))]},_importScroll,"configuration-import-list",110)
             ]};
